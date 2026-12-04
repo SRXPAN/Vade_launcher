@@ -25,7 +25,7 @@
 | 02 | Wi-Fi лише в LAN | `готово` | `feat/02-wifi-lan-only` (launcher + site) | Почати з нього. Санітайзер сайту відкидає `WIFI:`-картки (включно з невидимими Unicode-символами) на `POST` і `GET` та прибирає `localServer*`. `toPublicTvConfig` блокує витік на етапі `TvPublisher` |
 | 03 | Одна карта залу | `готово` | `feat/03-map-publish` (launcher + site) | `MapLayout` і санітайзер у `@vade/protocol` (`64×64`, `500` ПК — Р4 закрито), `MapPublisher` (debounce 5 с), `/api/map-layout` (D1 `map_layout`, `Cache-Control: public, max-age=60`, ліміт 256 КБ) і `vade/club-map.js` із fallback на `SLOTS` |
 | 04 | Автопублікація TV | `готово` | `feat/04-tv-autopublish` (launcher) | `autoPublish` (`true` за замовч., debounce 3 с, backoff 30 с → 2 хв → 10 хв), `TvPublisher.checkRemote()` (кожні 5 хв + при відкритті `TvView`/`SiteView`) та аудит `tv.publish` для кожної публікації (Р9 закрито) |
-| 05 | Надійний TV-сервер | `не почато` | — | Р8 |
+| 05 | Надійний TV-сервер | `готово` | `feat/05-tv-server-reliable` (launcher) | Автоповтор 5 с → 30 с → 2 хв (далі що 2 хв) зі скиданням при старті, `tv:server-restart` (кнопка + аудит `tv.server_restart`), кільцевий лог на 200 подій у `TvView` (Р8 закрито) |
 | 06 | Один кіоск і одна схема | `не почато` | — | Р2, Р3. Обмеження `security/hardening`: CSP без `'unsafe-inline'` у `style-src`; `tests/web-security.test.mjs` забороняє inline `style=` у `tv.js` і посилання на cdnjs |
 | 07 | `/api/site-content` | `не почато` | — | Залежить від рішення щодо `security/hardening` (Р1) |
 | 08 | Нові блоки сайту | `не почато` | — | Р10 |
@@ -199,3 +199,11 @@
 - **Тести**: `packages/protocol/test/{tv,site}.test.ts`, `apps/admin/test/tv.test.ts`.
 - **Гілка**: `feat/04-tv-autopublish` (від `feat/03-map-publish` у launcher).
 - **Результат**: `npm run typecheck` (0 помилок), `npm test` (`23/23` файлів, `196/196` тестів; 2 NTFS-junction тести в `agent.test.ts` проходять поза пісочницею). Виправлено знахідки рецензента: збереження активного debounce-таймера в `finish()` при паралельному `schedulePublish()`, `publishEpoch` у `checkRemote()`, захист `this.stopped` у `publish()`/`checkRemote()`, `resetRemote()` при очищенні `site.url` / імпорті бекапу, спрощення `useTvRemoteStatus` та 5 нових concurrency/stop тестів.
+
+### 05 — Надійний TV-сервер
+
+- **Файли (launcher)**: `packages/protocol/src/types.ts`, `apps/admin/src/shared/api.ts`, `apps/admin/src/preload/index.ts`, `apps/admin/src/main/{tvServer,index}.ts`, `apps/admin/src/renderer/{TvView,HistoryView}.tsx`, `apps/admin/src/renderer/styles.css`, `apps/admin/src/renderer/i18n/{uk,pl,en}.ts`.
+- **Зміни**: автоматичний повтор старту `TvServer` при помилках `listen()`/`error` (5 с → 30 с → 2 хв і далі кожні 2 хв, скидання лічильника після успішного старту або `stop()`/`restart()`), статус `retryAttempt` / `nextRetryAt` / `retryDelaySec` із зворотним відліком «повтор через N с» у `TvView`, кнопка «Перезапустити сервер» (`IPC.tvServerRestart` з `requireOwner` + аудит `tv.server_restart`), кільцевий лог `TvServer` на 200 подій (`start`, `stop`, `restart`, `error`, `retry`, `client_connect`, `client_disconnect`) з показом у `TvView`, рядки у `uk/pl/en`.
+- **Тести**: `apps/admin/test/tv.test.ts` (автоповтор зі штучно зайнятим `portOverride`, відновлення та скидання лічильника, розклад 5 с → 30 с → 2 хв → 2 хв, `restart()`, скасування таймера при `stop()`, кільцевий буфер на 200 подій і SSE connect/disconnect).
+- **Гілка**: `feat/05-tv-server-reliable` (від `feat/04-tv-autopublish` у launcher).
+- **Результат**: `npm run typecheck` (0 помилок), `npm test` (`23/23` файлів, `200/200` тестів із урахуванням `agent.test.ts` `21/21` поза пісочницею). Виправлено знахідки рецензента: перенесено скидання `clearRetryTimer(true)`/`lastError` всередину `enqueueLifecycle` у `restart()`, вимкнено кнопку перезапуску при `localServerEnabled = false` і прибрано хибний зелений тост, очищення `retryAttempt`/`lastError` при вимкненні конфігу у таймері/в `reconfigure()`, очікування `srv.close()` перед retry при runtime-помилці, перевірка `!win.isDestroyed()`, і додаткові тести edge-case у `apps/admin/test/tv.test.ts`.

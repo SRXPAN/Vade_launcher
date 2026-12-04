@@ -15,7 +15,8 @@ import {
 import { buildBackupEntries, validateAndImportBackupZip, writeBackupZip, type BackupStoreLike } from '../src/main/backup';
 import { AdminStore } from '../src/main/store';
 import { TvPublisher } from '../src/main/tvPublisher';
-import { TvServer } from '../src/main/tvServer';
+import { TV_SERVER_MAX_LOGS, TV_SERVER_RETRY_DELAYS_MS, TvServer } from '../src/main/tvServer';
+import type { TvServerLogEntry, TvServerStatus } from '../src/shared/api';
 import { TvStore } from '../src/main/tvStore';
 import { writeZipFile } from '../src/main/zip';
 
@@ -466,6 +467,7 @@ describe('TvServer', () => {
       await conflictingServer.start();
       expect(conflictingServer.status().running).toBe(false);
       expect(conflictingServer.status().error).toBeTruthy();
+      await conflictingServer.stop();
 
       // Reconfigure disables server cleanly
       store.save({ ...store.getHydratedConfig(), localServerEnabled: false });
@@ -474,6 +476,348 @@ describe('TvServer', () => {
       expect(server.status().enabled).toBe(false);
     } finally {
       await server.stop();
+    }
+  });
+
+  it('retries failed listen() with 5s -> 30s -> 2m -> 2m progression and auto-recovers once port frees', async () => {
+    expect(TV_SERVER_RETRY_DELAYS_MS).toEqual([5_000, 30_000, 120_000]);
+    expect(TV_SERVER_MAX_LOGS).toBe(200);
+
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), localServerEnabled: true });
+
+    const blocker = http.createServer((_req, res) => res.end('busy'));
+    await new Promise<void>((resolve) => blocker.listen(0, '0.0.0.0', () => resolve()));
+    const blockerAddr = blocker.address();
+    const blockedPort = blockerAddr && typeof blockerAddr === 'object' ? blockerAddr.port : 0;
+    expect(blockedPort).toBeGreaterThan(0);
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+
+    const server = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: blockedPort,
+    });
+
+    const waitNextStatus = (pred: (s: TvServerStatus) => boolean): Promise<TvServerStatus> => {
+      const cur = server.status();
+      if (pred(cur)) return Promise.resolve(cur);
+      return new Promise<TvServerStatus>((resolve) => {
+        const onStatus = (s: TvServerStatus) => {
+          if (pred(s)) {
+            server.off('status', onStatus);
+            resolve(s);
+          }
+        };
+        server.on('status', onStatus);
+      });
+    };
+
+    try {
+      await server.start();
+      const s1 = server.status();
+      expect(s1.running).toBe(false);
+      expect(s1.error).toBeTruthy();
+      expect(s1.retryAttempt).toBe(1);
+      expect(s1.retryDelaySec).toBe(5);
+      expect(s1.nextRetryAt).toBeTruthy();
+
+      // 5s -> attempt #2 schedules 30s
+      const p2 = waitNextStatus((s) => s.retryAttempt === 2);
+      await vi.advanceTimersByTimeAsync(5_000);
+      const s2 = await p2;
+      expect(s2.retryDelaySec).toBe(30);
+
+      // 30s -> attempt #3 schedules 120s (2 min)
+      const p3 = waitNextStatus((s) => s.retryAttempt === 3);
+      await vi.advanceTimersByTimeAsync(30_000);
+      const s3 = await p3;
+      expect(s3.retryDelaySec).toBe(120);
+
+      // 120s -> attempt #4 stays at 120s (2 min)
+      const p4 = waitNextStatus((s) => s.retryAttempt === 4);
+      await vi.advanceTimersByTimeAsync(120_000);
+      const s4 = await p4;
+      expect(s4.retryDelaySec).toBe(120);
+
+      // Free the port and advance 120s -> recovers and resets retry counters to 0
+      await new Promise<void>((resolve) => blocker.close(() => resolve()));
+      const pRecovered = waitNextStatus((s) => s.running);
+      await vi.advanceTimersByTimeAsync(120_000);
+      const sOk = await pRecovered;
+      expect(sOk.running).toBe(true);
+      expect(sOk.port).toBe(blockedPort);
+      expect(sOk.error).toBeNull();
+      expect(sOk.retryAttempt).toBe(0);
+      expect(sOk.nextRetryAt).toBeNull();
+      expect(sOk.retryDelaySec).toBeNull();
+    } finally {
+      await server.stop();
+      await new Promise<void>((resolve) => {
+        try {
+          blocker.close(() => resolve());
+        } catch {
+          resolve();
+        }
+      });
+    }
+  });
+
+  it('supports restart() and cancels pending retries permanently on stop()', async () => {
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), localServerEnabled: true });
+
+    const server = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: 0,
+      retryDelaysMs: [40, 80],
+    });
+
+    try {
+      await server.start();
+      expect(server.status().running).toBe(true);
+
+      const restarted = await server.restart();
+      expect(restarted.running).toBe(true);
+      expect(restarted.error).toBeNull();
+      expect(restarted.retryAttempt).toBe(0);
+      expect(server.logs().some((l) => l.event === 'restart')).toBe(true);
+    } finally {
+      await server.stop();
+    }
+
+    // Now test stop() cancelling pending retry
+    const blocker = http.createServer((_req, res) => res.end('busy'));
+    await new Promise<void>((resolve) => blocker.listen(0, '0.0.0.0', () => resolve()));
+    const blockerAddr = blocker.address();
+    const blockedPort = blockerAddr && typeof blockerAddr === 'object' ? blockerAddr.port : 0;
+
+    const retryServer = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: blockedPort,
+      retryDelaysMs: [40, 80],
+    });
+
+    try {
+      await retryServer.start();
+      expect(retryServer.status().running).toBe(false);
+      expect(retryServer.status().retryAttempt).toBe(1);
+      expect(retryServer.status().nextRetryAt).toBeTruthy();
+
+      await retryServer.stop();
+      const afterStop = retryServer.status();
+      expect(afterStop.running).toBe(false);
+      expect(afterStop.retryAttempt).toBe(0);
+      expect(afterStop.nextRetryAt).toBeNull();
+      expect(afterStop.retryDelaySec).toBeNull();
+      expect(afterStop.error).toBeNull();
+
+      const logCountAtStop = retryServer.logs().length;
+      await new Promise<void>((resolve) => blocker.close(() => resolve()));
+      await new Promise((r) => setTimeout(r, 150));
+
+      expect(retryServer.status().running).toBe(false);
+      expect(retryServer.logs()).toHaveLength(logCountAtStop);
+    } finally {
+      await retryServer.stop();
+      await new Promise<void>((resolve) => {
+        try {
+          blocker.close(() => resolve());
+        } catch {
+          resolve();
+        }
+      });
+    }
+  });
+
+  it('records ring logs without duplicate client_disconnect and enforces strict 200-entry cap with monotonic id', async () => {
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), localServerEnabled: true });
+
+    const blocker = http.createServer((_req, res) => res.end('busy'));
+    await new Promise<void>((resolve) => blocker.listen(0, '0.0.0.0', () => resolve()));
+    const blockerAddr = blocker.address();
+    const blockedPort = blockerAddr && typeof blockerAddr === 'object' ? blockerAddr.port : 0;
+
+    let useBlockedPort = true;
+    const emittedLogs: TvServerLogEntry[][] = [];
+    const server = new TvServer({
+      getConfig: () => ({ ...store.getHydratedConfig(), localServerPort: useBlockedPort ? blockedPort : 0 }),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getLocalIps: () => ['127.0.0.1'],
+      retryDelaysMs: [5_000],
+    });
+    server.on('logs', (entries) => emittedLogs.push(entries));
+
+    try {
+      // 1. Failing start logs error + retry
+      await server.start();
+      expect(server.logs().some((e) => e.event === 'error' && e.level === 'error')).toBe(true);
+      expect(server.logs().some((e) => e.event === 'retry' && e.level === 'warn')).toBe(true);
+
+      // 2. Reconfigure to ephemeral free port -> logs start
+      useBlockedPort = false;
+      await server.reconfigure();
+      const port = server.status().port;
+      expect(server.status().running).toBe(true);
+      expect(server.logs().some((e) => e.event === 'start')).toBe(true);
+
+      // 3. Real SSE connect & disconnect logs exactly one client_connect and one client_disconnect
+      await new Promise<void>((resolve, reject) => {
+        const req = http.get(`http://127.0.0.1:${port}/api/events`, async (res) => {
+          try {
+            await readSseEvent(res, (e) => e === 'status');
+            req.destroy();
+            resolve();
+          } catch (err) {
+            req.destroy();
+            reject(err);
+          }
+        });
+        req.on('error', reject);
+      });
+      await new Promise((r) => setTimeout(r, 40));
+      expect(server.status().clients).toBe(0);
+      expect(server.logs().filter((e) => e.event === 'client_connect')).toHaveLength(1);
+      expect(server.logs().filter((e) => e.event === 'client_disconnect')).toHaveLength(1);
+
+      // 4. Overflow past 200 entries via real restarts -> strict cap of 200 & monotonic IDs
+      for (let i = 0; i < 105; i++) {
+        await server.restart();
+      }
+      await server.stop();
+
+      const finalLogs = server.logs();
+      expect(finalLogs).toHaveLength(TV_SERVER_MAX_LOGS);
+      expect(finalLogs[0].id).toBeGreaterThan(1);
+      expect(finalLogs[finalLogs.length - 1].event).toBe('stop');
+      for (let i = 1; i < finalLogs.length; i++) {
+        expect(finalLogs[i].id).toBe(finalLogs[i - 1].id + 1);
+      }
+      expect(emittedLogs.length).toBeGreaterThan(200);
+    } finally {
+      await server.stop();
+      await new Promise<void>((resolve) => {
+        try {
+          blocker.close(() => resolve());
+        } catch {
+          resolve();
+        }
+      });
+    }
+  });
+
+  it('clears active retry on reconfigure(disabled), resets retry on queued restart(), and logs single disconnect on stop() with live SSE', async () => {
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), localServerEnabled: true });
+
+    const blocker = http.createServer((_req, res) => res.end('busy'));
+    await new Promise<void>((resolve) => blocker.listen(0, '0.0.0.0', () => resolve()));
+    const blockerAddr = blocker.address();
+    const blockedPort = blockerAddr && typeof blockerAddr === 'object' ? blockerAddr.port : 0;
+
+    let enabled = true;
+    let useFreePort = false;
+    const server = new TvServer({
+      getConfig: () => ({
+        ...store.getHydratedConfig(),
+        localServerEnabled: enabled,
+        localServerPort: useFreePort ? 0 : blockedPort,
+      }),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getLocalIps: () => ['127.0.0.1'],
+      retryDelaysMs: [50, 100],
+    });
+
+    let activeReq: http.ClientRequest | null = null;
+    try {
+      // 1. Concurrent start() (failing on blocked port) followed immediately by restart() on free port:
+      // restart() inside enqueueLifecycle must reset retry state from the queued failing start().
+      const startPromise = server.start();
+      useFreePort = true;
+      const restartPromise = server.restart();
+      await Promise.all([startPromise, restartPromise]);
+
+      expect(server.status().running).toBe(true);
+      expect(server.status().retryAttempt).toBe(0);
+      expect(server.status().nextRetryAt).toBeNull();
+      expect(server.status().error).toBeNull();
+
+      // 2. Connect SSE client and call stop() while stream is open -> single client_disconnect + stop
+      const livePort = server.status().port;
+      activeReq = await new Promise<http.ClientRequest>((resolve, reject) => {
+        const req = http.get(`http://127.0.0.1:${livePort}/api/events`, async (res) => {
+          try {
+            await readSseEvent(res, (e) => e === 'status');
+            resolve(req);
+          } catch (err) {
+            reject(err);
+          }
+        });
+        req.on('error', () => {
+          // Expected when server closes connections during stop()
+        });
+      });
+      await server.stop();
+      await new Promise((r) => setTimeout(r, 30));
+
+      expect(server.status().clients).toBe(0);
+      expect(server.logs().filter((e) => e.event === 'client_connect')).toHaveLength(1);
+      expect(server.logs().filter((e) => e.event === 'client_disconnect')).toHaveLength(1);
+
+      // 3. Reconfigure to disabled during an active retry timer clears retry state and error
+      useFreePort = false;
+      enabled = true;
+      await server.start();
+      expect(server.status().running).toBe(false);
+      expect(server.status().retryAttempt).toBe(1);
+      expect(server.status().error).toBeTruthy();
+
+      enabled = false;
+      await server.reconfigure();
+      const disabledStatus = server.status();
+      expect(disabledStatus.enabled).toBe(false);
+      expect(disabledStatus.running).toBe(false);
+      expect(disabledStatus.retryAttempt).toBe(0);
+      expect(disabledStatus.nextRetryAt).toBeNull();
+      expect(disabledStatus.retryDelaySec).toBeNull();
+      expect(disabledStatus.error).toBeNull();
+    } finally {
+      activeReq?.destroy();
+      await server.stop();
+      await new Promise<void>((resolve) => {
+        try {
+          blocker.close(() => resolve());
+        } catch {
+          resolve();
+        }
+      });
     }
   });
 });

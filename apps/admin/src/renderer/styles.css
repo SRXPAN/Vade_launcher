@@ -2695,3 +2695,84 @@ table.scan td {
 .clock {
   font-size: 12.5px;
 }
+
+/* ---------- TV Server diagnostics (retry countdown & ring log) ---------- */
+.tv-retry-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--warn);
+}
+.tv-server-logs-wrap {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tv-server-logs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tv-server-logs-head label {
+  margin: 0;
+}
+.tv-server-log {
+  max-height: 180px;
+  overflow: auto;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  user-select: text;
+}
+.tv-server-log-empty {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  border: 1px dashed var(--border);
+  color: var(--text-3);
+  font-size: 12px;
+}
+.tv-server-log-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  word-break: break-word;
+}
+.tv-server-log-ts {
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+.tv-server-log-lvl {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 4px;
+  letter-spacing: 0.03em;
+}
+.tv-server-log-lvl.lv-info {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.tv-server-log-lvl.lv-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.tv-server-log-lvl.lv-error {
+  background: var(--err-soft);
+  color: var(--err);
+}
+.tv-server-log-msg {
+  color: var(--text-2);
+  flex: 1;
+}

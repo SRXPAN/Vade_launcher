@@ -317,6 +317,7 @@ export type AuditAction =
   | 'tv.save'
   | 'tv.publish'
   | 'tv.server_toggle'
+  | 'tv.server_restart'
   | (string & {});
 
 export interface AuditEntry {

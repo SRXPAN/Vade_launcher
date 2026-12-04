@@ -278,6 +278,25 @@ export interface BackupStatus {
   lastError: string | null;
 }
 
+export type TvServerLogLevel = 'info' | 'warn' | 'error';
+
+export type TvServerLogEvent =
+  | 'start'
+  | 'stop'
+  | 'restart'
+  | 'error'
+  | 'retry'
+  | 'client_connect'
+  | 'client_disconnect';
+
+export interface TvServerLogEntry {
+  id: number;
+  ts: string;
+  level: TvServerLogLevel;
+  event: TvServerLogEvent;
+  message: string;
+}
+
 export interface TvServerStatus {
   enabled: boolean;
   running: boolean;
@@ -285,6 +304,9 @@ export interface TvServerStatus {
   urls: string[];
   clients: number;
   error: string | null;
+  retryAttempt: number;
+  nextRetryAt: string | null;
+  retryDelaySec: number | null;
 }
 
 export interface TvPublishResult {
@@ -401,7 +423,10 @@ export interface VadeApi {
   getTvConfig(): Promise<TvDisplayConfig>;
   saveTvConfig(cfg: TvDisplayConfig): Promise<TvDisplayConfig>;
   getTvServerStatus(): Promise<TvServerStatus>;
+  restartTvServer(): Promise<TvServerStatus>;
+  getTvServerLogs(): Promise<TvServerLogEntry[]>;
   onTvServerStatus(cb: (s: TvServerStatus) => void): () => void;
+  onTvServerLogs(cb: (logs: TvServerLogEntry[]) => void): () => void;
   publishTvConfig(): Promise<TvPublishResult>;
   getTvPublishStatus(): Promise<TvPublishStatus>;
   onTvPublishStatus(cb: (s: TvPublishStatus) => void): () => void;
@@ -486,6 +511,8 @@ export const IPC = {
   tvConfigGet: 'tv:config-get',
   tvConfigSave: 'tv:config-save',
   tvServerStatus: 'tv:server-status',
+  tvServerRestart: 'tv:server-restart',
+  tvServerLogs: 'tv:server-logs',
   tvPublish: 'tv:publish',
   tvPublishStatus: 'tv:publish-status',
   tvCheckRemote: 'tv:check-remote',
@@ -513,6 +540,7 @@ export const IPC = {
   roleChanged: 'role:changed',
   auditUpdate: 'audit:update',
   tvServerUpdate: 'tv:server-update',
+  tvServerLogsUpdate: 'tv:server-logs-update',
   tvPublishUpdate: 'tv:publish-update',
   mapPublishUpdate: 'map:publish-update',
 } as const;

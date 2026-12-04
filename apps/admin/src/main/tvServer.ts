@@ -9,7 +9,10 @@ import {
   type PcRuntime,
   type TvDisplayConfig,
 } from '@vade/protocol';
-import type { TvServerStatus } from '../shared/api';
+import type { TvServerLogEntry, TvServerLogEvent, TvServerLogLevel, TvServerStatus } from '../shared/api';
+
+export const TV_SERVER_RETRY_DELAYS_MS = [5_000, 30_000, 120_000] as const;
+export const TV_SERVER_MAX_LOGS = 200;
 
 export interface TvServerDeps {
   getConfig: () => TvDisplayConfig;
@@ -21,6 +24,8 @@ export interface TvServerDeps {
   getLocalIps: () => string[];
   /** Optional port override (e.g. 0 for ephemeral test port). */
   portOverride?: number;
+  /** Optional retry delay progression override in ms (used in tests). */
+  retryDelaysMs?: readonly number[];
 }
 
 export type TvPublicPcState = 'free' | 'busy' | 'maintenance' | 'offline';
@@ -49,12 +54,19 @@ const ASSET_PATH_PREFIX = '/tv-assets/';
  * Local HTTP + SSE server serving the self-contained 16:9 esports club TV kiosk display
  * and live PC availability / layout / QR endpoints on the club LAN.
  */
-export class TvServer extends EventEmitter<{ status: [TvServerStatus] }> {
+export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [TvServerLogEntry[]] }> {
   private server: http.Server | null = null;
   private running = false;
+  private stopped = false;
   private boundPort = 0;
   private lastError: string | null = null;
-  private readonly sseClients = new Set<http.ServerResponse>();
+  private retryAttempt = 0;
+  private nextRetryAt: string | null = null;
+  private retryDelaySec: number | null = null;
+  private retryTimer: NodeJS.Timeout | null = null;
+  private readonly sseClients = new Map<http.ServerResponse, { remote: string }>();
+  private readonly logEntries: TvServerLogEntry[] = [];
+  private nextLogId = 1;
   private pingTimer: NodeJS.Timeout | null = null;
   private statusDebounceTimer: NodeJS.Timeout | null = null;
   private lifecycleChain: Promise<void> = Promise.resolve();
@@ -65,37 +77,69 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus] }> {
 
   /** Starts the HTTP server if `localServerEnabled` is true; binds `0.0.0.0:<port>`. */
   start(): Promise<void> {
+    this.stopped = false;
+    this.clearRetryTimer(true);
     return this.enqueueLifecycle(() => this.startInner());
   }
 
-  /** Stops the HTTP server and closes all active SSE client connections. */
+  /** Stops the HTTP server, cancels any pending retry, and closes all active SSE client connections. */
   stop(): Promise<void> {
-    return this.enqueueLifecycle(() => this.stopInner());
+    this.stopped = true;
+    const hadRetry = this.retryTimer !== null || this.retryAttempt > 0 || this.nextRetryAt !== null;
+    this.clearRetryTimer(true);
+    return this.enqueueLifecycle(() => this.stopInner(true, true, hadRetry));
+  }
+
+  /** Restarts the HTTP server, clearing retry state and any previous error. */
+  restart(): Promise<TvServerStatus> {
+    this.stopped = false;
+    return this.enqueueLifecycle(async () => {
+      if (this.stopped) return this.status();
+      this.clearRetryTimer(true);
+      this.lastError = null;
+      this.appendLog('info', 'restart', 'Перезапуск TV-сервера');
+      await this.stopInner(false, false, false);
+      await this.startInner();
+      return this.status();
+    });
   }
 
   /** Applies config changes: stops/starts/restarts port if needed, or pushes `config` SSE event. */
   reconfigure(): Promise<void> {
     return this.enqueueLifecycle(async () => {
+      if (this.stopped) return;
       const cfg = this.d.getConfig();
       const desiredPort = this.desiredPort(cfg);
 
       if (!cfg.localServerEnabled) {
-        if (this.running || this.server || this.lastError) {
+        const hadRetry = this.retryTimer !== null || this.retryAttempt > 0 || this.nextRetryAt !== null;
+        const hadError = this.lastError !== null;
+        const shouldLogStop = this.running || Boolean(this.server) || hadRetry;
+        this.clearRetryTimer(true);
+        if (this.running || this.server || hadError || hadRetry) {
+          await this.stopInner(false, shouldLogStop, hadRetry);
           this.lastError = null;
-          await this.stopInner();
+          this.emitStatus();
         } else {
           this.emitStatus();
         }
         return;
       }
 
-      if (!this.running || (this.d.portOverride === undefined && this.boundPort !== desiredPort)) {
-        await this.stopInner();
-        await this.startInner();
+      if (
+        this.running &&
+        this.server &&
+        !this.lastError &&
+        (this.d.portOverride !== undefined || this.boundPort === desiredPort)
+      ) {
+        this.broadcastSse('config', this.d.getServedConfig());
         return;
       }
 
-      this.broadcastSse('config', this.d.getServedConfig());
+      this.clearRetryTimer(true);
+      this.lastError = null;
+      await this.stopInner(false, false, false);
+      await this.startInner();
     });
   }
 
@@ -115,7 +159,12 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus] }> {
     this.broadcastSse('layout', this.d.getMapLayout());
   }
 
-  /** Returns current server runtime status and reachable LAN URLs. */
+  /** Returns a snapshot of recent server log entries (oldest first, capped at `TV_SERVER_MAX_LOGS`). */
+  logs(): TvServerLogEntry[] {
+    return this.logEntries.map((entry) => ({ ...entry }));
+  }
+
+  /** Returns current server runtime status, retry state, and reachable LAN URLs. */
   status(): TvServerStatus {
     const cfg = this.d.getConfig();
     const port = this.running && this.boundPort > 0 ? this.boundPort : this.desiredPort(cfg);
@@ -127,6 +176,9 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus] }> {
       urls: this.running ? ips.map((ip) => `http://${ip}:${port}`) : [],
       clients: this.sseClients.size,
       error: this.lastError,
+      retryAttempt: this.retryAttempt,
+      nextRetryAt: this.nextRetryAt,
+      retryDelaySec: this.retryDelaySec,
     };
   }
 
@@ -134,15 +186,80 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus] }> {
     return this.d.portOverride !== undefined ? this.d.portOverride : cfg.localServerPort;
   }
 
-  private enqueueLifecycle(fn: () => Promise<void>): Promise<void> {
+  private enqueueLifecycle<T>(fn: () => Promise<T>): Promise<T> {
     const next = this.lifecycleChain.then(fn, fn);
-    this.lifecycleChain = next.catch(() => undefined);
+    this.lifecycleChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
     return next;
   }
 
+  private clearRetryTimer(resetAttempt: boolean): void {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    this.nextRetryAt = null;
+    this.retryDelaySec = null;
+    if (resetAttempt) {
+      this.retryAttempt = 0;
+    }
+  }
+
+  private scheduleRetry(): void {
+    if (this.stopped || !this.d.getConfig().localServerEnabled) {
+      return;
+    }
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    const delays =
+      this.d.retryDelaysMs && this.d.retryDelaysMs.length > 0 ? this.d.retryDelaysMs : TV_SERVER_RETRY_DELAYS_MS;
+    const delayMs = Math.max(10, delays[Math.min(this.retryAttempt, delays.length - 1)] ?? 120_000);
+    this.retryAttempt += 1;
+    this.retryDelaySec = Math.max(1, Math.ceil(delayMs / 1000));
+    this.nextRetryAt = new Date(Date.now() + delayMs).toISOString();
+
+    this.appendLog('warn', 'retry', `Повтор запуску #${this.retryAttempt} через ${this.retryDelaySec} с`);
+
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.nextRetryAt = null;
+      this.retryDelaySec = null;
+      if (this.stopped) return;
+      if (!this.d.getConfig().localServerEnabled) {
+        this.clearRetryTimer(true);
+        this.lastError = null;
+        this.emitStatus();
+        return;
+      }
+      void this.enqueueLifecycle(() => this.startInner());
+    }, delayMs);
+    this.retryTimer.unref?.();
+  }
+
+  private appendLog(level: TvServerLogLevel, event: TvServerLogEvent, message: string): void {
+    const entry: TvServerLogEntry = {
+      id: this.nextLogId++,
+      ts: new Date().toISOString(),
+      level,
+      event,
+      message,
+    };
+    this.logEntries.push(entry);
+    if (this.logEntries.length > TV_SERVER_MAX_LOGS) {
+      this.logEntries.splice(0, this.logEntries.length - TV_SERVER_MAX_LOGS);
+    }
+    this.emit('logs', this.logs());
+  }
+
   private async startInner(): Promise<void> {
+    if (this.stopped) return;
     const cfg = this.d.getConfig();
     if (!cfg.localServerEnabled) {
+      this.clearRetryTimer(true);
       this.lastError = null;
       this.emitStatus();
       return;
@@ -153,7 +270,8 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus] }> {
       return;
     }
 
-    await this.stopInner(false);
+    await this.stopInner(false, false, false);
+    if (this.stopped) return;
 
     const srv = http.createServer((req, res) => {
       this.handleRequest(req, res);
@@ -168,42 +286,85 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus] }> {
       };
 
       srv.on('error', (err: NodeJS.ErrnoException) => {
+        if (settled && this.server !== srv) {
+          return;
+        }
+        const wasActive = settled && this.server === srv;
         const msg = err.code === 'EADDRINUSE' ? `Порт ${desiredPort} вже зайнятий` : err.message;
-        this.lastError = msg;
-        this.running = false;
-        this.boundPort = 0;
         if (this.server === srv) this.server = null;
         this.stopTimers();
-        this.closeAllSse();
+        this.closeAllSse(false);
+        this.running = false;
+        this.boundPort = 0;
+        this.lastError = msg;
+        this.appendLog('error', 'error', msg);
+
+        if (wasActive) {
+          this.emitStatus();
+          const afterRuntimeClose = () => {
+            if (!this.stopped && this.d.getConfig().localServerEnabled && !this.running && !this.server && !this.retryTimer) {
+              this.scheduleRetry();
+              this.emitStatus();
+            }
+          };
+          try {
+            srv.closeAllConnections?.();
+            srv.close(() => afterRuntimeClose());
+          } catch {
+            afterRuntimeClose();
+          }
+          return;
+        }
+
         try {
+          srv.closeAllConnections?.();
           srv.close();
         } catch {
           // ignore cleanup close error
+        }
+        if (!this.stopped && this.d.getConfig().localServerEnabled) {
+          this.scheduleRetry();
         }
         this.emitStatus();
         settle();
       });
 
       srv.listen(desiredPort, '0.0.0.0', () => {
+        if (this.stopped) {
+          try {
+            srv.closeAllConnections?.();
+            srv.close();
+          } catch {
+            // ignore cleanup close error
+          }
+          if (this.server === srv) this.server = null;
+          this.running = false;
+          this.boundPort = 0;
+          settle();
+          return;
+        }
         const addr = srv.address();
         this.server = srv;
         this.running = true;
         this.boundPort = addr && typeof addr === 'object' ? addr.port : desiredPort;
         this.lastError = null;
+        this.clearRetryTimer(true);
         this.startPingTimer();
+        this.appendLog('info', 'start', `TV-сервер запущено на порту ${this.boundPort}`);
         this.emitStatus();
         settle();
       });
     });
   }
 
-  private async stopInner(emitAfter = true): Promise<void> {
+  private async stopInner(emitAfter = true, logStop = true, hadRetry = false): Promise<void> {
     this.stopTimers();
-    this.closeAllSse();
+    this.closeAllSse(false);
 
     const srv = this.server;
     this.server = null;
     const wasRunning = this.running;
+    const hadError = this.lastError !== null;
     this.running = false;
     this.boundPort = 0;
 
@@ -218,7 +379,14 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus] }> {
       });
     }
 
-    if (emitAfter && (wasRunning || srv)) {
+    if (logStop) {
+      this.lastError = null;
+      if (wasRunning || srv || hadRetry) {
+        this.appendLog('info', 'stop', 'TV-сервер зупинено');
+      }
+    }
+
+    if (emitAfter && (wasRunning || srv || hadRetry || (logStop && hadError))) {
       this.emitStatus();
     }
   }
@@ -226,13 +394,15 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus] }> {
   private startPingTimer(): void {
     if (this.pingTimer) clearInterval(this.pingTimer);
     this.pingTimer = setInterval(() => {
-      for (const res of this.sseClients) {
+      let dropped = false;
+      for (const res of [...this.sseClients.keys()]) {
         try {
           res.write(': ping\n\n');
         } catch {
-          this.sseClients.delete(res);
+          if (this.removeSseClient(res, false)) dropped = true;
         }
       }
+      if (dropped) this.emitStatus();
     }, SSE_PING_MS);
     this.pingTimer.unref?.();
   }
@@ -248,15 +418,29 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus] }> {
     }
   }
 
-  private closeAllSse(): void {
-    for (const res of this.sseClients) {
+  private closeAllSse(emitAfter = false): void {
+    for (const res of [...this.sseClients.keys()]) {
+      this.removeSseClient(res, false);
       try {
         res.end();
       } catch {
         // ignore closed socket
       }
     }
-    this.sseClients.clear();
+    if (emitAfter) {
+      this.emitStatus();
+    }
+  }
+
+  private removeSseClient(res: http.ServerResponse, emitStatusAfter = true): boolean {
+    const info = this.sseClients.get(res);
+    if (!info) return false;
+    this.sseClients.delete(res);
+    this.appendLog('info', 'client_disconnect', `Відключився TV-клієнт (${info.remote})`);
+    if (emitStatusAfter) {
+      this.emitStatus();
+    }
+    return true;
   }
 
   private emitStatus(): void {
@@ -434,7 +618,9 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus] }> {
     });
     res.flushHeaders?.();
 
-    this.sseClients.add(res);
+    const remote = (req.socket?.remoteAddress ?? 'unknown').replace(/^::ffff:/, '');
+    this.sseClients.set(res, { remote });
+    this.appendLog('info', 'client_connect', `Підключився TV-клієнт (${remote})`);
     this.emitStatus();
 
     const writeEvent = (event: string, data: unknown) => {
@@ -446,15 +632,12 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus] }> {
       writeEvent('config', this.d.getServedConfig());
       writeEvent('layout', this.d.getMapLayout());
     } catch {
-      this.sseClients.delete(res);
-      this.emitStatus();
+      this.removeSseClient(res, true);
       return;
     }
 
     const cleanup = () => {
-      if (this.sseClients.delete(res)) {
-        this.emitStatus();
-      }
+      this.removeSseClient(res, true);
     };
     req.on('close', cleanup);
     res.on('close', cleanup);
@@ -465,12 +648,11 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus] }> {
     if (this.sseClients.size === 0) return;
     const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
     let dropped = false;
-    for (const res of this.sseClients) {
+    for (const res of [...this.sseClients.keys()]) {
       try {
         res.write(frame);
       } catch {
-        this.sseClients.delete(res);
-        dropped = true;
+        if (this.removeSseClient(res, false)) dropped = true;
       }
     }
     if (dropped) this.emitStatus();

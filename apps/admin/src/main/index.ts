@@ -205,7 +205,12 @@ function start(): void {
   audit.on('changed', (entries) => win?.webContents.send(IPC.auditUpdate, entries));
   role.on('changed', (st) => win?.webContents.send(IPC.roleChanged, st));
   site.on('status', (s) => win?.webContents.send(IPC.siteUpdate, s));
-  tvServer.on('status', (s) => win?.webContents.send(IPC.tvServerUpdate, s));
+  tvServer.on('status', (s) => {
+    if (win && !win.isDestroyed()) win.webContents.send(IPC.tvServerUpdate, s);
+  });
+  tvServer.on('logs', (logs) => {
+    if (win && !win.isDestroyed()) win.webContents.send(IPC.tvServerLogsUpdate, logs);
+  });
   tvPublisher.on('status', (s) => win?.webContents.send(IPC.tvPublishUpdate, s));
   mapPublisher.on('status', (st) => win?.webContents.send(IPC.mapPublishUpdate, st));
   queue.on('status', (s) => win?.webContents.send(IPC.queueUpdate, s));
@@ -615,6 +620,13 @@ function start(): void {
     return saved;
   });
   ipcMain.handle(IPC.tvServerStatus, () => tvServer.status());
+  ipcMain.handle(IPC.tvServerRestart, async () => {
+    role.requireOwner('tv.edit');
+    const st = await tvServer.restart();
+    recordAudit('tv.server_restart', [], st.running ? `port ${st.port}` : (st.error ?? 'stopped'));
+    return st;
+  });
+  ipcMain.handle(IPC.tvServerLogs, () => tvServer.logs());
   ipcMain.handle(IPC.tvPublish, async () => {
     role.requireOwner('tv.edit');
     return tvPublisher.publish('manual');
