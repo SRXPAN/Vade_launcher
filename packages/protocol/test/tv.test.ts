@@ -6,12 +6,34 @@ import {
   encodeQrMatrix,
   isSafeTvImageRef,
   isWifiQrText,
+  looksLikeWifiLabel,
   qrToSvg,
   qrToSvgDataUrl,
   sanitizeTvConfig,
   toPublicTvConfig,
   TV_LIMITS,
 } from '../src';
+
+// Shared Wi-Fi detection table: [input, contains a Wi-Fi payload].
+// Keep IDENTICAL with the club website repo (tests/api.test.mjs) so the two sanitizers cannot silently drift.
+const WIFI_DETECTION_CASES = [
+  ['WIFI:T:WPA;S:a;P:b;;', true],
+  ['wifi:T:WPA;S:a;P:b;;', true],
+  ['  WIFI:T:WPA;S:a;P:b;;', true],
+  ['\u200BWIFI:T:WPA;S:a;P:b;;', true],
+  ['\uFEFFWIFI:T:WPA;S:a;P:b;;', true],
+  ['WI\u200BFI:T:WPA;S:a;P:b;;', true],
+  ['W\u0000IFI:T:WPA;S:a;P:b;;', true],
+  ['WiFi\u00A0:T:WPA;S:a;P:b;;', true],
+  ['\tWIFI:T:nopass;S:Guest;;', true],
+  ['Scan me: WIFI:T:WPA;S:a;P:b;;', true],
+  ['https://x/?q=WIFI:abc', true],
+  ['https://example.com', false],
+  ['', false],
+  ['WIFI', false],
+  ['WIFI;T:WPA;S:a;P:b;;', false],
+  ['Wi-Fi: ask the admin', false],
+];
 
 describe('TV Display config contracts', () => {
   it('provides expected defaults matching TV_LIMITS', () => {
@@ -122,28 +144,35 @@ describe('TV Display config contracts', () => {
 
     expect(sanitized.qrCards.map((c) => c.scope)).toEqual(['both', 'lan', 'lan', 'public']);
 
-    // Explicitly marked 'public'/'both' non-Wi-Fi cards keep their valid scopes
-    const explicit = sanitizeTvConfig({
-      updatedAt: 1700000556,
-      localServerEnabled: true,
-      localServerPort: 7425,
-      qrCards: [
-        { id: 'lan-only', label: 'LAN Note', qrSource: 'generate', qrText: 'Rule #1', scope: 'lan' },
-        { id: 'wifi-forced-pub', label: 'WiFi pub', qrSource: 'generate', qrText: 'WIFI:T:WPA;S:ClubNet;P:Secret99;;', scope: 'public' },
-        { id: 'wifi-forced-both', label: 'WiFi both', qrSource: 'generate', qrText: 'wifi:T:WEP;S:ClubLegacy;P:Secret88;;', scope: 'both' },
-        { id: 'pub', label: 'Instagram', qrSource: 'generate', qrText: 'https://instagram.com/vade', scope: 'public' },
-        { id: 'both', label: 'Telegram', qrSource: 'generate', qrText: 'https://t.me/vade', scope: 'both' },
-      ].slice(0, TV_LIMITS.maxQrCards),
-    });
-    expect(explicit.qrCards[0].scope).toBe('lan');
-    expect(explicit.qrCards[1].scope).toBe('public');
-    expect(explicit.qrCards[2].scope).toBe('both');
-    expect(explicit.qrCards[3].scope).toBe('public');
+    // Explicitly marked 'public'/'both' non-Wi-Fi cards keep their valid scopes.
+    // sanitizeTvConfig keeps at most TV_LIMITS.maxQrCards cards, so the five cards are checked in two batches
+    // (a single 5-card config would silently drop the trailing 'both' card).
+    const explicitCards = [
+      { id: 'lan-only', label: 'LAN Note', qrSource: 'generate', qrText: 'Rule #1', scope: 'lan' },
+      { id: 'wifi-forced-pub', label: 'WiFi pub', qrSource: 'generate', qrText: 'WIFI:T:WPA;S:ClubNet;P:Secret99;;', scope: 'public' },
+      { id: 'wifi-forced-both', label: 'WiFi both', qrSource: 'generate', qrText: 'wifi:T:WEP;S:ClubLegacy;P:Secret88;;', scope: 'both' },
+      { id: 'pub', label: 'Instagram', qrSource: 'generate', qrText: 'https://instagram.com/vade', scope: 'public' },
+      { id: 'both', label: 'Telegram', qrSource: 'generate', qrText: 'https://t.me/vade', scope: 'both' },
+    ];
+    expect(explicitCards.length).toBeGreaterThan(TV_LIMITS.maxQrCards);
+    const explicitBatches = [explicitCards.slice(0, 3), explicitCards.slice(3)].map((qrCards) =>
+      sanitizeTvConfig({ updatedAt: 1700000556, localServerEnabled: true, localServerPort: 7425, qrCards }),
+    );
+    expect(explicitBatches.flatMap((b) => b.qrCards.map((c) => [c.id, c.scope]))).toEqual([
+      ['lan-only', 'lan'],
+      ['wifi-forced-pub', 'public'],
+      ['wifi-forced-both', 'both'],
+      ['pub', 'public'],
+      ['both', 'both'],
+    ]);
 
-    const pub = toPublicTvConfig(explicit);
-    expect('localServerEnabled' in pub).toBe(false);
-    expect('localServerPort' in pub).toBe(false);
-    expect(pub.qrCards.map((c) => c.id)).toEqual(['pub']);
+    const explicitPub = explicitBatches.map((b) => toPublicTvConfig(b));
+    for (const pub of explicitPub) {
+      expect('localServerEnabled' in pub).toBe(false);
+      expect('localServerPort' in pub).toBe(false);
+    }
+    expect(explicitPub.flatMap((p) => p.qrCards.map((c) => c.id))).toEqual(['pub', 'both']);
+    expect(explicitPub[1].qrCards.find((c) => c.id === 'both')?.scope).toBe('both');
 
     const pubBoth = toPublicTvConfig(
       sanitizeTvConfig({
@@ -167,6 +196,141 @@ describe('TV Display config contracts', () => {
     expect(obfuscated.qrCards[0].scope).toBe('lan');
     const obfuscatedPub = toPublicTvConfig(obfuscated);
     expect(obfuscatedPub.qrCards).toEqual([]);
+  });
+
+  it('shared Wi-Fi detection table matches isWifiQrText and the public filter (kept identical with the site repo)', () => {
+    for (const [input, expected] of WIFI_DETECTION_CASES) {
+      const name = JSON.stringify(input);
+      expect(isWifiQrText(input), name).toBe(expected);
+      const pub = toPublicTvConfig(sanitizeTvConfig({ qrCards: [{ id: 'c', label: 'Card', qrText: input, scope: 'public' }] }));
+      expect(pub.qrCards.length, name).toBe(expected ? 0 : 1);
+    }
+  });
+
+  it('detects WIFI: anywhere in the text, in any case, through zero-width / BOM / NUL characters', () => {
+    expect(isWifiQrText('Guest network -> WIFI:T:WPA;S:Club;P:pw;;')).toBe(true);
+    expect(isWifiQrText('wIfI:T:WPA;S:Club;P:pw;;')).toBe(true);
+    expect(isWifiQrText('W\u200BI\uFEFFF\u0000I:T:WPA;S:Club;P:pw;;')).toBe(true);
+    expect(isWifiQrText('https://vade.pl/wifi')).toBe(false);
+    expect(isWifiQrText(42)).toBe(false);
+
+    const clean = sanitizeTvConfig({
+      qrCards: [
+        { id: 'mid', label: 'Info', qrText: 'Guest network -> WIFI:T:WPA;S:Club;P:pw;;' },
+        { id: 'mixed', label: 'Info', qrText: 'wIfI:T:WPA;S:Club;P:pw;;' },
+        { id: 'nul', label: 'Info', qrText: 'W\u200BI\uFEFFF\u0000I:T:WPA;S:Club;P:pw;;' },
+        { id: 'site', label: 'Info', qrText: 'https://vade.pl/wifi' },
+      ],
+    });
+    expect(clean.qrCards.map((c) => [c.id, c.scope])).toEqual([
+      ['mid', 'lan'],
+      ['mixed', 'lan'],
+      ['nul', 'lan'],
+      ['site', 'both'],
+    ]);
+  });
+
+  it('migrates unscoped cards with Wi-Fi-looking labels to lan, respects explicit scopes, and normalises scope case/whitespace', () => {
+    expect(looksLikeWifiLabel('Wi-Fi')).toBe(true);
+    expect(looksLikeWifiLabel(undefined, 'Hasło do sieci')).toBe(true);
+    expect(looksLikeWifiLabel('WLAN')).toBe(true);
+    expect(looksLikeWifiLabel('Пароль')).toBe(true);
+    expect(looksLikeWifiLabel('Password')).toBe(true);
+    expect(looksLikeWifiLabel('Wi\u200B-Fi')).toBe(true);
+    expect(looksLikeWifiLabel('Instagram', 'Follow us', null, 7)).toBe(false);
+
+    const upload = { qrSource: 'upload', qrImageDataUrl: '/tv-assets/0123456789abcdef.png' };
+    const unscoped = sanitizeTvConfig({
+      qrCards: [
+        { ...upload, id: 'wifi-label', label: 'Wi-Fi' },
+        { ...upload, id: 'haslo-sub', label: 'Internet', sublabel: 'Hasło' },
+        { ...upload, id: 'bad-scope', label: 'WiFi', scope: 'everywhere' },
+        { ...upload, id: 'insta', label: 'Instagram' },
+      ],
+    });
+    expect(unscoped.qrCards.map((c) => [c.id, c.scope])).toEqual([
+      ['wifi-label', 'lan'],
+      ['haslo-sub', 'lan'],
+      ['bad-scope', 'lan'],
+      ['insta', 'both'],
+    ]);
+    expect(toPublicTvConfig(unscoped).qrCards.map((c) => c.id)).toEqual(['insta']);
+
+    // The owner's explicit choice wins over the label heuristic for non-Wi-Fi payloads
+    const explicit = sanitizeTvConfig({
+      qrCards: [
+        { ...upload, id: 'wifi-both', label: 'Wi-Fi', scope: 'both' },
+        { ...upload, id: 'haslo-pub', label: 'Internet', sublabel: 'Hasło', scope: 'public' },
+      ],
+    });
+    expect(explicit.qrCards.map((c) => c.scope)).toEqual(['both', 'public']);
+    expect(toPublicTvConfig(explicit).qrCards.map((c) => c.id)).toEqual(['wifi-both', 'haslo-pub']);
+
+    const cased = sanitizeTvConfig({
+      qrCards: [
+        { id: 'upper', label: 'Door', qrText: 'DOOR-1', scope: 'LAN' },
+        { id: 'padded', label: 'Door', qrText: 'DOOR-2', scope: ' lan ' },
+        { id: 'pub', label: 'Site', qrText: 'https://vade.pl', scope: ' Public ' },
+        { id: 'both', label: 'Tg', qrText: 'https://t.me/vade', scope: 'BOTH' },
+      ],
+    });
+    expect(cased.qrCards.map((c) => c.scope)).toEqual(['lan', 'lan', 'public', 'both']);
+    expect(toPublicTvConfig(cased).qrCards.map((c) => c.id)).toEqual(['pub', 'both']);
+  });
+
+  it('stores qrText unchanged apart from trim/limit (multi-line vCard, tabs, ZWJ) while detecting Wi-Fi on the raw text', () => {
+    const vcard = 'BEGIN:VCARD\nVERSION:3.0\nFN:VADE\tClub\nTEL:+48123456789\nNOTE:\u200D\u200Cok\nEND:VCARD';
+    const clean = sanitizeTvConfig({
+      qrCards: [
+        { id: 'vcard', label: 'Contact', qrText: `  ${vcard}\n` },
+        { id: 'long', label: 'Long', qrText: 'x'.repeat(520) + 'WIFI:T:WPA;S:Club;P:pw;;' },
+      ],
+    });
+    expect(clean.qrCards[0].qrText).toBe(vcard);
+    expect(clean.qrCards[0].scope).toBe('both');
+    // Detection runs on the raw input: the WIFI: tail beyond the 500-char limit still forces 'lan'
+    expect(clean.qrCards[1].qrText).toBe('x'.repeat(500));
+    expect(clean.qrCards[1].scope).toBe('lan');
+
+    const reloaded = sanitizeTvConfig(JSON.parse(JSON.stringify(clean)));
+    expect(reloaded.qrCards[0].qrText).toBe(vcard);
+    expect(toPublicTvConfig(clean).qrCards.map((c) => c.qrText)).toEqual([vcard]);
+  });
+
+  it('public config drops disabled slides/cards, Wi-Fi in card labels and blanks WIFI: slide texts', () => {
+    const png = '/tv-assets/0123456789abcdef.png';
+    const pub = toPublicTvConfig(
+      sanitizeTvConfig({
+        updatedAt: 1700000777,
+        localServerEnabled: true,
+        localServerPort: 7425,
+        slides: [
+          { id: 'off', enabled: false, imageDataUrl: png, mode: 'with_text', title: 'Hidden promo' },
+          { id: 'wifi-title', enabled: true, imageDataUrl: png, mode: 'with_text', title: 'WIFI:T:WPA;S:Club;P:SlideTitlePw;;', subtitle: 'Welcome' },
+          { id: 'wifi-sub', enabled: true, imageDataUrl: png, mode: 'with_text', title: 'Tournament', subtitle: 'join wifi:T:WPA;S:Club;P:SlideSubPw;;' },
+        ],
+        qrCards: [
+          { id: 'off-card', enabled: false, label: 'Old promo', qrText: 'https://vade.pl/old', scope: 'public' },
+          { id: 'sub-wifi', label: 'Internet', sublabel: 'WIFI:T:WPA;S:Club;P:SublabelPw;;', qrText: 'https://vade.pl', scope: 'public' },
+          { id: 'label-wifi', label: 'W\u200BIFI:S:Club;P:LabelPw;;', qrText: 'https://vade.pl', scope: 'both' },
+          { id: 'ok', label: 'Instagram', qrText: 'https://instagram.com/vade', scope: 'both' },
+        ],
+      }),
+    );
+
+    expect(pub.slides.map((s) => s.id)).toEqual(['wifi-title', 'wifi-sub']);
+    expect(pub.slides[0]).not.toHaveProperty('title');
+    expect(pub.slides[0].subtitle).toBe('Welcome');
+    expect(pub.slides[1].title).toBe('Tournament');
+    expect(pub.slides[1]).not.toHaveProperty('subtitle');
+    expect(pub.qrCards.map((c) => c.id)).toEqual(['ok']);
+
+    const json = JSON.stringify(pub);
+    expect(json).not.toMatch(/wifi:/i);
+    expect(json).not.toMatch(/localServer/);
+    for (const secret of ['SlideTitlePw', 'SlideSubPw', 'SublabelPw', 'LabelPw', 'Hidden promo', 'Old promo']) {
+      expect(json).not.toContain(secret);
+    }
   });
 });
 

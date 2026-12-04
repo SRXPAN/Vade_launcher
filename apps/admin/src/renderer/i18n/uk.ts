@@ -529,6 +529,7 @@ export const uk = {
   'tv.qrScopePublic': 'Лише сайт',
   'tv.qrScopeBoth': 'Всюди',
   'tv.wifiLanOnlyNote': 'QR-коди Wi-Fi ніколи не публікуються на сайт із міркувань безпеки.',
+  'tv.qrUploadScopeHint': 'Якщо це QR-код Wi-Fi, оберіть «Лише в залі»: на картинці зашифровано пароль.',
   'tv.qrBgType': 'Фон картки 3:4',
   'tv.qrBgColor': 'Колір',
   'tv.qrBgImage': 'Картинка 3:4',

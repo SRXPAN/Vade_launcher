@@ -8,14 +8,34 @@ const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const INVISIBLE_FORMAT_RE = /[\u0000-\u001f\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 const INVISIBLE_OR_SPACE_RE = /[\s\u0000-\u0020\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 
-/** Checks whether a QR text payload encodes Wi-Fi credentials (`WIFI:...`). */
+const WIFI_LABEL_RE = /wi-?fi|wlan|has[lł]o|пароль|password/i;
+
+/**
+ * Checks whether a text contains a Wi-Fi credentials payload: `WIFI:` anywhere in it, case-insensitive,
+ * ignoring whitespace and invisible/format characters. Keep in sync with the club website (functions/api/tv-config.js).
+ */
 export function isWifiQrText(v: unknown): boolean {
-  return typeof v === 'string' && /^WIFI:/i.test(v.replace(INVISIBLE_OR_SPACE_RE, ''));
+  return typeof v === 'string' && /WIFI:/i.test(v.replace(INVISIBLE_OR_SPACE_RE, ''));
 }
 
-function normalizeQrScope(rawScope: unknown, qrText: string): TvQrScope {
-  if (rawScope === 'lan' || rawScope === 'public' || rawScope === 'both') return rawScope;
-  return isWifiQrText(qrText) ? 'lan' : 'both';
+/**
+ * Heuristic for QR cards without a valid explicit scope (e.g. a Wi-Fi QR uploaded as an image):
+ * true if any text mentions Wi-Fi, WLAN or a password.
+ */
+export function looksLikeWifiLabel(...texts: unknown[]): boolean {
+  return texts.some((t) => typeof t === 'string' && WIFI_LABEL_RE.test(t.replace(INVISIBLE_FORMAT_RE, '')));
+}
+
+function parseQrScope(raw: unknown): TvQrScope | null {
+  const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return s === 'lan' || s === 'public' || s === 'both' ? s : null;
+}
+
+/** Resolves a card's scope from RAW (uncleaned) input; cards without a valid scope that look like Wi-Fi stay in the hall. */
+function normalizeQrScope(rawScope: unknown, rawQrText: unknown, rawLabel: unknown, rawSublabel: unknown): TvQrScope {
+  const explicit = parseQrScope(rawScope);
+  if (explicit) return explicit;
+  return isWifiQrText(rawQrText) || looksLikeWifiLabel(rawLabel, rawSublabel) ? 'lan' : 'both';
 }
 
 /** Checks whether a TV banner or QR image reference is a safe base64 data URI or local /tv-assets/ path. */
@@ -110,13 +130,13 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
     const label = typeof c.label === 'string' ? c.label.trim().slice(0, 40) : '';
     const sublabel = typeof c.sublabel === 'string' ? c.sublabel.trim().slice(0, 60) : '';
     const qrSource: TvQrSource = c.qrSource === 'upload' ? 'upload' : 'generate';
-    const qrText = typeof c.qrText === 'string' ? c.qrText.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 500) : '';
+    const qrText = typeof c.qrText === 'string' ? c.qrText.trim().slice(0, 500) : '';
     const qrImageDataUrl = isSafeTvImageRef(c.qrImageDataUrl) ? c.qrImageDataUrl.trim() : undefined;
     const bgType: TvQrBgType = c.bgType === 'image' ? 'image' : 'color';
     const bgColorRaw = typeof c.bgColor === 'string' ? c.bgColor.trim() : '';
     const bgColor = HEX_COLOR_RE.test(bgColorRaw) ? bgColorRaw.toLowerCase() : '#161b26';
     const bgImageDataUrl = isSafeTvImageRef(c.bgImageDataUrl) ? c.bgImageDataUrl.trim() : undefined;
-    const scope = normalizeQrScope(c.scope, qrText);
+    const scope = normalizeQrScope(c.scope, c.qrText, c.label, c.sublabel);
     qrCards.push({
       id: cleanUniqueId(c.id, cardIds, 'qr'),
       enabled: c.enabled !== false,
@@ -143,15 +163,29 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
   };
 }
 
-/** Strips LAN-only fields and Wi-Fi / LAN-scoped QR cards before publishing to the public club website. */
+/**
+ * Builds the config published to the public club website: no localServer* fields, no disabled slides/cards,
+ * no LAN-scoped or Wi-Fi QR cards (`WIFI:` in qrText, label or sublabel), and no slide title/subtitle containing `WIFI:`.
+ * An explicit 'public'/'both' scope on a non-Wi-Fi card is respected even if its label looks like Wi-Fi.
+ */
 export function toPublicTvConfig(cfg: TvDisplayConfig): PublicTvDisplayConfig {
   const clean = sanitizeTvConfig(cfg);
+  const slides = clean.slides
+    .filter((s) => s.enabled)
+    .map(({ title, subtitle, ...rest }): TvSlide => ({
+      ...rest,
+      ...(title && !isWifiQrText(title) ? { title } : {}),
+      ...(subtitle && !isWifiQrText(subtitle) ? { subtitle } : {}),
+    }));
+  const qrCards = clean.qrCards.filter(
+    (c) => c.enabled && c.scope !== 'lan' && !isWifiQrText(c.qrText) && !isWifiQrText(c.label) && !isWifiQrText(c.sublabel),
+  );
   return {
     updatedAt: clean.updatedAt,
     lang: clean.lang,
     defaultSlideDurationSec: clean.defaultSlideDurationSec,
-    slides: clean.slides,
-    qrCards: clean.qrCards.filter((c) => c.scope !== 'lan' && !isWifiQrText(c.qrText)),
+    slides,
+    qrCards,
   };
 }
 

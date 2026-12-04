@@ -531,6 +531,7 @@ export const en: Record<I18nKey, string> = {
   'tv.qrScopePublic': 'Website only',
   'tv.qrScopeBoth': 'Everywhere',
   'tv.wifiLanOnlyNote': 'Wi-Fi QR codes are never published to the public website for security.',
+  'tv.qrUploadScopeHint': 'If this is a Wi-Fi QR code, choose “Hall only (LAN)”: the image contains the password.',
   'tv.qrBgType': '3:4 card background',
   'tv.qrBgColor': 'Color',
   'tv.qrBgImage': 'Image 3:4',

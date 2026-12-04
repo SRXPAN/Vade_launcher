@@ -1527,7 +1527,10 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
                             onChange={(e) =>
                               mutateDraft((d) => {
                                 const item = d.qrCards.find((x) => x.id === card.id);
-                                if (item) item.qrText = e.target.value;
+                                if (!item) return;
+                                item.qrText = e.target.value;
+                                // Wi-Fi payloads carry the password: keep such cards in the hall only.
+                                if (item.qrSource === 'generate' && isWifiQrText(item.qrText)) item.scope = 'lan';
                               })
                             }
                           />
@@ -1655,6 +1658,9 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
                           <span className="hint" style={{ color: 'var(--warn)' }}>
                             {tr('tv.wifiLanOnlyNote')}
                           </span>
+                        )}
+                        {card.qrSource === 'upload' && (card.scope ?? 'both') !== 'lan' && (
+                          <span className="hint">{tr('tv.qrUploadScopeHint')}</span>
                         )}
                       </div>
 

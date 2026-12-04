@@ -531,6 +531,7 @@ export const pl: Record<I18nKey, string> = {
   'tv.qrScopePublic': 'Tylko strona',
   'tv.qrScopeBoth': 'Wszędzie',
   'tv.wifiLanOnlyNote': 'Kody QR Wi-Fi nigdy nie są publikowane na stronie ze względów bezpieczeństwa.',
+  'tv.qrUploadScopeHint': 'Jeśli to kod QR Wi-Fi, wybierz «Tylko w sali»: obraz zawiera hasło.',
   'tv.qrBgType': 'Tło karty 3:4',
   'tv.qrBgColor': 'Kolor',
   'tv.qrBgImage': 'Grafika 3:4',
