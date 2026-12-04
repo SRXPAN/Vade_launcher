@@ -22,9 +22,11 @@ describe('TV Display config contracts', () => {
       defaultSlideDurationSec: 8,
       localServerEnabled: true,
       localServerPort: DEFAULT_TV_PORT,
+      autoPublish: true,
       slides: [],
       qrCards: [],
     });
+    expect(cfg.autoPublish).toBe(true);
     expect(DEFAULT_TV_PORT).toBe(7425);
   });
 
@@ -65,6 +67,11 @@ describe('TV Display config contracts', () => {
     expect(clean.defaultSlideDurationSec).toBe(TV_LIMITS.maxDurationSec);
     expect(clean.localServerEnabled).toBe(false);
     expect(clean.localServerPort).toBe(TV_LIMITS.minPort);
+    expect(clean.autoPublish).toBe(true);
+
+    expect(sanitizeTvConfig({ autoPublish: false }).autoPublish).toBe(false);
+    expect(sanitizeTvConfig({ autoPublish: 'no' }, { ...defaultTvConfig(), autoPublish: false }).autoPublish).toBe(false);
+    expect(sanitizeTvConfig({ autoPublish: true }, { ...defaultTvConfig(), autoPublish: false }).autoPublish).toBe(true);
 
     expect(clean.slides).toHaveLength(TV_LIMITS.maxSlides);
     expect(new Set(clean.slides.map((s) => s.id)).size).toBe(TV_LIMITS.maxSlides);
@@ -143,6 +150,7 @@ describe('TV Display config contracts', () => {
     const pub = toPublicTvConfig(explicit);
     expect('localServerEnabled' in pub).toBe(false);
     expect('localServerPort' in pub).toBe(false);
+    expect('autoPublish' in pub).toBe(false);
     expect(pub.qrCards.map((c) => c.id)).toEqual(['pub']);
 
     const pubBoth = toPublicTvConfig(

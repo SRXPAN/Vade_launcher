@@ -140,6 +140,7 @@ describe('public status for the website', () => {
       'ZeroWidthPass',
       'localServerPort',
       'localServerEnabled',
+      'autoPublish',
       'Staff Door Code',
       'LAN ONLY SECRET',
       'STAFF-9911',

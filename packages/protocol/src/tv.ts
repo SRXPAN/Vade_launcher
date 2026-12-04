@@ -57,6 +57,7 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
     defaultSlideDurationSec: TV_LIMITS.defaultDurationSec,
     localServerEnabled: true,
     localServerPort: 7425,
+    autoPublish: true,
     slides: [],
     qrCards: [],
   };
@@ -73,6 +74,7 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
   );
   const localServerEnabled = typeof src.localServerEnabled === 'boolean' ? src.localServerEnabled : base.localServerEnabled;
   const localServerPort = clampInt(src.localServerPort, TV_LIMITS.minPort, TV_LIMITS.maxPort, base.localServerPort);
+  const autoPublish = typeof src.autoPublish === 'boolean' ? src.autoPublish : (base.autoPublish ?? true);
 
   const slideIds = new Set<string>();
   const slides: TvSlide[] = [];
@@ -138,6 +140,7 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
     defaultSlideDurationSec,
     localServerEnabled,
     localServerPort,
+    autoPublish,
     slides,
     qrCards,
   };

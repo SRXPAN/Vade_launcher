@@ -309,6 +309,7 @@ export function defaultTvConfig(): TvDisplayConfig {
     defaultSlideDurationSec: TV_LIMITS.defaultDurationSec,
     localServerEnabled: true,
     localServerPort: DEFAULT_TV_PORT,
+    autoPublish: true,
     slides: [],
     qrCards: [],
   };

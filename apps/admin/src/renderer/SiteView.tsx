@@ -1,11 +1,12 @@
 import { CircleCheck, CircleX, Eye, EyeOff, Globe, Info, LoaderCircle, Plug, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { buildSitePayload, PUBLIC_STATUS_TITLES, type AppSettings, type PcRecord, type PcRuntime, type PublicPcStatus } from '@vade/protocol';
+import { buildSitePayload, deriveTvConfigUrl, PUBLIC_STATUS_TITLES, type AppSettings, type PcRecord, type PcRuntime, type PublicPcStatus } from '@vade/protocol';
 import type { SiteEvent, SiteStatus, SiteTestResult } from '../shared/api';
 import { api, errorText } from './api';
 import { fmtDateTime } from './format';
 import { useI18n } from './i18n';
 import { SaveBar } from './SaveBar';
+import { TvRemoteStatusBox, useTvRemoteStatus } from './TvRemoteStatus';
 import { Option } from './ui';
 import { useDraft } from './useDraft';
 
@@ -33,6 +34,8 @@ export function SiteView({ settings, onSaved, pcs, runtimes }: Props) {
   const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<SiteTestResult | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
+  const tvEndpointUrl = deriveTvConfigUrl(settings.site.url);
+  const { publishStatus: tvPublishStatus, checkingRemote: checkingTvRemote, checkRemote: checkTvRemote } = useTvRemoteStatus(tvEndpointUrl);
 
   useEffect(() => {
     void api.getSiteStatus().then(setStatus);
@@ -200,6 +203,12 @@ export function SiteView({ settings, onSaved, pcs, runtimes }: Props) {
             ) : (
               <div className="dim">Завантаження…</div>
             )}
+            <TvRemoteStatusBox
+              publishStatus={tvPublishStatus}
+              hasEndpoint={Boolean(tvEndpointUrl)}
+              checking={checkingTvRemote}
+              onCheck={() => void checkTvRemote()}
+            />
           </section>
         </div>
 

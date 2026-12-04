@@ -243,6 +243,7 @@ export class TvStore {
       defaultSlideDurationSec: cfg.defaultSlideDurationSec,
       localServerEnabled: cfg.localServerEnabled,
       localServerPort: cfg.localServerPort,
+      autoPublish: cfg.autoPublish ?? true,
       slides,
       qrCards,
     };

@@ -38,7 +38,7 @@ import {
   type TvSlide,
   type TvSlideMode,
 } from '@vade/protocol';
-import type { TvPublishStatus, TvServerStatus } from '../shared/api';
+import type { TvServerStatus } from '../shared/api';
 import { api, errorText } from './api';
 import { fmtDateTime } from './format';
 import { useI18n } from './i18n';
@@ -52,6 +52,7 @@ import {
 } from './imageOpt';
 import { useRole } from './role';
 import { SaveBar } from './SaveBar';
+import { TvRemoteStatusBox, useTvRemoteStatus } from './TvRemoteStatus';
 import { Option, Segmented, Switch, useToast } from './ui';
 
 interface Props {
@@ -231,13 +232,15 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
   const [saved, setSaved] = useState<TvDisplayConfig | null>(null);
   const [draft, setDraft] = useState<TvDisplayConfig | null>(null);
   const [serverStatus, setServerStatus] = useState<TvServerStatus | null>(null);
-  const [publishStatus, setPublishStatus] = useState<TvPublishStatus | null>(null);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [optimizing, setOptimizing] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [previewSlideIdx, setPreviewSlideIdx] = useState(0);
   const [wifiDrafts, setWifiDrafts] = useState<Record<string, WifiDraft>>({});
+
+  const tvEndpointUrl = deriveTvConfigUrl(settings.site.url);
+  const { publishStatus, setPublishStatus, checkingRemote, checkRemote } = useTvRemoteStatus(tvEndpointUrl);
 
   const addSlideInputRef = useRef<HTMLInputElement>(null);
   const replaceSlideInputRef = useRef<HTMLInputElement>(null);
@@ -265,19 +268,11 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
         if (alive) setServerStatus(st);
       })
       .catch(() => undefined);
-    void api
-      .getTvPublishStatus()
-      .then((st) => {
-        if (alive) setPublishStatus(st);
-      })
-      .catch(() => undefined);
 
     const offServer = api.onTvServerStatus((st) => setServerStatus(st));
-    const offPublish = api.onTvPublishStatus((st) => setPublishStatus(st));
     return () => {
       alive = false;
       offServer();
-      offPublish();
     };
   }, [toast]);
 
@@ -547,7 +542,6 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
     return <div className="loading">...</div>;
   }
 
-  const tvEndpointUrl = deriveTvConfigUrl(settings.site.url);
   const activePreviewSlide = enabledSlides[previewSlideIdx] ?? enabledSlides[0] ?? null;
   const lastPub = publishStatus?.lastResult ?? null;
   const lastPubAt = publishStatus?.lastPublishAt ?? null;
@@ -745,7 +739,14 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
           </h2>
           <div className="hint">{tr('tv.displayDesc')}</div>
 
-          <div className="form-grid">
+          <Option
+            title={tr('tv.autoPublish')}
+            desc={tr('tv.autoPublishDesc')}
+            on={draft.autoPublish !== false}
+            onChange={(v) => mutateDraft((d) => void (d.autoPublish = v))}
+          />
+
+          <div className="form-grid" style={{ marginTop: 10 }}>
             <div className="field">
               <label>{tr('tv.displayLang')}</label>
               <div>
@@ -863,6 +864,13 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
               {tr('tv.publishAutoSaveHint')}
             </div>
           )}
+
+          <TvRemoteStatusBox
+            publishStatus={publishStatus}
+            hasEndpoint={Boolean(tvEndpointUrl)}
+            checking={checkingRemote}
+            onCheck={() => void checkRemote()}
+          />
         </section>
       </div>
 

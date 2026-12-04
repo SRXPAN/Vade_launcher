@@ -747,8 +747,9 @@ export interface TvDisplayConfig {
   defaultSlideDurationSec: number;
   localServerEnabled: boolean;
   localServerPort: number;
+  autoPublish?: boolean;
   slides: TvSlide[];
   qrCards: TvQrCard[];
 }
 
-export type PublicTvDisplayConfig = Omit<TvDisplayConfig, 'localServerEnabled' | 'localServerPort'>;
+export type PublicTvDisplayConfig = Omit<TvDisplayConfig, 'localServerEnabled' | 'localServerPort' | 'autoPublish'>;

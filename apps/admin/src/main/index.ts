@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { BrowserWindow, ipcMain, Menu, nativeTheme, shell, Tray } from 'electron';
-import { sanitizeMapLayout, type AppSettings, type AuditAction, type DiagNotifyArgs, type PcRecord, type RestartLauncherApp, type ThemeMode, type TvDisplayConfig } from '@vade/protocol';
+import { deriveTvConfigUrl, sanitizeMapLayout, type AppSettings, type AuditAction, type DiagNotifyArgs, type PcRecord, type RestartLauncherApp, type ThemeMode, type TvDisplayConfig } from '@vade/protocol';
 import { app, dialog } from 'electron';
 import { requiresOwnerForAction, RoleController } from '../shared/access';
 import {
@@ -180,6 +180,12 @@ function start(): void {
     getSiteSettings: () => store.settings.site,
     getHydratedConfig: () => tvStore.getHydratedConfig(),
     userAgent: `VadeLauncher/${app.getVersion()}`,
+    onPublish: (res, source) => {
+      const summary = res.ok
+        ? `${source} · ${res.url ?? 'ok'}`
+        : `${source} · ${res.error ?? `HTTP ${res.status ?? 'error'}`}`;
+      recordAudit('tv.publish', [], summary);
+    },
   });
   const mapPublisher = new MapPublisher({
     getSiteSettings: () => store.settings.site,
@@ -225,7 +231,15 @@ function start(): void {
     hub.pushConfigAll();
     discovery.reconfigure();
     // Only site settings changes force a new request; other edits must not spend the daily budget.
-    if (JSON.stringify(prev.site) !== JSON.stringify(saved.site)) site.reconfigure();
+    if (JSON.stringify(prev.site) !== JSON.stringify(saved.site)) {
+      site.reconfigure();
+      if (!deriveTvConfigUrl(saved.site.url)) {
+        tvPublisher.cancelPending();
+        tvPublisher.resetRemote();
+      } else {
+        void tvPublisher.checkRemote();
+      }
+    }
     if (JSON.stringify(prev.backup) !== JSON.stringify(saved.backup)) autoBackup.reconfigure();
     if (prev.security.ownerSessionMin !== saved.security.ownerSessionMin) role.syncPinConfig();
     recordAudit('settings.save');
@@ -537,6 +551,18 @@ function start(): void {
         nativeTheme.themeSource = store.settings.ui.theme;
         tvServer.notifyStatus();
         tvServer.notifyLayout();
+        tvPublisher.notifyLocalChange();
+        if (!deriveTvConfigUrl(store.settings.site.url)) {
+          tvPublisher.cancelPending();
+          tvPublisher.resetRemote();
+        } else {
+          if (tvStore.getHydratedConfig().autoPublish === false) {
+            tvPublisher.cancelPending();
+          } else {
+            tvPublisher.schedulePublish();
+          }
+          void tvPublisher.checkRemote();
+        }
         mapPublisher.schedulePublish();
         win?.webContents.send(IPC.pcsChanged, store.pcs);
         recordAudit('backup.import', [], r.path);
@@ -572,6 +598,12 @@ function start(): void {
     const prevEnabled = tvStore.getHydratedConfig().localServerEnabled;
     const saved = tvStore.save(cfg);
     await tvServer.reconfigure();
+    tvPublisher.notifyLocalChange();
+    if (saved.autoPublish !== false) {
+      tvPublisher.schedulePublish();
+    } else {
+      tvPublisher.cancelPending();
+    }
     recordAudit(
       'tv.save',
       [],
@@ -585,11 +617,10 @@ function start(): void {
   ipcMain.handle(IPC.tvServerStatus, () => tvServer.status());
   ipcMain.handle(IPC.tvPublish, async () => {
     role.requireOwner('tv.edit');
-    const res = await tvPublisher.publish();
-    if (res.ok) recordAudit('tv.publish', [], res.url);
-    return res;
+    return tvPublisher.publish('manual');
   });
   ipcMain.handle(IPC.tvPublishStatus, () => tvPublisher.status());
+  ipcMain.handle(IPC.tvCheckRemote, () => tvPublisher.checkRemote());
   ipcMain.handle(IPC.tvOpenPreview, async () => {
     const st = tvServer.status();
     if (!st.running) {
@@ -728,6 +759,7 @@ function start(): void {
     discovery.stop();
     wol.stop();
     site.stop();
+    tvPublisher.stop();
     mapPublisher.stop();
     void tvServer.stop();
     autoBackup.stop();
@@ -764,6 +796,7 @@ function start(): void {
   discovery.start();
   wol.start();
   site.start();
+  tvPublisher.startRemotePolling();
   autoBackup.start();
   void tvServer.start();
   applyAutostart(store.settings.ui.autostart);

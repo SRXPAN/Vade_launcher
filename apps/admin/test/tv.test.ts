@@ -287,8 +287,14 @@ describe('TvStore', () => {
     );
 
     const legacyStore = new TvStore(tmp);
+    expect(legacyStore.getHydratedConfig().autoPublish).toBe(true);
     expect(legacyStore.getHydratedConfig().qrCards.map((c) => c.scope)).toEqual(['lan', 'both']);
     expect(legacyStore.getLocalServedConfig().qrCards.map((c) => c.scope)).toEqual(['lan', 'both']);
+
+    const disabledSaved = legacyStore.save({ ...legacyStore.getHydratedConfig(), autoPublish: false });
+    expect(disabledSaved.autoPublish).toBe(false);
+    expect(legacyStore.getLocalServedConfig().autoPublish).toBe(false);
+    expect(new TvStore(tmp).getHydratedConfig().autoPublish).toBe(false);
   });
 });
 
@@ -628,6 +634,343 @@ describe('TvPublisher', () => {
 
     const parsed = JSON.parse(rawBody) as { qrCards: Array<{ id: string }> };
     expect(parsed.qrCards.map((c) => c.id)).toEqual(['pub-card', 'both-card']);
+    expect('autoPublish' in parsed).toBe(false);
+  });
+
+  it('debounces rapid schedulePublish() calls into one auto-publish after 3 s and respects autoPublish/URL gates', async () => {
+    vi.useFakeTimers();
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), lang: 'ua', autoPublish: true });
+
+    let siteUrl = 'https://club.vade.gg/api/club-status';
+    const fetchCalls: Array<{ method: string }> = [];
+    const onPublishCalls: Array<{ ok: boolean; source: 'manual' | 'auto' }> = [];
+
+    const publisher = new TvPublisher({
+      getSiteSettings: () => ({
+        enabled: false, // TV auto-publish works even if PC status sync toggle is off, as long as URL is set
+        url: siteUrl,
+        token: 'tok',
+        heartbeatSec: 600,
+        debounceSec: 2,
+        dailyLimit: 900,
+      }),
+      getHydratedConfig: () => store.getHydratedConfig(),
+      userAgent: 'VadeAdmin/0.6.0',
+      fetchImpl: async (_input, init) => {
+        fetchCalls.push({ method: String(init?.method ?? 'GET') });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+      onPublish: (res, source) => onPublishCalls.push({ ok: res.ok, source }),
+    });
+
+    publisher.schedulePublish();
+    publisher.schedulePublish();
+    publisher.schedulePublish();
+    expect(publisher.status().pending).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(fetchCalls).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchCalls).toHaveLength(1);
+    expect(publisher.status().pending).toBe(false);
+    expect(publisher.status().remote.state).toBe('synced');
+    expect(onPublishCalls).toEqual([{ ok: true, source: 'auto' }]);
+
+    // Skips when autoPublish === false
+    store.save({ ...store.getHydratedConfig(), autoPublish: false });
+    publisher.schedulePublish();
+    expect(publisher.status().pending).toBe(false);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetchCalls).toHaveLength(1);
+
+    // Skips when URL is missing
+    store.save({ ...store.getHydratedConfig(), autoPublish: true });
+    siteUrl = '';
+    publisher.schedulePublish();
+    expect(publisher.status().pending).toBe(false);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetchCalls).toHaveLength(1);
+
+    publisher.stop();
+  });
+
+  it('retries failed auto-publishes with 30s -> 2m -> 10m backoff, stops after 3 retries, and resets on manual/cancel/stop', async () => {
+    vi.useFakeTimers();
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), autoPublish: true });
+
+    let fail = true;
+    const onPublishCalls: Array<{ ok: boolean; source: 'manual' | 'auto' }> = [];
+
+    const publisher = new TvPublisher({
+      getSiteSettings: () => ({
+        enabled: true,
+        url: 'https://club.vade.gg/api/club-status',
+        token: 'tok',
+        heartbeatSec: 600,
+        debounceSec: 2,
+        dailyLimit: 900,
+      }),
+      getHydratedConfig: () => store.getHydratedConfig(),
+      userAgent: 'VadeAdmin/0.6.0',
+      fetchImpl: async () => {
+        if (fail) return new Response('Server Error', { status: 500, statusText: 'Internal Server Error' });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+      onPublish: (res, source) => onPublishCalls.push({ ok: res.ok, source }),
+    });
+
+    publisher.schedulePublish();
+    // Initial auto publish after 3s
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(onPublishCalls).toHaveLength(1);
+    expect(onPublishCalls[0]).toEqual({ ok: false, source: 'auto' });
+    expect(publisher.status().pending).toBe(true);
+    expect(publisher.status().retryAttempt).toBe(1);
+    expect(publisher.status().nextRetryAt).toBeTruthy();
+
+    // Retry #1 after 30s
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(onPublishCalls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onPublishCalls).toHaveLength(2);
+    expect(publisher.status().retryAttempt).toBe(2);
+
+    // Retry #2 after 2 min (120s)
+    await vi.advanceTimersByTimeAsync(119_999);
+    expect(onPublishCalls).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onPublishCalls).toHaveLength(3);
+    expect(publisher.status().retryAttempt).toBe(3);
+
+    // Retry #3 after 10 min (600s) -> stops retrying after 3rd retry fails
+    await vi.advanceTimersByTimeAsync(599_999);
+    expect(onPublishCalls).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onPublishCalls).toHaveLength(4);
+    expect(publisher.status().pending).toBe(false);
+    expect(publisher.status().nextRetryAt).toBeNull();
+
+    // No 4th retry even after long wait
+    await vi.advanceTimersByTimeAsync(1_200_000);
+    expect(onPublishCalls).toHaveLength(4);
+
+    // Manual publish resets retryAttempt and clears pending retry
+    publisher.schedulePublish();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(onPublishCalls).toHaveLength(5);
+    expect(publisher.status().pending).toBe(true);
+    expect(publisher.status().retryAttempt).toBe(1);
+
+    fail = false;
+    const manualRes = await publisher.publish('manual');
+    expect(manualRes.ok).toBe(true);
+    expect(onPublishCalls[5]).toEqual({ ok: true, source: 'manual' });
+    expect(publisher.status().pending).toBe(false);
+    expect(publisher.status().retryAttempt).toBe(0);
+    expect(publisher.status().nextRetryAt).toBeNull();
+
+    // cancelPending() cancels pending retry cleanly
+    fail = true;
+    publisher.schedulePublish();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(publisher.status().pending).toBe(true);
+    publisher.cancelPending();
+    expect(publisher.status().pending).toBe(false);
+    expect(publisher.status().retryAttempt).toBe(0);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(onPublishCalls).toHaveLength(7);
+
+    // stop() also cancels pending timers
+    publisher.schedulePublish();
+    expect(publisher.status().pending).toBe(true);
+    publisher.stop();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(onPublishCalls).toHaveLength(7);
+  });
+
+  it('checks remote sync state (synced/outdated/unreachable), updates on local change, and polls every 5 minutes', async () => {
+    vi.useFakeTimers();
+    const store = new TvStore(tmp);
+    const saved = store.save({ ...defaultTvConfig(), lang: 'pl' });
+
+    let siteUrl = 'https://club.vade.gg/api/club-status';
+    let remoteMode: 'match' | 'stale' | 'http500' | 'networkErr' | 'badJson' = 'match';
+    let getCount = 0;
+
+    const publisher = new TvPublisher({
+      getSiteSettings: () => ({
+        enabled: true,
+        url: siteUrl,
+        token: 'tok',
+        heartbeatSec: 600,
+        debounceSec: 2,
+        dailyLimit: 900,
+      }),
+      getHydratedConfig: () => store.getHydratedConfig(),
+      userAgent: 'VadeAdmin/0.6.0',
+      fetchImpl: async (_input, init) => {
+        if (init?.method === 'GET') getCount++;
+        if (remoteMode === 'http500') return new Response('Boom', { status: 500, statusText: 'Internal Server Error' });
+        if (remoteMode === 'networkErr') throw new Error('ECONNREFUSED');
+        if (remoteMode === 'badJson') return new Response(JSON.stringify({ nope: true }), { status: 200 });
+        const ts = remoteMode === 'match' ? store.getHydratedConfig().updatedAt : saved.updatedAt - 1000;
+        return new Response(JSON.stringify({ updatedAt: ts }), { status: 200 });
+      },
+    });
+
+    // synced
+    const r1 = await publisher.checkRemote();
+    expect(r1.state).toBe('synced');
+    expect(r1.localUpdatedAt).toBe(saved.updatedAt);
+    expect(r1.remoteUpdatedAt).toBe(saved.updatedAt);
+    expect(r1.checkedAt).toBeTruthy();
+
+    // notifyLocalChange marks previously synced state as outdated
+    await vi.advanceTimersByTimeAsync(50);
+    const saved2 = store.save({ ...store.getHydratedConfig(), lang: 'en' });
+    publisher.notifyLocalChange();
+    expect(publisher.status().remote.state).toBe('outdated');
+    expect(publisher.status().remote.localUpdatedAt).toBe(saved2.updatedAt);
+
+    // outdated when remote updatedAt != local updatedAt
+    remoteMode = 'stale';
+    const r2 = await publisher.checkRemote();
+    expect(r2.state).toBe('outdated');
+
+    // unreachable on HTTP error, network error, bad JSON, and missing URL
+    remoteMode = 'http500';
+    const r3 = await publisher.checkRemote();
+    expect(r3.state).toBe('unreachable');
+    expect(r3.status).toBe(500);
+
+    remoteMode = 'networkErr';
+    const r4 = await publisher.checkRemote();
+    expect(r4.state).toBe('unreachable');
+    expect(r4.error).toContain('ECONNREFUSED');
+
+    remoteMode = 'badJson';
+    const r5 = await publisher.checkRemote();
+    expect(r5.state).toBe('unreachable');
+
+    const prevUrl = siteUrl;
+    siteUrl = '';
+    const r6 = await publisher.checkRemote();
+    expect(r6.state).toBe('unreachable');
+    expect(r6.remoteUpdatedAt).toBeNull();
+
+    // 5-min polling
+    siteUrl = prevUrl;
+    remoteMode = 'match';
+    const countBeforePoll = getCount;
+    publisher.startRemotePolling();
+    await vi.advanceTimersByTimeAsync(5 * 60_000 - 1);
+    expect(getCount).toBe(countBeforePoll);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(getCount).toBe(countBeforePoll + 1);
+    expect(publisher.status().remote.state).toBe('synced');
+
+    publisher.stop();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(getCount).toBe(countBeforePoll + 1);
+  });
+
+  it('handles inFlight concurrency, checkRemote vs publish race, resetRemote, and stop guards safely', async () => {
+    vi.useFakeTimers();
+    const store = new TvStore(tmp);
+    const saved = store.save({ ...defaultTvConfig(), lang: 'pl', autoPublish: true });
+
+    let postResolver!: (res: Response) => void;
+    let getResolver!: (res: Response) => void;
+    let postFail = false;
+    const audited: Array<{ ok: boolean; source: 'manual' | 'auto' }> = [];
+
+    const publisher = new TvPublisher({
+      getSiteSettings: () => ({
+        enabled: true,
+        url: 'https://club.vade.gg/api/club-status',
+        token: 'tok',
+        heartbeatSec: 600,
+        debounceSec: 2,
+        dailyLimit: 900,
+      }),
+      getHydratedConfig: () => store.getHydratedConfig(),
+      userAgent: 'VadeAdmin/0.6.0',
+      debounceMs: 3000,
+      retryDelaysMs: [30_000],
+      onPublish: (res, source) => audited.push({ ok: res.ok, source }),
+      fetchImpl: async (_input, init) => {
+        if (init?.method === 'GET') {
+          return new Promise<Response>((r) => {
+            getResolver = r;
+          });
+        }
+        if (postFail) {
+          return new Promise<Response>((r) => {
+            postResolver = r;
+          });
+        }
+        return new Promise<Response>((r) => {
+          postResolver = r;
+        });
+      },
+    });
+
+    // 1. schedulePublish while publish('auto') is inFlight keeps pending & does not schedule 30s retry on failure
+    postFail = true;
+    const inFlightAuto = publisher.publish('auto');
+    publisher.schedulePublish();
+    expect(publisher.status().pending).toBe(true);
+    postResolver(new Response('Err', { status: 500, statusText: 'Err' }));
+    await inFlightAuto;
+    expect(publisher.status().pending).toBe(true);
+    expect(publisher.status().nextRetryAt).toBeNull();
+
+    // Debounce timer fires after 3s cleanly
+    postFail = false;
+    await vi.advanceTimersByTimeAsync(3000);
+    postResolver(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(publisher.status().remote.state).toBe('synced');
+    expect(publisher.status().pending).toBe(false);
+
+    // 2. Manual publish during inFlight auto triggers single rerun and resets state
+    const slowAuto = publisher.publish('auto');
+    const queuedManual = publisher.publish('manual');
+    postResolver(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    await vi.advanceTimersByTimeAsync(0);
+    postResolver(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    await Promise.all([slowAuto, queuedManual]);
+    expect(audited.filter((a) => a.source === 'manual')).toHaveLength(1);
+
+    // 3. Stale checkRemote resolving AFTER a newer publish succeeded does not overwrite 'synced'
+    store.save({ ...store.getHydratedConfig(), lang: 'en' });
+    const staleCheck = publisher.checkRemote();
+    const freshPublish = publisher.publish('manual');
+    postResolver(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    await freshPublish;
+    expect(publisher.status().remote.state).toBe('synced');
+
+    getResolver(new Response(JSON.stringify({ updatedAt: saved.updatedAt - 5000 }), { status: 200 }));
+    const resolvedCheck = await staleCheck;
+    expect(resolvedCheck.state).toBe('synced');
+    expect(publisher.status().remote.state).toBe('synced');
+
+    // 4. resetRemote clears remote status cleanly
+    publisher.resetRemote();
+    expect(publisher.status().remote.state).toBe('unknown');
+    expect(publisher.status().remote.checkedAt).toBeNull();
+
+    // 5. stop() guards direct publish() and checkRemote()
+    const auditsBeforeStop = audited.length;
+    publisher.stop();
+    const afterStopPub = await publisher.publish('manual');
+    expect(afterStopPub.ok).toBe(false);
+    expect(audited).toHaveLength(auditsBeforeStop);
+    const afterStopCheck = await publisher.checkRemote();
+    expect(afterStopCheck.state).toBe('unknown');
   });
 });
 

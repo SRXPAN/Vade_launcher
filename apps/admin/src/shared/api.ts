@@ -296,9 +296,24 @@ export interface TvPublishResult {
   bytes?: number;
 }
 
+export type TvRemoteSyncState = 'unknown' | 'synced' | 'outdated' | 'unreachable';
+
+export interface TvRemoteStatus {
+  state: TvRemoteSyncState;
+  checkedAt: string | null;
+  localUpdatedAt: number;
+  remoteUpdatedAt: number | null;
+  status?: number;
+  error?: string;
+}
+
 export interface TvPublishStatus {
   lastPublishAt: string | null;
   lastResult: TvPublishResult | null;
+  pending: boolean;
+  nextRetryAt: string | null;
+  retryAttempt: number;
+  remote: TvRemoteStatus;
 }
 
 export interface MapPublishResult {
@@ -390,6 +405,7 @@ export interface VadeApi {
   publishTvConfig(): Promise<TvPublishResult>;
   getTvPublishStatus(): Promise<TvPublishStatus>;
   onTvPublishStatus(cb: (s: TvPublishStatus) => void): () => void;
+  checkTvRemote(): Promise<TvRemoteStatus>;
   openTvPreview(): Promise<{ ok: boolean; url?: string; error?: string }>;
   pickDeployFile(): Promise<PickedDeployFile | null>;
   startDeployExec(req: DeployExecRequest): Promise<{ ok: boolean; error?: string }>;
@@ -472,6 +488,7 @@ export const IPC = {
   tvServerStatus: 'tv:server-status',
   tvPublish: 'tv:publish',
   tvPublishStatus: 'tv:publish-status',
+  tvCheckRemote: 'tv:check-remote',
   tvOpenPreview: 'tv:open-preview',
   deployPickFile: 'deploy:pick-file',
   deployExecStart: 'deploy:exec-start',
