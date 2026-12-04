@@ -26,7 +26,7 @@
 | 03 | Одна карта залу | `готово` | `feat/03-map-publish` (launcher + site) | `MapLayout` і санітайзер у `@vade/protocol` (`64×64`, `500` ПК — Р4 закрито), `MapPublisher` (debounce 5 с), `/api/map-layout` (D1 `map_layout`, `Cache-Control: public, max-age=60`, ліміт 256 КБ) і `vade/club-map.js` із fallback на `SLOTS` |
 | 04 | Автопублікація TV | `готово` | `feat/04-tv-autopublish` (launcher) | `autoPublish` (`true` за замовч., debounce 3 с, backoff 30 с → 2 хв → 10 хв), `TvPublisher.checkRemote()` (кожні 5 хв + при відкритті `TvView`/`SiteView`) та аудит `tv.publish` для кожної публікації (Р9 закрито) |
 | 05 | Надійний TV-сервер | `готово` | `feat/05-tv-server-reliable` (launcher) | Автоповтор 5 с → 30 с → 2 хв (далі що 2 хв) зі скиданням при старті, `tv:server-restart` (кнопка + аудит `tv.server_restart`), кільцевий лог на 200 подій у `TvView` (Р8 закрито) |
-| 06 | Один кіоск і одна схема | `не почато` | — | Р2, Р3. Обмеження `security/hardening`: CSP без `'unsafe-inline'` у `style-src`; `tests/web-security.test.mjs` забороняє inline `style=` у `tv.js` і посилання на cdnjs |
+| 06 | Один кіоск і одна схема | `в роботі` | `feat/06-unified-kiosk-schema` (launcher + site) | Р2, Р3. Обмеження `security/hardening`: CSP без `'unsafe-inline'` у `style-src`; `tests/web-security.test.mjs` забороняє inline `style=` у `tv.js` і посилання на cdnjs |
 | 07 | `/api/site-content` | `не почато` | — | Залежить від рішення щодо `security/hardening` (Р1) |
 | 08 | Нові блоки сайту | `не почато` | — | Р10 |
 | 09 | Модель контенту в лаунчері | `не почато` | — | — |
@@ -207,3 +207,10 @@
 - **Тести**: `apps/admin/test/tv.test.ts` (автоповтор зі штучно зайнятим `portOverride`, відновлення та скидання лічильника, розклад 5 с → 30 с → 2 хв → 2 хв, `restart()`, скасування таймера при `stop()`, кільцевий буфер на 200 подій і SSE connect/disconnect).
 - **Гілка**: `feat/05-tv-server-reliable` (від `feat/04-tv-autopublish` у launcher).
 - **Результат**: `npm run typecheck` (0 помилок), `npm test` (`23/23` файлів, `200/200` тестів із урахуванням `agent.test.ts` `21/21` поза пісочницею). Виправлено знахідки рецензента: перенесено скидання `clearRetryTimer(true)`/`lastError` всередину `enqueueLifecycle` у `restart()`, вимкнено кнопку перезапуску при `localServerEnabled = false` і прибрано хибний зелений тост, очищення `retryAttempt`/`lastError` при вимкненні конфігу у таймері/в `reconfigure()`, очікування `srv.close()` перед retry при runtime-помилці, перевірка `!win.isDestroyed()`, і додаткові тести edge-case у `apps/admin/test/tv.test.ts`.
+
+### 06 — Один кіоск і одна схема
+
+- **Файли (launcher)**: `packages/protocol/src/{types,defaults,tv,mapLayout,index,site-tv-schema.entry,site-map-schema.entry}.ts`, `packages/kiosk/{package.json,tsconfig.json,scripts/build.mjs,src/{tv.html,tv.css,logo.svg,config.ts,i18n.ts,mapRenderer.ts,tv.ts}}`, `apps/admin/{src/main/tvServer.ts,scripts/build.mjs,scripts/dev.mjs}`, `scripts/{kiosk-export.mjs,generate-site-schemas.mjs}`, `package.json`, `packages/protocol/test/{tv,site,siteSync}.test.ts`, `apps/admin/test/tv.test.ts`.
+- **Файли (site)**: `functions/_lib/{tv-schema,map-schema}.js` (згенеровані), `functions/api/{tv-config,map-layout}.js`, `vade/{tv.html,tv.js,tv.css}` (експортовані з `packages/kiosk`), `tests/api.test.mjs`.
+- **Зміни**: єдиний кіоск `packages/kiosk` (HTML/CSS/TS без фреймворку, збирається esbuild у `dist/`) для LAN (SSE `/api/events` + Wi-Fi/LAN QR) і сайту (опитування 30 с + без `'unsafe-inline'`/`style=`), заміна `renderKioskHtml()` у `tvServer.ts`, `npm run kiosk:export -- <шлях до vade/>`, генератор `functions/_lib/{tv,map}-schema.js` із `packages/protocol`, `schemaVersion: 2` у `TvDisplayConfig` (сайт приймає 1 і 2), скріншоти «до»/«після» 1920×1080 у Playwright.
+- **Гілки**: `feat/06-unified-kiosk-schema` (від `feat/05-tv-server-reliable` у launcher; від `feat/03-map-publish` у site).

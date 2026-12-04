@@ -1,19 +1,39 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   buildAgentConfig,
   buildSitePayload,
   compareVersions,
+  defaultMapLayout,
+  defaultPublicTvConfig,
   defaultSettings,
   defaultTvConfig,
   diskLevel,
   formatGb,
+  isSafePublicTvImageRef,
+  isSafeQrText,
+  isWifiQrText,
+  LANDMARK_KINDS,
+  MAP_LIMITS,
+  MAX_MAP_LAYOUT_BYTES,
   orderQueue,
   parseNameList,
   publicPcStatus,
+  sanitizePublicMapLayout,
+  sanitizePublicTvConfig,
+  sanitizeQrText,
   SEED_PCS,
   sitePayloadSignature,
+  SUPPORTED_TV_SCHEMA_VERSIONS,
   toPublicMapLayout,
   toPublicTvConfig,
+  TV_LIMITS,
+  TV_PUBLIC_MAX_BODY_BYTES,
+  TV_SCHEMA_VERSION,
+  validatePublicTvPayload,
   worstDiskLevel,
   type AgentStatus,
   type PcRuntime,
@@ -236,5 +256,115 @@ describe('settings helpers', () => {
     const cfg = buildAgentConfig(s, SEED_PCS[0]);
     expect(cfg.detector.gameProcesses).toContain('cs2.exe');
     expect(cfg.detector.idleMinutes).toBe(10);
+  });
+});
+
+describe('generated site schema bundles', () => {
+  it('builds CSP-safe ESM modules whose behaviour matches @vade/protocol identically', async () => {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const genScriptUrl = pathToFileURL(path.resolve(here, '../../../scripts/generate-site-schemas.mjs')).href;
+    const { buildSiteSchemaOutputs } = (await import(genScriptUrl)) as {
+      buildSiteSchemaOutputs: () => Promise<{ 'tv-schema.js': string; 'map-schema.js': string }>;
+    };
+
+    const outputs = await buildSiteSchemaOutputs();
+    for (const [name, code] of Object.entries(outputs)) {
+      expect(code.startsWith('// AUTO-GENERATED from SRXPAN/Vade_launcher (packages/protocol). DO NOT EDIT MANUALLY.\n'), name).toBe(true);
+      expect(code.includes('\r\n'), name).toBe(false);
+      expect(code.includes('eval('), name).toBe(false);
+      expect(code.includes('new Function('), name).toBe(false);
+      expect(code.includes('style='), name).toBe(false);
+    }
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vade-site-schemas-'));
+    try {
+      const tvPath = path.join(tmpDir, 'tv-schema.mjs');
+      const mapPath = path.join(tmpDir, 'map-schema.mjs');
+      fs.writeFileSync(tvPath, outputs['tv-schema.js'], 'utf8');
+      fs.writeFileSync(mapPath, outputs['map-schema.js'], 'utf8');
+
+      const siteTv = (await import(pathToFileURL(tvPath).href)) as {
+        TV_SCHEMA_VERSION: typeof TV_SCHEMA_VERSION;
+        SUPPORTED_TV_SCHEMA_VERSIONS: typeof SUPPORTED_TV_SCHEMA_VERSIONS;
+        TV_LIMITS: typeof TV_LIMITS;
+        TV_PUBLIC_MAX_BODY_BYTES: typeof TV_PUBLIC_MAX_BODY_BYTES;
+        isWifiQrText: typeof isWifiQrText;
+        isSafePublicTvImageRef: typeof isSafePublicTvImageRef;
+        isSafeQrText: typeof isSafeQrText;
+        sanitizeQrText: typeof sanitizeQrText;
+        defaultPublicTvConfig: typeof defaultPublicTvConfig;
+        validatePublicTvPayload: typeof validatePublicTvPayload;
+        sanitizePublicTvConfig: typeof sanitizePublicTvConfig;
+      };
+
+      const siteMap = (await import(pathToFileURL(mapPath).href)) as {
+        MAP_LIMITS: typeof MAP_LIMITS;
+        LANDMARK_KINDS: typeof LANDMARK_KINDS;
+        MAX_MAP_LAYOUT_BYTES: typeof MAX_MAP_LAYOUT_BYTES;
+        sanitizePublicMapLayout: typeof sanitizePublicMapLayout;
+      };
+
+      expect(siteTv.TV_SCHEMA_VERSION).toBe(TV_SCHEMA_VERSION);
+      expect(siteTv.SUPPORTED_TV_SCHEMA_VERSIONS).toEqual(SUPPORTED_TV_SCHEMA_VERSIONS);
+      expect(siteTv.TV_LIMITS).toEqual(TV_LIMITS);
+      expect(siteTv.TV_PUBLIC_MAX_BODY_BYTES).toBe(TV_PUBLIC_MAX_BODY_BYTES);
+      expect(siteTv.defaultPublicTvConfig()).toEqual(defaultPublicTvConfig());
+
+      const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+      const svg = 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=';
+      for (const ref of [png, svg, '/tv-assets/0123456789abcdef.webp', '/tv-assets/0123456789abcdef.svg', 'https://evil/a.png']) {
+        expect(siteTv.isSafePublicTvImageRef(ref)).toBe(isSafePublicTvImageRef(ref));
+      }
+
+      for (const text of ['https://vade.pl', 'WIFI:T:WPA;S:Club;P:Pass;;', '\u00A0javascript:alert(1)', 'ftp://vade.pl', '']) {
+        expect(siteTv.isWifiQrText(text)).toBe(isWifiQrText(text));
+        expect(siteTv.isSafeQrText(text)).toBe(isSafeQrText(text));
+        expect(siteTv.sanitizeQrText(text)).toBe(sanitizeQrText(text));
+      }
+
+      const tvPayloads: unknown[] = [
+        null,
+        [],
+        { schemaVersion: 1 },
+        { schemaVersion: 2 },
+        { schemaVersion: 3 },
+        { slides: [{ imageDataUrl: svg }] },
+        { qrCards: [{ qrText: 'java\u200Bscript:alert(1)' }] },
+        { qrCards: [{ bgColor: 'red' }] },
+        {
+          schemaVersion: 1,
+          updatedAt: 1700000500,
+          lang: 'uk',
+          localServerEnabled: true,
+          localServerPort: 7425,
+          slides: [{ id: 's1', imageDataUrl: png, mode: 'with_text', title: 'Hi' }],
+          qrCards: [
+            { id: 'w', qrText: 'WIFI:T:WPA;S:VADE;P:123;;', scope: 'public' },
+            { id: 'p', qrText: 'https://vade.pl', bgColor: '#ABCDEF', qrImageDataUrl: png },
+          ],
+        },
+      ];
+      for (const payload of tvPayloads) {
+        expect(siteTv.validatePublicTvPayload(payload)).toEqual(validatePublicTvPayload(payload));
+        expect(siteTv.sanitizePublicTvConfig(payload, 999)).toEqual(sanitizePublicTvConfig(payload, 999));
+      }
+
+      expect(siteMap.MAP_LIMITS).toEqual(MAP_LIMITS);
+      expect(siteMap.LANDMARK_KINDS).toEqual(LANDMARK_KINDS);
+      expect(siteMap.MAX_MAP_LAYOUT_BYTES).toBe(MAX_MAP_LAYOUT_BYTES);
+
+      const mapInputs: unknown[] = [
+        null,
+        [],
+        { version: 2, cols: 10, rows: 8 },
+        { cols: 12, rows: 10, pcs: [{ id: 1, x: 2, y: 3, ip: '10.0.0.1' }] },
+        defaultMapLayout(),
+      ];
+      for (const mapInput of mapInputs) {
+        expect(siteMap.sanitizePublicMapLayout(mapInput)).toEqual(sanitizePublicMapLayout(mapInput));
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

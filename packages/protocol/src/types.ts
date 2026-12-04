@@ -712,6 +712,7 @@ export interface DeployFileResult {
 /* TV Kiosk Display Config                                            */
 /* ------------------------------------------------------------------ */
 
+export type TvSchemaVersion = 1 | 2;
 export type TvLang = 'pl' | 'ua' | 'en';
 export type TvSlideMode = 'image_only' | 'with_text';
 export type TvQrSource = 'upload' | 'generate';
@@ -743,6 +744,7 @@ export interface TvQrCard {
 }
 
 export interface TvDisplayConfig {
+  schemaVersion?: TvSchemaVersion;
   updatedAt: number;
   lang: TvLang;
   defaultSlideDurationSec: number;

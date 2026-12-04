@@ -109,6 +109,8 @@ export const ZONE_COLORS = [
   { label: 'Сірий', value: '#64748b' },
 ] as const;
 
+export const MAX_MAP_LAYOUT_BYTES = 256 * 1024;
+
 export const MAP_LIMITS = {
   minCols: 6,
   maxCols: 64,
@@ -337,6 +339,14 @@ export function sanitizeMapLayout(input: unknown): MapLayout {
 export function toPublicMapLayout(input: unknown): MapLayout {
   const { cols, rows, pcs, walls, landmarks, labels, zones } = sanitizeMapLayout(input);
   return { version: 1, cols, rows, pcs, walls, landmarks, labels, zones };
+}
+
+/** Validates and normalises a public MapLayout payload; returns null for non-objects or unsupported versions. */
+export function sanitizePublicMapLayout(input: unknown): MapLayout | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const version = (input as Record<string, unknown>).version;
+  if (version !== undefined && version !== 1) return null;
+  return toPublicMapLayout(input);
 }
 
 /** Derives the club website map layout endpoint (/api/map-layout) from the configured site webhook URL. */

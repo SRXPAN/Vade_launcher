@@ -1,22 +1,36 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_TV_PORT,
+  defaultPublicTvConfig,
   defaultTvConfig,
   deriveTvConfigUrl,
   encodeQrMatrix,
+  isSafePublicTvImageRef,
+  isSafeQrText,
   isSafeTvImageRef,
   isWifiQrText,
   qrToSvg,
   qrToSvgDataUrl,
+  sanitizePublicTvConfig,
+  sanitizeQrText,
   sanitizeTvConfig,
+  SUPPORTED_TV_SCHEMA_VERSIONS,
   toPublicTvConfig,
   TV_LIMITS,
+  TV_PUBLIC_MAX_BODY_BYTES,
+  TV_SCHEMA_VERSION,
+  validatePublicTvPayload,
 } from '../src';
 
 describe('TV Display config contracts', () => {
-  it('provides expected defaults matching TV_LIMITS', () => {
+  it('provides expected defaults matching TV_LIMITS and TV_SCHEMA_VERSION', () => {
+    expect(TV_SCHEMA_VERSION).toBe(2);
+    expect(SUPPORTED_TV_SCHEMA_VERSIONS).toEqual([1, 2]);
+    expect(TV_PUBLIC_MAX_BODY_BYTES).toBe(4 * 1024 * 1024);
+
     const cfg = defaultTvConfig();
     expect(cfg).toEqual({
+      schemaVersion: 2,
       updatedAt: 0,
       lang: 'pl',
       defaultSlideDurationSec: 8,
@@ -28,6 +42,15 @@ describe('TV Display config contracts', () => {
     });
     expect(cfg.autoPublish).toBe(true);
     expect(DEFAULT_TV_PORT).toBe(7425);
+
+    expect(defaultPublicTvConfig()).toEqual({
+      schemaVersion: 2,
+      updatedAt: 0,
+      lang: 'pl',
+      defaultSlideDurationSec: 8,
+      slides: [],
+      qrCards: [],
+    });
   });
 
   it('sanitizes slides, QR cards, limits, IDs, ports, and unsafe image URIs', () => {
@@ -172,9 +195,125 @@ describe('TV Display config contracts', () => {
         { id: 'zw-inner', label: 'ZW2', qrText: 'W\u200B\uFEFFIFI:T:WPA;S:ClubNet;P:SecretZeroInner;;', scope: 'public' },
       ],
     });
+    expect(obfuscated.schemaVersion).toBe(2);
     expect(obfuscated.qrCards[0].scope).toBe('lan');
     const obfuscatedPub = toPublicTvConfig(obfuscated);
+    expect(obfuscatedPub.schemaVersion).toBe(2);
     expect(obfuscatedPub.qrCards).toEqual([]);
+  });
+
+  it('validates public raster image refs (excluding SVG) and safe QR text payloads', () => {
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+    const svg = qrToSvgDataUrl('https://vade.pl');
+
+    expect(isSafeTvImageRef(svg)).toBe(true);
+    expect(isSafePublicTvImageRef(svg)).toBe(false);
+    expect(isSafePublicTvImageRef('/tv-assets/abcdef0123456789.svg')).toBe(false);
+    expect(isSafePublicTvImageRef('/tv-assets/abcdef0123456789.webp')).toBe(true);
+    expect(isSafePublicTvImageRef(png)).toBe(true);
+    expect(isSafePublicTvImageRef('data:image/png;base64,' + 'A'.repeat(TV_LIMITS.maxDataUrlBytes))).toBe(false);
+
+    expect(isSafeQrText('')).toBe(true);
+    expect(isSafeQrText('  \u200B  ')).toBe(true);
+    expect(isSafeQrText('https://vade.pl/book?zone=vip')).toBe(true);
+    expect(isSafeQrText('WIFI:T:WPA;S:VADE;P:1234;;')).toBe(true);
+    expect(isSafeQrText('javascript:alert(1)')).toBe(false);
+    expect(isSafeQrText('\u00A0java\tscript:alert(1)')).toBe(false);
+    expect(isSafeQrText('data:text/html,<script>alert(1)</script>')).toBe(false);
+    expect(isSafeQrText('ftp://vade.pl/file')).toBe(false);
+    expect(sanitizeQrText('  https://vade.pl\u200B  ')).toBe('https://vade.pl');
+    expect(sanitizeQrText('javascript:alert(1)')).toBe('');
+  });
+
+  it('validates and sanitizes public TV payloads across schema versions 1 and 2', () => {
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+    const svg = qrToSvgDataUrl('https://vade.pl');
+
+    expect(validatePublicTvPayload(null)).toEqual({ code: 'bad_payload', message: 'Invalid payload', status: 400 });
+    expect(validatePublicTvPayload([])).toEqual({ code: 'bad_payload', message: 'Invalid payload', status: 400 });
+
+    // Accepts omitted, 1, and 2 schema versions
+    expect(validatePublicTvPayload({})).toBeNull();
+    expect(validatePublicTvPayload({ schemaVersion: 1 })).toBeNull();
+    expect(validatePublicTvPayload({ schemaVersion: 2 })).toBeNull();
+
+    // Rejects unsupported schema versions
+    for (const badVersion of [0, 3, '2', null, 1.5]) {
+      expect(validatePublicTvPayload({ schemaVersion: badVersion })).toEqual({
+        code: 'bad_schema_version',
+        message: 'Unsupported TV schema version',
+        status: 400,
+      });
+    }
+
+    // Rejects SVG, unsafe QR text, and invalid bgColor
+    expect(validatePublicTvPayload({ slides: [{ imageDataUrl: svg }] })).toEqual({
+      code: 'bad_image',
+      message: 'Unsupported image format',
+      status: 400,
+    });
+    expect(validatePublicTvPayload({ qrCards: [{ qrImageDataUrl: '/tv-assets/0123456789abcdef.svg' }] })).toEqual({
+      code: 'bad_image',
+      message: 'Unsupported image format',
+      status: 400,
+    });
+    expect(validatePublicTvPayload({ qrCards: [{ bgImageDataUrl: svg }] })).toEqual({
+      code: 'bad_image',
+      message: 'Unsupported image format',
+      status: 400,
+    });
+    expect(validatePublicTvPayload({ qrCards: [{ qrText: 'java\u200Bscript:alert(1)' }] })).toEqual({
+      code: 'bad_qr_text',
+      message: 'Unsafe QR text',
+      status: 400,
+    });
+    expect(validatePublicTvPayload({ qrCards: [{ qrText: '\u200Bjavascript:alert(1)' }] })).toEqual({
+      code: 'bad_qr_text',
+      message: 'Unsafe QR text',
+      status: 400,
+    });
+    expect(validatePublicTvPayload({ qrCards: [{ bgColor: 'red' }] })).toEqual({
+      code: 'bad_color',
+      message: 'Invalid color format',
+      status: 400,
+    });
+
+    // sanitizePublicTvConfig always upgrades schemaVersion to 2 and drops LAN/WIFI/SVG/localServer*
+    const pub = sanitizePublicTvConfig({
+      schemaVersion: 1,
+      updatedAt: 0,
+      lang: 'uk',
+      localServerEnabled: true,
+      localServerPort: 7425,
+      autoPublish: false,
+      slides: [
+        { id: 's1', imageDataUrl: png, mode: 'with_text', title: 'Promo' },
+        { id: 's2', imageDataUrl: svg, mode: 'image_only' },
+      ],
+      qrCards: [
+        { id: 'lan', label: 'LAN', qrText: 'http://10.0.0.1', scope: 'lan' },
+        { id: 'wifi', label: 'WiFi', qrText: 'W\u200BIFI:T:WPA;S:VADE;P:123;;', scope: 'public' },
+        { id: 'bad', label: 'Bad', qrText: 'javascript:alert(1)', bgColor: '#AABBCC', qrImageDataUrl: svg },
+        { id: 'ok', label: 'Web', qrText: 'https://vade.pl', bgColor: '#12AB34', qrImageDataUrl: png },
+      ],
+    }, 123456);
+
+    expect(pub.schemaVersion).toBe(2);
+    expect(pub.updatedAt).toBe(123456);
+    expect(pub.lang).toBe('ua');
+    expect('localServerEnabled' in pub).toBe(false);
+    expect('localServerPort' in pub).toBe(false);
+    expect('autoPublish' in pub).toBe(false);
+    expect(pub.slides.map((s) => s.imageDataUrl)).toEqual([png, '']);
+    expect(pub.qrCards.map((c) => c.id)).toEqual(['bad', 'ok']);
+    expect(pub.qrCards[0].qrText).toBeUndefined();
+    expect(pub.qrCards[0].qrImageDataUrl).toBeUndefined();
+    expect(pub.qrCards[0].bgColor).toBe('#aabbcc');
+    expect(pub.qrCards[1].bgColor).toBe('#12ab34');
+    expect(pub.qrCards[1].qrImageDataUrl).toBe(png);
+
+    // toPublicTvConfig preserves updatedAt === 0 on defaultTvConfig()
+    expect(toPublicTvConfig(defaultTvConfig())).toEqual(defaultPublicTvConfig());
   });
 });
 

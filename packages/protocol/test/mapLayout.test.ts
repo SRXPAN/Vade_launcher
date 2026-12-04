@@ -3,7 +3,9 @@ import {
   defaultMapLayout,
   deriveMapLayoutUrl,
   MAP_LIMITS,
+  MAX_MAP_LAYOUT_BYTES,
   sanitizeMapLayout,
+  sanitizePublicMapLayout,
   toPublicMapLayout,
 } from '../src/index';
 
@@ -97,5 +99,32 @@ describe('deriveMapLayoutUrl and toPublicMapLayout', () => {
     const pub = toPublicMapLayout(seed);
     expect(Object.keys(pub).sort()).toEqual(['cols', 'labels', 'landmarks', 'pcs', 'rows', 'version', 'walls', 'zones']);
     expect(pub).toEqual(seed);
+  });
+
+  it('sanitizePublicMapLayout rejects non-objects, arrays, and version !== 1, and normalises valid v1 layouts', () => {
+    expect(MAX_MAP_LAYOUT_BYTES).toBe(256 * 1024);
+    expect(sanitizePublicMapLayout(null)).toBeNull();
+    expect(sanitizePublicMapLayout(undefined)).toBeNull();
+    expect(sanitizePublicMapLayout('invalid')).toBeNull();
+    expect(sanitizePublicMapLayout([])).toBeNull();
+    expect(sanitizePublicMapLayout([defaultMapLayout()])).toBeNull();
+    expect(sanitizePublicMapLayout({ version: 2, cols: 12, rows: 10 })).toBeNull();
+    expect(sanitizePublicMapLayout({ version: '1', cols: 12, rows: 10 })).toBeNull();
+    expect(sanitizePublicMapLayout({ version: 0, cols: 12, rows: 10 })).toBeNull();
+
+    const withoutVersion = sanitizePublicMapLayout({ cols: 12, rows: 10, pcs: [{ id: 1, x: 1, y: 1, ip: '10.0.0.1' }] });
+    expect(withoutVersion).toEqual({
+      version: 1,
+      cols: 12,
+      rows: 10,
+      pcs: [{ id: 1, x: 1, y: 1 }],
+      walls: [],
+      landmarks: [],
+      labels: [],
+      zones: [],
+    });
+
+    const seed = defaultMapLayout();
+    expect(sanitizePublicMapLayout(seed)).toEqual(seed);
   });
 });

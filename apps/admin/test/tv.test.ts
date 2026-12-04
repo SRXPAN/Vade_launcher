@@ -15,7 +15,7 @@ import {
 import { buildBackupEntries, validateAndImportBackupZip, writeBackupZip, type BackupStoreLike } from '../src/main/backup';
 import { AdminStore } from '../src/main/store';
 import { TvPublisher } from '../src/main/tvPublisher';
-import { TV_SERVER_MAX_LOGS, TV_SERVER_RETRY_DELAYS_MS, TvServer } from '../src/main/tvServer';
+import { resolveKioskDistDir, TV_SERVER_MAX_LOGS, TV_SERVER_RETRY_DELAYS_MS, TvServer } from '../src/main/tvServer';
 import type { TvServerLogEntry, TvServerStatus } from '../src/shared/api';
 import { TvStore } from '../src/main/tvStore';
 import { writeZipFile } from '../src/main/zip';
@@ -148,13 +148,15 @@ describe('TvStore', () => {
       ],
     });
 
+    expect(saved.schemaVersion).toBe(2);
     expect(saved.updatedAt).toBeGreaterThan(0);
     expect(saved.slides[0].imageDataUrl).toBe(PNG_DATA_URL);
     expect(saved.qrCards[0].qrImageDataUrl).toBe(SVG_DATA_URL);
     expect(saved.qrCards[0].bgImageDataUrl).toBe(SVG_2_DATA_URL);
 
-    // On disk, tv-config.json stores @asset:<sha256_16>.<ext>
+    // On disk, tv-config.json stores @asset:<sha256_16>.<ext> and preserves schemaVersion
     const diskJson = JSON.parse(fs.readFileSync(store.configFile, 'utf8')) as TvDisplayConfig;
+    expect(diskJson.schemaVersion).toBe(2);
     expect(diskJson.slides[0].imageDataUrl).toMatch(/^@asset:[a-f0-9]{16}\.png$/);
     expect(diskJson.qrCards[0].qrImageDataUrl).toMatch(/^@asset:[a-f0-9]{16}\.svg$/);
     expect(diskJson.qrCards[0].bgImageDataUrl).toMatch(/^@asset:[a-f0-9]{16}\.svg$/);
@@ -163,6 +165,7 @@ describe('TvStore', () => {
     expect(assetsBefore).toHaveLength(3);
 
     const localServed = store.getLocalServedConfig();
+    expect(localServed.schemaVersion).toBe(2);
     expect(localServed.slides[0].imageDataUrl).toMatch(/^\/tv-assets\/[a-f0-9]{16}\.png$/);
     const slideAssetName = localServed.slides[0].imageDataUrl.slice('/tv-assets/'.length);
     const resolved = store.resolveAsset(slideAssetName);
@@ -353,14 +356,45 @@ describe('TvServer', () => {
     const baseUrl = `http://127.0.0.1:${st.port}`;
 
     try {
-      // Kiosk HTML routes
+      // Kiosk HTML, JS, CSS, config, stubs, and SVG logo routes
       for (const route of ['/', '/tv', '/tv.html']) {
         const res = await fetch(`${baseUrl}${route}`);
         expect(res.status).toBe(200);
         expect(res.headers.get('content-type')).toContain('text/html');
         const html = await res.text();
-        expect(html).toContain("EventSource('/api/events')");
-        expect(html).toContain("!== 'public'");
+        expect(html).toContain('id="tvRoot"');
+        expect(html).toContain('src="tv.js"');
+        expect(html).not.toMatch(/\bstyle\s*=/i);
+      }
+
+      const tvJsRes = await fetch(`${baseUrl}/tv.js`);
+      expect(tvJsRes.status).toBe(200);
+      expect(tvJsRes.headers.get('content-type')).toContain('application/javascript');
+      const tvJs = await tvJsRes.text();
+      expect(tvJs).toContain('EventSource');
+      expect(tvJs).toMatch(/[!=]==\s*["']public["']/);
+
+      const tvCssRes = await fetch(`${baseUrl}/tv.css`);
+      expect(tvCssRes.status).toBe(200);
+      expect(tvCssRes.headers.get('content-type')).toContain('text/css');
+      expect(await tvCssRes.text()).toContain('.tv-qr-card');
+
+      const configJsRes = await fetch(`${baseUrl}/config.js`);
+      expect(configJsRes.status).toBe(200);
+      expect(configJsRes.headers.get('content-type')).toContain('application/javascript');
+      expect(await configJsRes.text()).toContain('window.VADE_KIOSK_CONFIG = { mode: "lan" };');
+
+      for (const stubRoute of ['/qr.js', '/club-map.js']) {
+        const stubRes = await fetch(`${baseUrl}${stubRoute}`);
+        expect(stubRes.status).toBe(200);
+        expect(stubRes.headers.get('content-type')).toContain('application/javascript');
+      }
+
+      for (const svgRoute of ['/assets/logo.svg', '/assets/favicon.svg']) {
+        const svgRes = await fetch(`${baseUrl}${svgRoute}`);
+        expect(svgRes.status).toBe(200);
+        expect(svgRes.headers.get('content-type')).toContain('image/svg+xml');
+        expect(await svgRes.text()).toContain('<svg');
       }
 
       // /api/status
@@ -381,10 +415,27 @@ describe('TvServer', () => {
       expect(statusJson.pcs.find((p) => p.id === 4)?.state).toBe('offline');
       expect(statusJson.pcs.find((p) => p.id === 1)?.pos).toEqual({ x: 10, y: 1 });
 
+      // HEAD support for HTML, JS, CSS
+      for (const [route, expectedCt] of [
+        ['/', 'text/html'],
+        ['/tv.js', 'application/javascript'],
+        ['/tv.css', 'text/css'],
+      ] as const) {
+        const headRes = await fetch(`${baseUrl}${route}`, { method: 'HEAD' });
+        expect(headRes.status).toBe(200);
+        expect(headRes.headers.get('content-type')).toContain(expectedCt);
+        expect(await headRes.text()).toBe('');
+      }
+
+      // resolveKioskDistDir resolves workspace packages/kiosk/dist cleanly
+      expect(resolveKioskDistDir()).toBeTruthy();
+
       // /api/tv-config and ?inline=1
       const cfgLocal = (await (await fetch(`${baseUrl}/api/tv-config`)).json()) as TvDisplayConfig;
+      expect(cfgLocal.schemaVersion).toBe(2);
       expect(cfgLocal.slides[0].imageDataUrl).toMatch(/^\/tv-assets\/[a-f0-9]{16}\.png$/);
       const cfgInline = (await (await fetch(`${baseUrl}/api/tv-config?inline=1`)).json()) as TvDisplayConfig;
+      expect(cfgInline.schemaVersion).toBe(2);
       expect(cfgInline.slides[0].imageDataUrl).toBe(PNG_DATA_URL);
 
       // /api/map-layout

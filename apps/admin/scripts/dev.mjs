@@ -1,11 +1,18 @@
 // Dev mode: Vite dev server with hot reload for the UI, esbuild watch for main/preload,
 // Electron restarted automatically when main/preload change.
+import fs from 'node:fs';
+import path from 'node:path';
 import { spawn } from 'node:child_process';
 import electronPath from 'electron';
 import { context } from 'esbuild';
 import { createServer } from 'vite';
+import { buildKiosk, kioskDistDir } from '../../../packages/kiosk/scripts/build.mjs';
 import { adminRoot, mainOptions, preloadOptions, viteConfigFile } from './esbuild.mjs';
 
+await buildKiosk();
+const outKioskDir = path.join(adminRoot, 'out', 'kiosk');
+fs.rmSync(outKioskDir, { recursive: true, force: true });
+fs.cpSync(kioskDistDir, outKioskDir, { recursive: true });
 const server = await createServer({ configFile: viteConfigFile, mode: 'development' });
 await server.listen();
 const url = server.resolvedUrls?.local[0] ?? 'http://localhost:5173/';
