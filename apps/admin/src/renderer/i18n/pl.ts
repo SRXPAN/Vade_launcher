@@ -302,6 +302,7 @@ export const pl: Record<I18nKey, string> = {
   'audit.action.settings.regen_key': 'Wygenerowanie nowego klucza klubu',
   'audit.action.settings.pin_change': 'Zmiana kodu PIN',
   'audit.action.map.save': 'Zapisanie mapy sali',
+  'audit.action.map.publish': 'Publikacja mapy na stronie',
   'audit.action.backup.export': 'Eksport kopii zapasowej',
   'audit.action.backup.import': 'Import kopii zapasowej',
   'audit.action.shift.open': 'Otwarcie zmiany',
@@ -535,4 +536,13 @@ export const pl: Record<I18nKey, string> = {
   'tv.qrBgImage': 'Grafika 3:4',
   'tv.qrBgUploadBtn': 'Wybierz tło 3:4',
   'tv.qrPreviewEmpty': 'Brak QR',
+
+  // Map publish
+  'map.publishBtn': 'Opublikuj mapę',
+  'map.publishingBtn': 'Publikowanie…',
+  'map.publishPending': 'Oczekuje na publikację…',
+  'map.publishOkToast': 'Mapa sali opublikowana na stronie',
+  'map.publishOkStatus': 'Opublikowano {time}',
+  'map.publishFailStatus': 'Błąd: {error}',
+  'map.publishNoUrl': 'Najpierw podaj URL strony w zakładce «Integracja ze stroną»',
 };

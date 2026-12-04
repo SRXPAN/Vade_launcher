@@ -12,6 +12,7 @@ import {
   publicPcStatus,
   SEED_PCS,
   sitePayloadSignature,
+  toPublicMapLayout,
   toPublicTvConfig,
   worstDiskLevel,
   type AgentStatus,
@@ -146,6 +147,46 @@ describe('public status for the website', () => {
       expect(json).not.toContain(secret);
     }
     expect(pub.qrCards.map((c) => c.id)).toEqual(['pub-card']);
+  });
+
+  it('strips IPs, MACs, PC names, and service notes from public map layout', () => {
+    const pub = toPublicMapLayout({
+      version: 1,
+      cols: 12,
+      rows: 8,
+      clubKey: 'super-secret-club-key',
+      pcs: [
+        {
+          id: 1,
+          x: 2,
+          y: 3,
+          ip: '10.70.4.112',
+          mac: '30:56:0f:3e:93:88',
+          name: 'Біля вікна',
+          serviceNote: { outOfService: true, text: 'Залипає пробіл', author: 'Admin' },
+        },
+      ],
+      walls: [{ x1: 0, y1: 0, x2: 12, y2: 0, secret: 'wall-note' }],
+      landmarks: [{ id: 'ent', kind: 'entrance', x: 1, y: 1, rot: 0, operatorName: 'Ivan' }],
+      labels: [{ id: 'l1', text: 'Regular', x: 2, y: 2, note: 'private' }],
+      zones: [{ id: 'z1', name: 'Regular', x: 0, y: 0, w: 4, h: 4, color: '#4f8cff', extra: 'hidden' }],
+    });
+
+    const json = JSON.stringify(pub);
+    for (const secret of [
+      'super-secret-club-key',
+      '10.70.4.112',
+      '30:56:0f:3e:93:88',
+      'Біля вікна',
+      'Залипає пробіл',
+      'wall-note',
+      'operatorName',
+      'private',
+      'hidden',
+    ]) {
+      expect(json).not.toContain(secret);
+    }
+    expect(pub.pcs).toEqual([{ id: 1, x: 2, y: 3 }]);
   });
 });
 

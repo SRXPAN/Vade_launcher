@@ -10,8 +10,7 @@ import {
   Sofa,
 } from 'lucide-react';
 import { memo } from 'react';
-import type { DiskLevel } from '@vade/protocol';
-import type { LandmarkKind, MapLabel, MapLandmark, MapZoneBox } from '../../shared/mapLayout';
+import type { DiskLevel, LandmarkKind, MapLabel, MapLandmark, MapZoneBox } from '@vade/protocol';
 import type { ZoneHandle } from './mapEdit';
 import { TONE_COLOR, type MapTone } from './mapStatus';
 

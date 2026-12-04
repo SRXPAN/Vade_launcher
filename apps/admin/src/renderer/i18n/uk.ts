@@ -300,6 +300,7 @@ export const uk = {
   'audit.action.settings.regen_key': 'Перегенерація ключа клубу',
   'audit.action.settings.pin_change': 'Зміна PIN-коду',
   'audit.action.map.save': 'Збереження карти залу',
+  'audit.action.map.publish': 'Публікація карти на сайт',
   'audit.action.backup.export': 'Експорт резервної копії',
   'audit.action.backup.import': 'Імпорт резервної копії',
   'audit.action.shift.open': 'Відкриття зміни',
@@ -533,6 +534,15 @@ export const uk = {
   'tv.qrBgImage': 'Картинка 3:4',
   'tv.qrBgUploadBtn': 'Обрати фон 3:4',
   'tv.qrPreviewEmpty': 'Немає QR',
+
+  // Map publish
+  'map.publishBtn': 'Опублікувати карту',
+  'map.publishingBtn': 'Публікація…',
+  'map.publishPending': 'Очікує публікації…',
+  'map.publishOkToast': 'Карту залу опубліковано на сайт',
+  'map.publishOkStatus': 'Опубліковано {time}',
+  'map.publishFailStatus': 'Помилка: {error}',
+  'map.publishNoUrl': 'Спочатку вкажіть URL сайту у вкладці «Інтеграція з сайтом»',
 } as const;
 
 export type I18nKey = keyof typeof uk;

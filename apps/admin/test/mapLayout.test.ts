@@ -2,10 +2,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { parseDiscoveryBeacon, SEED_PCS, type PcRecord, type PcRuntime } from '@vade/protocol';
+import {
+  defaultMapLayout,
+  LANDMARK_KINDS,
+  minGridSize,
+  parseDiscoveryBeacon,
+  sanitizeMapLayout,
+  SEED_PCS,
+  type MapLayout,
+  type PcRecord,
+  type PcRuntime,
+} from '@vade/protocol';
 import { handleBeaconPacket, matchBeaconToPc } from '../src/main/discovery';
 import { AdminStore } from '../src/main/store';
-import { defaultMapLayout, LANDMARK_KINDS, minGridSize, sanitizeMapLayout, type MapLayout } from '../src/shared/mapLayout';
 import {
   addLandmark,
   addWall,
@@ -170,7 +179,7 @@ describe('sanitizeMapLayout', () => {
   it('keeps the grid within limits', () => {
     const l = sanitizeMapLayout({ cols: 1, rows: 1000, pcs: [], walls: [], landmarks: [], labels: [] });
     expect(l.cols).toBe(6);
-    expect(l.rows).toBe(60);
+    expect(l.rows).toBe(64);
   });
 });
 

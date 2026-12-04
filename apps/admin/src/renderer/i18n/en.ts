@@ -302,6 +302,7 @@ export const en: Record<I18nKey, string> = {
   'audit.action.settings.regen_key': 'Regenerate club key',
   'audit.action.settings.pin_change': 'Change admin PIN',
   'audit.action.map.save': 'Save club map',
+  'audit.action.map.publish': 'Publish club map to website',
   'audit.action.backup.export': 'Export backup',
   'audit.action.backup.import': 'Import backup',
   'audit.action.shift.open': 'Open shift',
@@ -535,4 +536,13 @@ export const en: Record<I18nKey, string> = {
   'tv.qrBgImage': 'Image 3:4',
   'tv.qrBgUploadBtn': 'Choose 3:4 image',
   'tv.qrPreviewEmpty': 'No QR',
+
+  // Map publish
+  'map.publishBtn': 'Publish map',
+  'map.publishingBtn': 'Publishing…',
+  'map.publishPending': 'Publish queued…',
+  'map.publishOkToast': 'Club map published to website',
+  'map.publishOkStatus': 'Published {time}',
+  'map.publishFailStatus': 'Error: {error}',
+  'map.publishNoUrl': 'Configure Website URL in Website Sync settings first',
 };

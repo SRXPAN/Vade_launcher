@@ -7,3 +7,4 @@ export * from './validate';
 export * from './resolve';
 export * from './tv';
 export * from './qr';
+export * from './mapLayout';

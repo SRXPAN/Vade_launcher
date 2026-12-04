@@ -8,6 +8,8 @@ import {
   ArrowBigDown,
   BrickWall,
   ChevronDown,
+  CircleCheck,
+  CircleX,
   ConciergeBell,
   CupSoda,
   DoorOpen,
@@ -15,6 +17,7 @@ import {
   Eraser,
   FireExtinguisher,
   Gamepad2,
+  Globe,
   LoaderCircle,
   Maximize,
   Minus,
@@ -47,21 +50,30 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
-import { compareVersions, resolveHealthThresholds, type AppSettings, type PcRecord, type PcRuntime, type RestartLauncherApp } from '@vade/protocol';
-import type { PcAction } from '../../shared/api';
 import {
+  compareVersions,
   defaultMapLayout,
+  deriveMapLayoutUrl,
   LANDMARK_KINDS,
   LANDMARK_TITLES,
   MAP_LIMITS,
+  resolveHealthThresholds,
+  type AppSettings,
   type LandmarkKind,
   type MapLabel,
   type MapLayout,
   type MapWall,
   type MapZoneBox,
+  type PcRecord,
+  type PcRuntime,
+  type RestartLauncherApp,
   type Rotation,
-} from '../../shared/mapLayout';
+} from '@vade/protocol';
+import type { MapPublishStatus, PcAction } from '../../shared/api';
 import { api, errorText } from '../api';
+import { fmtDateTime } from '../format';
+import { useI18n } from '../i18n';
+import { useRole } from '../role';
 import { ConfirmDialog, Menu, useToast } from '../ui';
 import { EmptySlotDialog, ExistingPcDialog, LabelDialog, ZoneBoxDialog } from './MapDialogs';
 import {
@@ -257,6 +269,8 @@ function zoneRectFromDrag(l: Pick<MapLayout, 'cols' | 'rows'>, a: Point, b: Poin
 
 export function ClubMap(props: Props) {
   const { pcs, runtimes, settings, selected, visible, filterActive, runStates, latestAgentVersion } = props;
+  const { t, locale } = useI18n();
+  const { requireOwner } = useRole();
   const toast = useToast();
   const [saved, setSaved] = useState<MapLayout | null>(null);
   const [editing, setEditing] = useState(false);
@@ -267,6 +281,8 @@ export function ClubMap(props: Props) {
   const [editSel, setEditSel] = useState<Set<string>>(new Set());
   const [spaceDown, setSpaceDown] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [publishStatus, setPublishStatus] = useState<MapPublishStatus | null>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [vp, setVp] = useState({ k: 1, tx: 0, ty: 0 });
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -303,6 +319,20 @@ export function ClubMap(props: Props) {
   useEffect(() => {
     api.getMapLayout().then(setSaved, (e) => toast('error', `Карта клубу: ${errorText(e)}`));
   }, [toast]);
+
+  useEffect(() => {
+    let alive = true;
+    void api.getMapPublishStatus().then((st) => {
+      if (alive) setPublishStatus(st);
+    }).catch(() => undefined);
+    const off = api.onMapPublishStatus((st) => {
+      if (alive) setPublishStatus(st);
+    });
+    return () => {
+      alive = false;
+      off();
+    };
+  }, []);
 
   const byId = useMemo(() => new Map(pcs.map((p) => [p.id, p])), [pcs]);
   const byIdRef = useRef(byId);
@@ -357,7 +387,7 @@ export function ClubMap(props: Props) {
     if (!l || !box || !box.clientWidth || !box.clientHeight) return;
     const w = box.clientWidth;
     const h = box.clientHeight;
-    const topBar = box.querySelector<HTMLElement>(editing ? '.map-editbar' : '.map-hint');
+    const topBar = box.querySelector<HTMLElement>(editing ? '.map-editbar' : '.map-toprow');
     const legend = box.querySelector<HTMLElement>('.map-legend');
     const top = topBar ? topBar.offsetTop + topBar.offsetHeight + 14 : editing ? PAD.topEdit : PAD.top;
     const bottom = legend ? h - legend.offsetTop + 12 : PAD.bottom;
@@ -637,6 +667,35 @@ export function ClubMap(props: Props) {
     }
   };
 
+  const mapEndpointUrl = deriveMapLayoutUrl(settings.site.url);
+  const publishMap = () => {
+    requireOwner(t('map.publishBtn'), async () => {
+      if (publishing || saving) return;
+      if (editing && draftRef.current && dirty) {
+        setSaving(true);
+        try {
+          setSaved(await api.saveMapLayout(draftRef.current));
+          stopEdit();
+        } catch (e) {
+          toast('error', errorText(e));
+          setSaving(false);
+          return;
+        }
+        setSaving(false);
+      }
+      setPublishing(true);
+      try {
+        const res = await api.publishMapLayout();
+        if (res.ok) toast('ok', t('map.publishOkToast'));
+        else toast('error', res.error ?? `HTTP ${res.status ?? ''}`);
+      } catch (e) {
+        toast('error', errorText(e));
+      } finally {
+        setPublishing(false);
+      }
+    });
+  };
+
   const exportMap = async () => {
     const l = layoutRef.current;
     if (!l) return;
@@ -705,7 +764,11 @@ export function ClubMap(props: Props) {
         if (cur) commit(replaceSlotId(cur, slotId, created.id));
       } else if (saved) {
         const next = replaceSlotId(saved, slotId, created.id);
-        if (next !== saved) void api.saveMapLayout(next).then(setSaved, (e) => toast('error', errorText(e)));
+        if (next !== saved) {
+          requireOwner('Редагування карти доступне лише власнику', () => {
+            void api.saveMapLayout(next).then(setSaved, (e) => toast('error', errorText(e)));
+          });
+        }
       }
     });
   };
@@ -728,12 +791,16 @@ export function ClubMap(props: Props) {
         toast('warn', `ПК №${pc.id} уже розміщено на карті`);
         return;
       }
-      try {
-        setSaved(await api.saveMapLayout(next));
-        toast('ok', `ПК №${pc.id} прив’язано до місця на карті`);
-      } catch (e) {
-        toast('error', errorText(e));
-      }
+      requireOwner('Редагування карти доступне лише власнику', () => {
+        void (async () => {
+          try {
+            setSaved(await api.saveMapLayout(next));
+            toast('ok', `ПК №${pc.id} прив’язано до місця на карті`);
+          } catch (e) {
+            toast('error', errorText(e));
+          }
+        })();
+      });
     }
   };
 
@@ -1306,8 +1373,8 @@ export function ClubMap(props: Props) {
       )}
 
       {layout && !editing && (
-        <>
-          <div className="map-overlay map-hint">
+        <div className="map-overlay map-toprow">
+          <div className="map-hint">
             Клік або ПКМ — дії з ПК · Ctrl+клік — вибір · Shift/Ctrl + рамка — вибір групи · тягніть — рух карти · коліщатко — масштаб
             {unplaced.length > 0 && (
               <div className="map-unplaced">
@@ -1318,12 +1385,36 @@ export function ClubMap(props: Props) {
               </div>
             )}
           </div>
-          <div className="map-overlay map-topright">
+          <div className="map-topright">
+            {publishStatus?.pending ? (
+              <span className="map-publish-pill s-pending" title={mapEndpointUrl ?? undefined}>
+                <LoaderCircle size={12} className="spin" /> {t('map.publishPending')}
+              </span>
+            ) : publishStatus?.lastResult ? (
+              <span
+                className={`map-publish-pill ${publishStatus.lastResult.ok ? 's-ok' : 's-error'}`}
+                title={publishStatus.lastResult.ok ? (publishStatus.lastResult.url ?? undefined) : (publishStatus.lastResult.error ?? undefined)}
+              >
+                {publishStatus.lastResult.ok ? <CircleCheck size={12} /> : <CircleX size={12} />}
+                {publishStatus.lastResult.ok
+                  ? t('map.publishOkStatus', { time: fmtDateTime(publishStatus.lastPublishAt, locale, t('common.todayTime')) })
+                  : t('map.publishFailStatus', { error: publishStatus.lastResult.error ?? `HTTP ${publishStatus.lastResult.status ?? ''}` })}
+              </span>
+            ) : null}
+            <button
+              className="btn small"
+              disabled={publishing || saving || !mapEndpointUrl}
+              title={!mapEndpointUrl ? t('map.publishNoUrl') : (mapEndpointUrl ?? undefined)}
+              onClick={publishMap}
+            >
+              {publishing ? <LoaderCircle size={14} className="spin" /> : <Globe size={14} />}
+              {publishing ? t('map.publishingBtn') : t('map.publishBtn')}
+            </button>
             <button className="btn small" onClick={startEdit}>
               <PencilRuler size={14} /> Редагувати карту
             </button>
           </div>
-        </>
+        </div>
       )}
 
       {layout && editing && draft && (
@@ -1477,6 +1568,15 @@ export function ClubMap(props: Props) {
             </button>
             <button className="btn small primary" disabled={!dirty || saving} onClick={() => void save()}>
               {saving ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />} Зберегти
+            </button>
+            <button
+              className="btn small"
+              disabled={publishing || saving || !mapEndpointUrl}
+              title={!mapEndpointUrl ? t('map.publishNoUrl') : (mapEndpointUrl ?? undefined)}
+              onClick={publishMap}
+            >
+              {publishing ? <LoaderCircle size={14} className="spin" /> : <Globe size={14} />}
+              {publishing ? t('map.publishingBtn') : t('map.publishBtn')}
             </button>
           </div>
           <div className="meb-row meb-hint">
