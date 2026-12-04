@@ -5,9 +5,11 @@ import {
   deriveTvConfigUrl,
   encodeQrMatrix,
   isSafeTvImageRef,
+  isWifiQrText,
   qrToSvg,
   qrToSvgDataUrl,
   sanitizeTvConfig,
+  toPublicTvConfig,
   TV_LIMITS,
 } from '../src';
 
@@ -97,6 +99,74 @@ describe('TV Display config contracts', () => {
     expect(deriveTvConfigUrl('https://vade.pl')).toBe('https://vade.pl/api/tv-config');
     expect(deriveTvConfigUrl('')).toBeNull();
     expect(deriveTvConfigUrl('ftp://vade.pl/api/club-status')).toBeNull();
+  });
+
+  it('normalizes QR card scope, auto-migrates legacy Wi-Fi cards to lan, and filters public config safely', () => {
+    expect(isWifiQrText('WIFI:T:WPA;S:VADE_5G;P:secret;;')).toBe(true);
+    expect(isWifiQrText('  \u0007wifi:T:nopass;S:Guest;;')).toBe(true);
+    expect(isWifiQrText('https://vade.pl')).toBe(false);
+    expect(isWifiQrText(null)).toBe(false);
+
+    const sanitized = sanitizeTvConfig({
+      updatedAt: 1700000555,
+      lang: 'ua',
+      localServerEnabled: true,
+      localServerPort: 7425,
+      qrCards: [
+        { id: 'c1', label: 'Site', qrSource: 'generate', qrText: 'https://vade.pl' },
+        { id: 'c2', label: 'WiFi upper', qrSource: 'generate', qrText: 'WIFI:T:WPA;S:VADE_5G;P:Pass123;;' },
+        { id: 'c3', label: 'WiFi lower', qrSource: 'generate', qrText: '  wifi:T:WPA;S:VADE_2G;P:Pass456;;', scope: 'invalid-scope' },
+        { id: 'c4', label: 'Public promo', qrSource: 'generate', qrText: 'https://t.me/vade', scope: 'public' },
+      ],
+    });
+
+    expect(sanitized.qrCards.map((c) => c.scope)).toEqual(['both', 'lan', 'lan', 'public']);
+
+    // Explicitly marked 'public'/'both' non-Wi-Fi cards keep their valid scopes
+    const explicit = sanitizeTvConfig({
+      updatedAt: 1700000556,
+      localServerEnabled: true,
+      localServerPort: 7425,
+      qrCards: [
+        { id: 'lan-only', label: 'LAN Note', qrSource: 'generate', qrText: 'Rule #1', scope: 'lan' },
+        { id: 'wifi-forced-pub', label: 'WiFi pub', qrSource: 'generate', qrText: 'WIFI:T:WPA;S:ClubNet;P:Secret99;;', scope: 'public' },
+        { id: 'wifi-forced-both', label: 'WiFi both', qrSource: 'generate', qrText: 'wifi:T:WEP;S:ClubLegacy;P:Secret88;;', scope: 'both' },
+        { id: 'pub', label: 'Instagram', qrSource: 'generate', qrText: 'https://instagram.com/vade', scope: 'public' },
+        { id: 'both', label: 'Telegram', qrSource: 'generate', qrText: 'https://t.me/vade', scope: 'both' },
+      ].slice(0, TV_LIMITS.maxQrCards),
+    });
+    expect(explicit.qrCards[0].scope).toBe('lan');
+    expect(explicit.qrCards[1].scope).toBe('public');
+    expect(explicit.qrCards[2].scope).toBe('both');
+    expect(explicit.qrCards[3].scope).toBe('public');
+
+    const pub = toPublicTvConfig(explicit);
+    expect('localServerEnabled' in pub).toBe(false);
+    expect('localServerPort' in pub).toBe(false);
+    expect(pub.qrCards.map((c) => c.id)).toEqual(['pub']);
+
+    const pubBoth = toPublicTvConfig(
+      sanitizeTvConfig({
+        qrCards: [
+          { id: 'lan', label: 'LAN', qrText: 'Door PIN 1234', scope: 'lan' },
+          { id: 'wifi-both', label: 'WiFi', qrText: 'WIFI:T:WPA;S:ClubNet;P:Secret99;;', scope: 'both' },
+          { id: 'pub', label: 'Web', qrText: 'https://vade.pl', scope: 'public' },
+          { id: 'both', label: 'All', qrText: 'https://t.me/vade', scope: 'both' },
+        ],
+      }),
+    );
+    expect(pubBoth.qrCards.map((c) => c.id)).toEqual(['pub', 'both']);
+
+    // Invisible / zero-width Unicode characters cannot bypass WIFI: detection
+    const obfuscated = sanitizeTvConfig({
+      qrCards: [
+        { id: 'zw-prefix', label: 'ZW1', qrText: '\u200BWIFI:T:WPA;S:ClubNet;P:SecretZeroWidth;;' },
+        { id: 'zw-inner', label: 'ZW2', qrText: 'W\u200B\uFEFFIFI:T:WPA;S:ClubNet;P:SecretZeroInner;;', scope: 'public' },
+      ],
+    });
+    expect(obfuscated.qrCards[0].scope).toBe('lan');
+    const obfuscatedPub = toPublicTvConfig(obfuscated);
+    expect(obfuscatedPub.qrCards).toEqual([]);
   });
 });
 

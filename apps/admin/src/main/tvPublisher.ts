@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { deriveTvConfigUrl, type SiteSettings, type TvDisplayConfig } from '@vade/protocol';
+import { deriveTvConfigUrl, toPublicTvConfig, type SiteSettings, type TvDisplayConfig } from '@vade/protocol';
 import type { TvPublishResult, TvPublishStatus } from '../shared/api';
 
 export interface TvPublisherDeps {
@@ -44,7 +44,7 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
       });
     }
 
-    const cfg = this.d.getHydratedConfig();
+    const cfg = toPublicTvConfig(this.d.getHydratedConfig());
     const body = JSON.stringify(cfg);
     const bytes = Buffer.byteLength(body, 'utf8');
     const timeoutMs = this.d.timeoutMs ?? DEFAULT_TIMEOUT_MS;
