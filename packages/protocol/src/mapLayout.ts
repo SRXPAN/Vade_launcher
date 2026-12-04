@@ -1,6 +1,5 @@
 /**
- * Club floor map shown on the "Комп'ютери" tab (admin only, never sent to agents).
- * Stored in %APPDATA%\Vade Launcher\data\map_layout.json.
+ * Club floor map shared across the admin dashboard, local TV server, and public website.
  *
  * Coordinates are in grid units, origin top-left:
  *  - PC slots occupy one cell: x = column, y = row (integers);
@@ -8,6 +7,7 @@
  *  - landmarks and labels are centre points, snapped to half a cell.
  * A slot is keyed by the table number, so a slot without a PC in pcs.json is drawn as an inactive place.
  */
+import { deriveSiteEndpointUrl } from './siteUrl';
 
 export type LandmarkKind =
   | 'entrance'
@@ -111,10 +111,10 @@ export const ZONE_COLORS = [
 
 export const MAP_LIMITS = {
   minCols: 6,
-  maxCols: 80,
+  maxCols: 64,
   minRows: 4,
-  maxRows: 60,
-  maxPcs: 400,
+  maxRows: 64,
+  maxPcs: 500,
   maxWalls: 2000,
   maxLandmarks: 200,
   maxLabels: 200,
@@ -307,7 +307,7 @@ export function sanitizeMapLayout(input: unknown): MapLayout {
     const y = num(t.y);
     if (!text || x == null || y == null) continue;
     const label: MapLabel = { id: cleanId(t.id, labelIds, 'label'), text, x: half(clamp(x, 0, cols)), y: half(clamp(y, 0, rows)) };
-    if (typeof t.zone === 'string' && t.zone.trim()) label.zone = t.zone.trim().slice(0, 40);
+    if (typeof t.zone === 'string' && t.zone.trim()) label.zone = t.zone.trim().slice(0, MAP_LIMITS.maxZoneNameLength);
     labels.push(label);
     if (labels.length >= MAP_LIMITS.maxLabels) break;
   }
@@ -331,4 +331,15 @@ export function sanitizeMapLayout(input: unknown): MapLayout {
   }
 
   return { version: 1, cols, rows, pcs, walls, landmarks, labels, zones };
+}
+
+/** Returns a public-safe MapLayout containing only geometry and table numbers (zero IP/MAC/names/notes). */
+export function toPublicMapLayout(input: unknown): MapLayout {
+  const { cols, rows, pcs, walls, landmarks, labels, zones } = sanitizeMapLayout(input);
+  return { version: 1, cols, rows, pcs, walls, landmarks, labels, zones };
+}
+
+/** Derives the club website map layout endpoint (/api/map-layout) from the configured site webhook URL. */
+export function deriveMapLayoutUrl(siteStatusUrl: string): string | null {
+  return deriveSiteEndpointUrl(siteStatusUrl, '/api/map-layout');
 }

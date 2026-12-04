@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  defaultMapLayout,
   defaultSettings,
   defaultTvConfig,
   type PcRecord,
@@ -17,7 +18,6 @@ import { TvPublisher } from '../src/main/tvPublisher';
 import { TvServer } from '../src/main/tvServer';
 import { TvStore } from '../src/main/tvStore';
 import { writeZipFile } from '../src/main/zip';
-import { defaultMapLayout } from '../src/shared/mapLayout';
 
 const PNG_1X1_B64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';

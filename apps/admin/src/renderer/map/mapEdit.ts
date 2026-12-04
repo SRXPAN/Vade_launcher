@@ -8,7 +8,7 @@ import {
   type MapWall,
   type MapZoneBox,
   type Rotation,
-} from '../../shared/mapLayout';
+} from '@vade/protocol';
 
 export const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 

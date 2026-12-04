@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defaultSettings, type PcRecord } from '@vade/protocol';
+import { defaultMapLayout, defaultSettings, type MapLayout, type PcRecord } from '@vade/protocol';
 import {
   AutoBackupScheduler,
   formatBackupDay,
@@ -14,7 +14,6 @@ import {
 } from '../src/main/backup';
 import { AdminStore } from '../src/main/store';
 import { createZipBuffer, readZipBuffer, readZipFile, writeZipFile } from '../src/main/zip';
-import { defaultMapLayout, type MapLayout } from '../src/shared/mapLayout';
 
 let tmp: string;
 

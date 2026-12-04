@@ -4,12 +4,12 @@ import http from 'node:http';
 import {
   publicPcStatus,
   qrToSvg,
+  type MapLayout,
   type PcRecord,
   type PcRuntime,
   type TvDisplayConfig,
 } from '@vade/protocol';
 import type { TvServerStatus } from '../shared/api';
-import type { MapLayout } from '../shared/mapLayout';
 
 export interface TvServerDeps {
   getConfig: () => TvDisplayConfig;

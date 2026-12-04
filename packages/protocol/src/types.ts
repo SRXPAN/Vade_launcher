@@ -305,6 +305,7 @@ export type AuditAction =
   | 'settings.regen_key'
   | 'settings.pin_change'
   | 'map.save'
+  | 'map.publish'
   | 'backup.export'
   | 'backup.import'
   | 'shift.open'

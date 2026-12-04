@@ -1,4 +1,5 @@
 import { TV_LIMITS } from './defaults';
+import { deriveSiteEndpointUrl } from './siteUrl';
 import type { PublicTvDisplayConfig, TvDisplayConfig, TvLang, TvQrBgType, TvQrCard, TvQrScope, TvQrSource, TvSlide, TvSlideMode } from './types';
 
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:webp|jpeg|jpg|png|svg\+xml);base64,[A-Za-z0-9+/=]+$/i;
@@ -156,20 +157,5 @@ export function toPublicTvConfig(cfg: TvDisplayConfig): PublicTvDisplayConfig {
 
 /** Derives the club website TV config endpoint (/api/tv-config) from the configured site webhook URL. */
 export function deriveTvConfigUrl(siteStatusUrl: string): string | null {
-  const raw = String(siteStatusUrl ?? '').trim();
-  if (!raw) return null;
-  try {
-    const u = new URL(raw);
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
-    if (/\/api\/[^/]*$/i.test(u.pathname)) {
-      u.pathname = u.pathname.replace(/\/api\/[^/]*$/i, '/api/tv-config');
-    } else {
-      u.pathname = '/api/tv-config';
-    }
-    u.search = '';
-    u.hash = '';
-    return u.toString();
-  } catch {
-    return null;
-  }
+  return deriveSiteEndpointUrl(siteStatusUrl, '/api/tv-config');
 }

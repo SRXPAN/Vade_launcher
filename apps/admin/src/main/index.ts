@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { BrowserWindow, ipcMain, Menu, nativeTheme, shell, Tray } from 'electron';
-import type { AppSettings, AuditAction, DiagNotifyArgs, PcRecord, RestartLauncherApp, ThemeMode, TvDisplayConfig } from '@vade/protocol';
+import { sanitizeMapLayout, type AppSettings, type AuditAction, type DiagNotifyArgs, type PcRecord, type RestartLauncherApp, type ThemeMode, type TvDisplayConfig } from '@vade/protocol';
 import { app, dialog } from 'electron';
 import { requiresOwnerForAction, RoleController } from '../shared/access';
 import {
@@ -15,7 +15,6 @@ import {
   type QueueStartRequest,
   type SteamLoginRequest,
 } from '../shared/api';
-import { sanitizeMapLayout } from '../shared/mapLayout';
 import { agentPackageAvailable, agentPackageDir, exportAgentPackage, exportAgentZip } from './agentPackage';
 import { AgentUpdater, fileSource, readBundledSource, sha256OfFile } from './agentUpdater';
 import { AuditStore } from './audit';
@@ -27,6 +26,7 @@ import { AgentHub } from './hub';
 import { appIcon } from './icon';
 import { MaintenanceQueue } from './maintenanceQueue';
 import { localIpv4, scanNetwork } from './scanner';
+import { MapPublisher } from './mapPublisher';
 import { WolScheduler } from './scheduler';
 import { SitePublisher } from './sitePublisher';
 import { AdminStore } from './store';
@@ -181,6 +181,11 @@ function start(): void {
     getHydratedConfig: () => tvStore.getHydratedConfig(),
     userAgent: `VadeLauncher/${app.getVersion()}`,
   });
+  const mapPublisher = new MapPublisher({
+    getSiteSettings: () => store.settings.site,
+    getMapLayout: () => store.mapLayout,
+    userAgent: `VadeAdmin/${app.getVersion()}`,
+  });
   const icon = appIcon(32);
 
   hub.on('runtimes', (r) => {
@@ -196,6 +201,7 @@ function start(): void {
   site.on('status', (s) => win?.webContents.send(IPC.siteUpdate, s));
   tvServer.on('status', (s) => win?.webContents.send(IPC.tvServerUpdate, s));
   tvPublisher.on('status', (s) => win?.webContents.send(IPC.tvPublishUpdate, s));
+  mapPublisher.on('status', (st) => win?.webContents.send(IPC.mapPublishUpdate, st));
   queue.on('status', (s) => win?.webContents.send(IPC.queueUpdate, s));
   updater.on('status', (s) => win?.webContents.send(IPC.agentUpdateUpdate, s));
   deploy.on('status', (s) => win?.webContents.send(IPC.deployUpdate, s));
@@ -308,8 +314,16 @@ function start(): void {
     const saved = store.saveMapLayout(layout);
     tvServer.notifyLayout();
     recordAudit('map.save');
+    mapPublisher.schedulePublish();
     return saved;
   });
+  ipcMain.handle(IPC.mapPublish, async () => {
+    role.requireOwner('map.edit');
+    const res = await mapPublisher.publish();
+    if (res.ok) recordAudit('map.publish', [], res.url);
+    return res;
+  });
+  ipcMain.handle(IPC.mapPublishStatus, () => mapPublisher.status());
   ipcMain.handle(IPC.mapExport, async (_e, layout: unknown) => {
     if (!win) return { ok: false };
     try {
@@ -523,6 +537,7 @@ function start(): void {
         nativeTheme.themeSource = store.settings.ui.theme;
         tvServer.notifyStatus();
         tvServer.notifyLayout();
+        mapPublisher.schedulePublish();
         win?.webContents.send(IPC.pcsChanged, store.pcs);
         recordAudit('backup.import', [], r.path);
         return { ...r, settings: store.settings, pcs: store.pcs };
@@ -713,6 +728,7 @@ function start(): void {
     discovery.stop();
     wol.stop();
     site.stop();
+    mapPublisher.stop();
     void tvServer.stop();
     autoBackup.stop();
     role.stop();

@@ -1951,10 +1951,21 @@ table.scan td {
   position: absolute;
   z-index: 2;
 }
+.map-toprow {
+  top: 10px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
 .map-hint {
-  top: 12px;
-  left: 14px;
-  right: 190px;
+  flex: 1 1 300px;
+  min-width: 0;
+  padding-top: 2px;
   font-size: 12px;
   color: var(--text-3);
   pointer-events: none;
@@ -1962,6 +1973,8 @@ table.scan td {
 .map-unplaced {
   display: flex;
   width: max-content;
+  max-width: 100%;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: 6px;
@@ -1973,8 +1986,29 @@ table.scan td {
   pointer-events: auto;
 }
 .map-topright {
-  top: 10px;
-  right: 10px;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-width: 100%;
+  pointer-events: auto;
+}
+.map-publish-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 999px;
+  background: var(--map-overlay-bg);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
 }
 .map-zoom {
   right: 10px;

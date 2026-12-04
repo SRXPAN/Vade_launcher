@@ -17,6 +17,7 @@ import type {
   JobHistoryEntry,
   JobMode,
   LogLine,
+  MapLayout,
   PcRecord,
   PcRuntime,
   RestartLauncherApp,
@@ -24,7 +25,6 @@ import type {
   ThemeMode,
   TvDisplayConfig,
 } from '@vade/protocol';
-import type { MapLayout } from './mapLayout';
 
 export type PcAction =
   | 'wake'
@@ -301,6 +301,21 @@ export interface TvPublishStatus {
   lastResult: TvPublishResult | null;
 }
 
+export interface MapPublishResult {
+  ok: boolean;
+  url?: string;
+  status?: number;
+  error?: string;
+  ms: number;
+  bytes?: number;
+}
+
+export interface MapPublishStatus {
+  lastPublishAt: string | null;
+  lastResult: MapPublishResult | null;
+  pending: boolean;
+}
+
 export interface VadeApi {
   getAppInfo(): Promise<AppInfo>;
   getSettings(): Promise<AppSettings>;
@@ -327,6 +342,9 @@ export interface VadeApi {
   saveMapLayout(layout: MapLayout): Promise<MapLayout>;
   exportMapLayout(layout: MapLayout): Promise<{ ok: boolean; path?: string; error?: string }>;
   importMapLayout(): Promise<{ ok: boolean; layout?: MapLayout; error?: string }>;
+  publishMapLayout(): Promise<MapPublishResult>;
+  getMapPublishStatus(): Promise<MapPublishStatus>;
+  onMapPublishStatus(cb: (s: MapPublishStatus) => void): () => void;
   getRuntimes(): Promise<PcRuntime[]>;
   runAction(action: PcAction, pcIds: number[], opts?: ActionOptions): Promise<ActionResult[]>;
   getLogs(pcId: number): Promise<UiLogLine[]>;
@@ -413,6 +431,8 @@ export const IPC = {
   mapSave: 'map:save',
   mapExport: 'map:export',
   mapImport: 'map:import',
+  mapPublish: 'map:publish',
+  mapPublishStatus: 'map:publish-status',
   runtimesGet: 'rt:get',
   actionRun: 'action:run',
   logsGet: 'logs:get',
@@ -477,4 +497,5 @@ export const IPC = {
   auditUpdate: 'audit:update',
   tvServerUpdate: 'tv:server-update',
   tvPublishUpdate: 'tv:publish-update',
+  mapPublishUpdate: 'map:publish-update',
 } as const;
