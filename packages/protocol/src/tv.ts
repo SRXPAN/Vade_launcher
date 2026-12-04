@@ -1,9 +1,21 @@
 import { TV_LIMITS } from './defaults';
-import type { TvDisplayConfig, TvLang, TvQrBgType, TvQrCard, TvQrSource, TvSlide, TvSlideMode } from './types';
+import type { PublicTvDisplayConfig, TvDisplayConfig, TvLang, TvQrBgType, TvQrCard, TvQrScope, TvQrSource, TvSlide, TvSlideMode } from './types';
 
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:webp|jpeg|jpg|png|svg\+xml);base64,[A-Za-z0-9+/=]+$/i;
 const SAFE_LOCAL_ASSET_RE = /^\/tv-assets\/[a-f0-9]{16}\.(?:webp|jpg|jpeg|png|svg)$/i;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const INVISIBLE_FORMAT_RE = /[\u0000-\u001f\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+const INVISIBLE_OR_SPACE_RE = /[\s\u0000-\u0020\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+
+/** Checks whether a QR text payload encodes Wi-Fi credentials (`WIFI:...`). */
+export function isWifiQrText(v: unknown): boolean {
+  return typeof v === 'string' && /^WIFI:/i.test(v.replace(INVISIBLE_OR_SPACE_RE, ''));
+}
+
+function normalizeQrScope(rawScope: unknown, qrText: string): TvQrScope {
+  if (rawScope === 'lan' || rawScope === 'public' || rawScope === 'both') return rawScope;
+  return isWifiQrText(qrText) ? 'lan' : 'both';
+}
 
 /** Checks whether a TV banner or QR image reference is a safe base64 data URI or local /tv-assets/ path. */
 export function isSafeTvImageRef(v: unknown): v is string {
@@ -97,12 +109,13 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
     const label = typeof c.label === 'string' ? c.label.trim().slice(0, 40) : '';
     const sublabel = typeof c.sublabel === 'string' ? c.sublabel.trim().slice(0, 60) : '';
     const qrSource: TvQrSource = c.qrSource === 'upload' ? 'upload' : 'generate';
-    const qrText = typeof c.qrText === 'string' ? c.qrText.trim().slice(0, 500) : '';
+    const qrText = typeof c.qrText === 'string' ? c.qrText.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 500) : '';
     const qrImageDataUrl = isSafeTvImageRef(c.qrImageDataUrl) ? c.qrImageDataUrl.trim() : undefined;
     const bgType: TvQrBgType = c.bgType === 'image' ? 'image' : 'color';
     const bgColorRaw = typeof c.bgColor === 'string' ? c.bgColor.trim() : '';
     const bgColor = HEX_COLOR_RE.test(bgColorRaw) ? bgColorRaw.toLowerCase() : '#161b26';
     const bgImageDataUrl = isSafeTvImageRef(c.bgImageDataUrl) ? c.bgImageDataUrl.trim() : undefined;
+    const scope = normalizeQrScope(c.scope, qrText);
     qrCards.push({
       id: cleanUniqueId(c.id, cardIds, 'qr'),
       enabled: c.enabled !== false,
@@ -114,6 +127,7 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
       bgType,
       bgColor,
       ...(bgImageDataUrl ? { bgImageDataUrl } : {}),
+      scope,
     });
   }
 
@@ -125,6 +139,18 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
     localServerPort,
     slides,
     qrCards,
+  };
+}
+
+/** Strips LAN-only fields and Wi-Fi / LAN-scoped QR cards before publishing to the public club website. */
+export function toPublicTvConfig(cfg: TvDisplayConfig): PublicTvDisplayConfig {
+  const clean = sanitizeTvConfig(cfg);
+  return {
+    updatedAt: clean.updatedAt,
+    lang: clean.lang,
+    defaultSlideDurationSec: clean.defaultSlideDurationSec,
+    slides: clean.slides,
+    qrCards: clean.qrCards.filter((c) => c.scope !== 'lan' && !isWifiQrText(c.qrText)),
   };
 }
 

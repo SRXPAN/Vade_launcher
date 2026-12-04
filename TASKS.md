@@ -22,7 +22,7 @@
 | № | Завдання | Статус | Гілка / PR | Примітки |
 | --- | --- | --- | --- | --- |
 | 01 | Розвідка і чекліст | `готово` | `feat/01-recon` (launcher) | Код не змінювався, лише цей файл |
-| 02 | Wi-Fi лише в LAN | `не почато` | — | Почати з нього. Санітайзер сайту має відкидати `WIFI:`-картки без `scope` і на GET, тоді сам деплой сайту закриває витік. Див. Р2. Окремо: `IPC.tvConfigGet` не вимагає ролі «Власник», тож оператор бачить `qrText` з паролем у лаунчері (лише локально) |
+| 02 | Wi-Fi лише в LAN | `готово` | `feat/02-wifi-lan-only` (launcher + site) | Почати з нього. Санітайзер сайту відкидає `WIFI:`-картки (включно з невидимими Unicode-символами) на `POST` і `GET` та прибирає `localServer*`. `toPublicTvConfig` блокує витік на етапі `TvPublisher` |
 | 03 | Одна карта залу | `не почато` | — | Сітка сайту 16×10 проти 24×14 у лаунчері; ліміти — Р4. На сайті 9 рамок зон, а в карті лаунчера за замовчуванням `zones: []` (зони лише підписами) |
 | 04 | Автопублікація TV | `не почато` | — | Р9 |
 | 05 | Надійний TV-сервер | `не почато` | — | Р8 |
@@ -151,7 +151,7 @@
    - якщо `VADE_TOKEN` генерується заново — одразу вписати його в лаунчер («Інтеграція з сайтом» → токен).
 2. **GitHub CLI**: `winget install GitHub.cli`, потім `gh auth login` — або відкривати PR вручну за посиланням із звіту.
 3. **Після кожного завдання**: переглянути й змерджити PR, задеплоїти сайт.
-4. **02**: не натискати «Опублікувати на сайт» у TV, доки 02 не задеплоєно. Якщо картку Wi-Fi колись уже публікували — змінити пароль Wi-Fi. Після деплою — опублікувати TV ще раз.
+4. **02**: після деплою сайту натиснути «Опублікувати на сайт» у вкладці TV (перезаписати запис у D1) і змінити пароль Wi-Fi, бо старий уже був публічним. До цього не натискати публікацію TV на старому бекенді.
 5. **11**: створити R2-бакет і прив'язати його до проєкту Pages як `MEDIA`.
 6. **17**: доступ до SENET API, якщо він є.
 7. **18**: моделі телевізорів; чи є міні-ПК і USB-CEC адаптер.
@@ -174,3 +174,12 @@
 - **Рецензія**: окремий субагент звіряє цей файл із кодом.
 - **Гілка**: `feat/01-recon` (launcher).
 - **Результат**: усі 8 тверджень аудиту підтверджені; 10 розбіжностей (Р1–Р10) прив'язані до завдань. Рецензент хибних тверджень не знайшов. Його уточнення внесено: Р1 (`VADE_TOKEN` у `HUMAN_ACTIONS.md`, повний список змін), Р2 (шість місць із правилами картинок), Р3, Р4, Р6, Р10, примітки до 02, 03 і 06, ризик із `SEED_PCS`.
+
+### 02 — Wi-Fi лише в LAN
+
+- **Файли (launcher)**: `packages/protocol/src/types.ts`, `packages/protocol/src/tv.ts`, `apps/admin/src/main/tvStore.ts`, `apps/admin/src/main/tvPublisher.ts`, `apps/admin/src/main/tvServer.ts`, `apps/admin/src/renderer/TvView.tsx`, `apps/admin/src/renderer/i18n/{uk,pl,en}.ts`.
+- **Файли (site)**: `functions/api/tv-config.js`, `vade/tv.js`.
+- **Зміни**: `TvQrScope` (`'lan' | 'public' | 'both'`), автоміграція `WIFI:` у `'lan'` в `sanitizeTvConfig`, `toPublicTvConfig(cfg)` (відкидає `'lan'`, `WIFI:` і поля `localServer*`), фільтрація карток у LAN-кіоску (`!== 'public'`) і на сайті (`!== 'lan'`), очищення й фільтрація `scope` на `POST` і `GET /api/tv-config`, перемикач «Де показувати» в `TvView.tsx` (автовибір `'lan'` у конструкторі Wi-Fi) + `uk/pl/en`.
+- **Тести**: `packages/protocol/test/tv.test.ts`, `packages/protocol/test/site.test.ts`, `apps/admin/test/tv.test.ts`, `VADE_Cyber_Club/tests/api.test.mjs`, `tests/web-security.test.mjs`.
+- **Гілки**: `feat/02-wifi-lan-only` (launcher від `main`, site від `security/hardening`).
+- **Результат**: `typecheck` і `npm test` у launcher (21/21 файлів, 181/181 тестів; 2 NTFS-junction тести в `agent.test.ts` проходять поза пісочницею), `node --test` (39/39) + `check-headers` / `check-xss-lint` / `secret-scan` у site. Виправлено знахідки рецензента: нормалізація невидимих Unicode-символів (`\u200B`, `\uFEFF`, bidi) в `isWifiQrText`/`isSafeQrText`, розширена перевірка `validateTvPayload` (до 64 елементів після відкинутих `'lan'` карток), фільтрація `'public'` у прев'ю залу `TvView.tsx` і постійне попередження для `WIFI:`, а також defense-in-depth фільтр `WIFI:` у `vade/tv.js`.

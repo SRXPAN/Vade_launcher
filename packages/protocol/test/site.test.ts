@@ -4,6 +4,7 @@ import {
   buildSitePayload,
   compareVersions,
   defaultSettings,
+  defaultTvConfig,
   diskLevel,
   formatGb,
   orderQueue,
@@ -11,6 +12,7 @@ import {
   publicPcStatus,
   SEED_PCS,
   sitePayloadSignature,
+  toPublicTvConfig,
   worstDiskLevel,
   type AgentStatus,
   type PcRuntime,
@@ -75,6 +77,75 @@ describe('public status for the website', () => {
     expect(sitePayloadSignature(a)).toBe(sitePayloadSignature(b));
     const c = buildSitePayload(SEED_PCS, (id) => (id === 5 ? rt() : undefined), new Date(2));
     expect(sitePayloadSignature(c)).not.toBe(sitePayloadSignature(a));
+  });
+
+  it('strips Wi-Fi credentials, LAN-only QR cards, and localServer fields from public TV config', () => {
+    const pub = toPublicTvConfig({
+      ...defaultTvConfig(),
+      updatedAt: 1700000999,
+      localServerEnabled: true,
+      localServerPort: 7425,
+      qrCards: [
+        {
+          id: 'wifi-card',
+          enabled: true,
+          label: 'Club Wi-Fi',
+          qrSource: 'generate',
+          qrText: 'WIFI:T:WPA;S:VADE_INTERNAL_SSID;P:SuperSecretWifiPass;;',
+          bgType: 'color',
+          bgColor: '#161b26',
+          scope: 'public',
+        },
+        {
+          id: 'lan-card',
+          enabled: true,
+          label: 'Staff Door Code',
+          sublabel: 'LAN ONLY SECRET',
+          qrSource: 'generate',
+          qrText: 'STAFF-9911',
+          bgType: 'color',
+          bgColor: '#161b26',
+          scope: 'lan',
+        },
+        {
+          id: 'pub-card',
+          enabled: true,
+          label: 'Instagram',
+          qrSource: 'generate',
+          qrText: 'https://instagram.com/vadeclub',
+          bgType: 'color',
+          bgColor: '#161b26',
+          scope: 'both',
+        },
+        {
+          id: 'zw-wifi',
+          enabled: true,
+          label: 'Obfuscated',
+          qrSource: 'generate',
+          qrText: '\u200BWIFI:T:WPA;S:VADE_ZW_SSID;P:ZeroWidthPass;;',
+          bgType: 'color',
+          bgColor: '#161b26',
+          scope: 'public',
+        },
+      ],
+    });
+
+    const json = JSON.stringify(pub);
+    for (const secret of [
+      'WIFI:',
+      'VADE_INTERNAL_SSID',
+      'SuperSecretWifiPass',
+      'VADE_ZW_SSID',
+      'ZeroWidthPass',
+      'localServerPort',
+      'localServerEnabled',
+      'Staff Door Code',
+      'LAN ONLY SECRET',
+      'STAFF-9911',
+    ]) {
+      expect(json).not.toContain(secret);
+    }
+    expect(pub.qrCards.map((c) => c.id)).toEqual(['pub-card']);
   });
 });
 
