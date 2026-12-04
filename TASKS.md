@@ -1,0 +1,176 @@
+# Vade Launcher — завдання 01–30
+
+Джерело вимог — документ «Vade Launcher — аудит і план». Статуси: `не почато` · `в роботі` · `готово` · `заблоковано`.
+Репозиторії: **launcher** = `SRXPAN/Vade_launcher`, **site** = `SRXPAN/VADE_Cyber_Club`.
+
+## Вихідний стан (2026-12-04)
+
+- **launcher** — `main` на `0301101` (= `origin/main`). Node 26.13.1, npm 11.20.0.
+  - `npm install` — без помилок (npm лише попереджає про незапущені install-скрипти `electron-winstaller`, `esbuild`).
+  - `npm run typecheck` — зелений (protocol, agent, admin).
+  - `npm test` — зелений: 21 файл, 177 тестів (vitest 5.1.1; запускати з PowerShell).
+- **site** — продакшн `main` на `fad3f4b` (= `origin/main`), тестів на ньому немає.
+  - Локальна гілка `security/hardening` на `d3615ea`: +10 комітів від `main`, 46 файлів (з них 19 у `functions/` і `vade/`). **На GitHub не запушена.**
+  - На ній `node --test tests/` — зелений: 38 тестів.
+- **Живий сайт** (перевірено 2026-12-04, дивились лише лічильники й ключі, без вмісту):
+  - `GET /api/status` — 22 ПК від Vade Launcher; ключі `id, name, zone, pos, state, since`.
+  - `GET /api/tv-config` — конфіг за замовчуванням: 0 банерів, 0 QR-карток, `updatedAt: 0`, але з `localServerEnabled` / `localServerPort`. Отже TV на сайт ще не публікували, і пароль Wi-Fi поки не витік.
+- **Інструменти**: GitHub CLI `gh` не встановлений; `wrangler` — через `npx`.
+
+## Чекліст
+
+| № | Завдання | Статус | Гілка / PR | Примітки |
+| --- | --- | --- | --- | --- |
+| 01 | Розвідка і чекліст | `готово` | `feat/01-recon` (launcher) | Код не змінювався, лише цей файл |
+| 02 | Wi-Fi лише в LAN | `не почато` | — | Почати з нього. Санітайзер сайту має відкидати `WIFI:`-картки без `scope` і на GET, тоді сам деплой сайту закриває витік. Див. Р2. Окремо: `IPC.tvConfigGet` не вимагає ролі «Власник», тож оператор бачить `qrText` з паролем у лаунчері (лише локально) |
+| 03 | Одна карта залу | `не почато` | — | Сітка сайту 16×10 проти 24×14 у лаунчері; ліміти — Р4. На сайті 9 рамок зон, а в карті лаунчера за замовчуванням `zones: []` (зони лише підписами) |
+| 04 | Автопублікація TV | `не почато` | — | Р9 |
+| 05 | Надійний TV-сервер | `не почато` | — | Р8 |
+| 06 | Один кіоск і одна схема | `не почато` | — | Р2, Р3. Обмеження `security/hardening`: CSP без `'unsafe-inline'` у `style-src`; `tests/web-security.test.mjs` забороняє inline `style=` у `tv.js` і посилання на cdnjs |
+| 07 | `/api/site-content` | `не почато` | — | Залежить від рішення щодо `security/hardening` (Р1) |
+| 08 | Нові блоки сайту | `не почато` | — | Р10 |
+| 09 | Модель контенту в лаунчері | `не почато` | — | — |
+| 10 | Вкладка «Контент» | `не почато` | — | — |
+| 11 | Медіатека R2 | `не почато` | — | Потрібен R2-бакет (власник) |
+| 12 | Реєстр екранів | `не почато` | — | — |
+| 13 | Сцени | `не почато` | — | Сцена `stream` потребує `frame-src` для Twitch/YouTube у `vade/_headers` |
+| 14 | Розклад і дати банерів | `не почато` | — | — |
+| 15 | Візуальні доповнення TV | `не почато` | — | — |
+| 16 | Екстрене оголошення | `не почато` | — | — |
+| 17 | Стан reserved і турніри | `не почато` | — | SENET API — від власника, якщо є |
+| 18 | Дисплей-агент | `не почато` | — | Моделі TV, міні-ПК, USB-CEC — від власника |
+| 19 | Сповіщення | `не почато` | — | Telegram-бот або Discord-вебхук — від власника; Р6 |
+| 20 | Ранковий звіт | `не почато` | — | — |
+| 21 | Розклад по зонах | `не почато` | — | Можна відкласти |
+| 22 | Підпис коду | `не почато` | — | Сертифікат — від власника; Р7 |
+| 23 | Панель власника | `не почато` | — | Секрет `OWNER_TOKEN` — від власника |
+| 24 | Шина подій і реєстр дій | `не почато` | — | — |
+| 25 | Рушій правил | `не почато` | — | — |
+| 26 | Черга пропозицій | `не почато` | — | — |
+| 27 | LLM-рядок команд | `не почато` | — | Ключ Anthropic API і модель — від власника |
+| 28 | Помічник контенту | `не почато` | — | Той самий ключ, що для 27 |
+| 29 | Динамічне промо й аналітика | `не почато` | — | Список схвалених акцій; опційно доступ до GA4 |
+| 30 | Фінал і реліз | `не почато` | — | Р5, Р7 |
+
+## Звірка тверджень аудиту
+
+Усі вісім тверджень підтвердились у коді. Уточнення — нижче й у розділі «Розбіжності з аудитом».
+
+1. **Статуси ПК** — так. `apps/admin/src/main/sitePublisher.ts` будує payload через `buildSitePayload` (`packages/protocol/src/resolve.ts`): `{ updatedAt, pcs: [{ id, zone, status }] }`, без IP, MAC і назв ПК; це перевіряє `packages/protocol/test/site.test.ts`. Надсилає `POST` на налаштований `site.url` (на сайті це `/api/club-status`) після змін (за замовчуванням `debounceSec` 2 с) і як heartbeat кожні 600 с. Тип події — у заголовку `X-Vade-Event` (`change` / `heartbeat` / `test`). Інтервал heartbeat — у `X-Vade-Heartbeat`, він іде з кожним запитом. `functions/api/club-status.js` пише в D1 (`pcs`, `vade_source`), а `functions/api/status.js` віддає це публічно.
+2. **TV-конфіг** — так. `TvPublisher.publish()` (`apps/admin/src/main/tvPublisher.ts`) надсилає `tvStore.getHydratedConfig()` повністю: `qrCards[].qrText`, `localServerEnabled`, `localServerPort`, картинки base64. `functions/api/tv-config.js` (на обох гілках сайту) зберігає це в D1 і на `GET` без токена віддає разом із `qrText` і `localServer*`. Тесту приватності для TV-payload немає: `site.test.ts` перевіряє лише статуси ПК.
+3. **Два кіоски** — так. `renderKioskHtml()` у `apps/admin/src/main/tvServer.ts`, рядки 480–1422 (~940 рядків HTML/CSS/JS усередині рядка). На сайті — окремо `vade/tv.html`, `tv.js`, `tv.css` (плюс `club-map.js`, `qr.js`).
+4. **Санітайзер TV продубльовано** — так: `packages/protocol/src/tv.ts` і `functions/api/tv-config.js`. На гілці `security/hardening` копії вже розійшлися (Р2).
+5. **Дві карти** — так. `vade/club-map.js`: `SLOTS` (29 ПК на сітці 16×10) і `ZONES` (9 рамок). Слот, по якому немає даних, малюється сірим. `apps/admin/src/shared/mapLayout.ts` → `map_layout.json` (24×14; стіни, орієнтири, підписи; рамки зон редактор підтримує, але в карті за замовчуванням `zones: []`). Лаунчер віддає цю карту лише LAN-кіоску (`/api/map-layout`, SSE `layout`), на сайт не публікує.
+6. **Контент сайту в `vade/config.js`** — так: `hours`, `zones` (з `rates`), `packages`, `liveStream`, `booking`, `games`, `highlights`, `reviews`, `faq`, `socials`, `links`, `gallery`, а також `galleryCsvUrl` (Google Таблиця).
+7. **Макроси «Відкрити / Закрити зал»** — так: `apps/admin/src/renderer/ShiftMacroModal.tsx` (кнопки в `PcsView.tsx`, аудит `shift.open` / `shift.close`).
+8. **`AlertSettings`** — так: лише пороги `diskWarnGb`, `diskCritGb`, `minRamGb`, `minRefreshRateHz`, `maxGpuTempC`, `maxSsdWearPct` і `zoneThresholds`. Каналу доставки немає.
+
+Також звірено:
+- Порт 7425 за замовчуванням.
+- `TV_LIMITS`: до 8 банерів, до 4 QR-карток, 5–30 с.
+- Редагування й публікація TV перевіряють роль «Власник» у main-процесі (`role.requireOwner('tv.edit')`).
+- Команди `diag.notify`, `diag.screenshot`, `diag.restartLauncher` існують.
+- Усі файли й символи, на які посилаються промпти 02–30, існують. Винятки — ті, що створюють самі завдання: `toPublicTvConfig`, `promoBar`, `autoOffAt`, `promo_click`.
+
+## Розбіжності з аудитом
+
+- **Р1. Гілка сайту `security/hardening` лише локальна.** Що вона змінює:
+  - `functions/api/club-status.js`, `status.js`, `tv-config.js`, `report.js`, `_lib/pcs.js`;
+  - `vade/tv.js`, `app.js`, `config.js`, `index.html`, `styles.css`, `_headers`, `sw.js`;
+  - `wrangler.toml` (`[vars] LEGACY_TOKENS = "true"`);
+  - увесь `agent/`.
+
+  Що вона додає:
+  - `functions/_lib/auth.js` (`ADMIN_TOKEN` або `VADE_TOKEN`, ліміт невдалих спроб входу);
+  - бронювання: `functions/api/book.js`, `functions/api/admin/bookings.js`;
+  - `vade/privacy.*`, `scripts/*`, тести, `.github/` (CI, CODEOWNERS, dependabot).
+
+  Що змінюється для лаунчера:
+  - Контракт збережено: `VADE_TOKEN` приймається.
+  - `MAX_PCS` у `club-status.js` зменшено з 500 до 100.
+  - `GET /api/status` із хибним заголовком `Authorization` тепер повертає 401/429, а не публічні дані.
+  - **Інструкція гілки радить згенерувати новий `VADE_TOKEN`** (`docs/HUMAN_ACTIONS.md`, розділ 1, кроки 1 і 5). Поки токен не оновлено і в лаунчері, статуси й публікація TV отримуватимуть 401.
+  - Для бронювання потрібні нові секрети: `AGENT_MASTER`, `ADMIN_TOKEN`, `BOOKING_ADMIN_TOKEN`, `TURNSTILE_SECRET_KEY`.
+
+  Завдання для сайту, почате від `main`, конфліктуватиме з цією гілкою. Рішення — у «Потрібно від власника».
+- **Р2. Санітайзери TV уже різні.**
+  - `packages/protocol/src/tv.ts` приймає SVG (`data:image/svg+xml`, `/tv-assets/*.svg`) і будь-який `qrText` до 500 символів.
+  - Сайт на `security/hardening` на SVG відповідає 400 `bad_image`.
+  - `qrText` із небезпечною схемою (`javascript:`, `data:`…) або з `://` не на http(s) (наприклад, `steam://`) сайт там теж відхиляє з 400 `bad_qr_text`.
+
+  - Ще там: непорожній невалідний `bgColor` → 400 `bad_color`; керівні символи з `qrText` вирізаються.
+
+  Інтерфейс лаунчера SVG не створює (canvas перекодовує в WebP/PNG/JPEG), тож поки це не проявляється. Правила для картинок TV живуть не у двох місцях, а в шести:
+  - `packages/protocol/src/tv.ts`;
+  - `apps/admin/src/main/tvStore.ts:12-15`;
+  - `apps/admin/src/main/backup.ts:34-35`;
+  - `safeImgSrc` у LAN-кіоску (`tvServer.ts` ~969, пропускає будь-який `data:image/`);
+  - `functions/api/tv-config.js`;
+  - `vade/tv.js` (на `security/hardening` теж без SVG).
+
+  Закрити у 02 (scope на обох кінцях) і в 06 (одне джерело схеми для всіх шести).
+- **Р3. Формат `GET /api/status` у LAN і на сайті різний.**
+  - LAN (`tvServer.ts`): `id` — число; `name` — `pc.name ?? "PC-N"` (назва ПК, якщо задана, інакше з дефісом); `pos` — `{x, y}` або `null`; `updated` — ISO-рядок; поля `since` немає.
+  - Сайт: `id` — `"vade:N"`; `name` — `"PC N"` (з пробілом); `pos` — номер ПК; `updated` — Unix-секунди; є `since`.
+  - Однакові на обох: `state` (`free` / `busy` / `maintenance` / `offline`) і лічильники.
+
+  Для 06: спільний кіоск має розуміти обидва формати.
+- **Р4. Ліміти карти не збігаються.**
+  - `MAP_LIMITS` (зараз в `apps/admin/src/shared/mapLayout.ts:112-124`, разом із типом `MapLayout` і `sanitizeMapLayout`): колонок ≤ 80, рядків ≤ 60, ПК ≤ 400.
+  - Промпт 03 задає для сайту ≤ 64, ≤ 64 і ≤ 500. Карта ширша за 64 клітинки на сайт не пройде.
+  - 500 ПК — більше за `MAX_PCS = 100` у `club-status.js` на `security/hardening`.
+
+  У 03 спершу перенести `MAP_LIMITS` у `packages/protocol`, а ліміти сайту брати звідти.
+- **Р5. Застарілі згадки KV замість D1.** Зустрічаються в:
+  - `apps/admin/src/main/sitePublisher.ts:38`;
+  - `packages/protocol/src/defaults.ts:177`, `types.ts:259`;
+  - `apps/admin/src/renderer/SiteView.tsx:126`, `:257`;
+  - `docs/ARCHITECTURE.md:149`, `docs/SITE_INTEGRATION.md` (приклад Worker + KV).
+
+  Сайт працює на D1 (`vade-pcs`).
+- **Р6. Наявні секрети не шифруються.** `safeStorage` ніде не використовується. `site.token` і `security.clubKey` лежать у `settings.json` відкритим текстом. ZIP-бекап містить увесь `settings.json` без змін: `clubKey`, `pinHash`, `site.token` (`backup.ts:124-134`). Кожен ігровий ПК теж тримає `clubKey` відкритим текстом в `agent.json`. Правило «секрети — через safeStorage» поки порушене. Окремого завдання на це немає: пропоную додати в 19 (там safeStorage уже потрібен для токенів Telegram/Discord) або виділити окреме завдання.
+- **Р7. CI не збере агента.** `.github/workflows/release.yml` ставить Node 22, а `apps/agent/scripts/build.mjs` викликає `node --build-sea` — цього прапорця в Node 22 немає (локально Node 26). Реліз через GitHub Actions, найімовірніше, впаде на `npm run dist`. Виправити в 22 або 30.
+- **Р8. TV-сервер** не «назавжди з помилкою»: автоповтору немає, але `reconfigure()` (збереження TV-конфігу, перемикач сервера) пробує запуститись знову.
+- **Р9. `AuditAction 'tv.publish'`** уже існує і пишеться лише при успішній публікації (для 04).
+- **Р10. TikTok Pixel і Microsoft Clarity блокуватиме CSP.** `vade/app.js` уміє їх завантажувати, але CSP у `vade/_headers` (на обох гілках) не дозволяє `analytics.tiktok.com` і `clarity.ms`. Поки їхні ID у `config.js` порожні, це не проявляється (для 08: подія `promo_click` у TikTok).
+
+## Ризики
+
+- Публікація TV на сайт до деплою 02 зробить пароль Wi-Fi публічним.
+- 10 комітів `security/hardening` існують лише на одному ПК.
+- Пуш у `main` сайту одразу деплоїть продакшн.
+- Без `gh` PR відкриваються вручну за посиланням.
+- Дев-ПК у робочій мережі клубу: агент лише в dry-run, без WoL і без дій на справжніх ПК.
+- `packages/protocol/src/defaults.ts` (`SEED_PCS`, підмережа) уже містить справжні LAN-адреси й MAC ігрових ПК і лежить на `origin/main`. Якщо репозиторій публічний — винести їх із коду (у налаштування або в імпорт).
+- Злиття `security/hardening` зі зміною `VADE_TOKEN` обриває статуси й TV на сайті, доки токен не оновлено в лаунчері (Р1).
+
+## Потрібно від власника
+
+1. **`security/hardening`** (перед 02): запушити гілку й вирішити — злити в `main` до початку робіт на сайті (рекомендую) або відгалужувати `feat/*` від неї. Під час злиття за `docs/HUMAN_ACTIONS.md` цієї гілки:
+   - додати в Cloudflare нові секрети;
+   - якщо `VADE_TOKEN` генерується заново — одразу вписати його в лаунчер («Інтеграція з сайтом» → токен).
+2. **GitHub CLI**: `winget install GitHub.cli`, потім `gh auth login` — або відкривати PR вручну за посиланням із звіту.
+3. **Після кожного завдання**: переглянути й змерджити PR, задеплоїти сайт.
+4. **02**: не натискати «Опублікувати на сайт» у TV, доки 02 не задеплоєно. Якщо картку Wi-Fi колись уже публікували — змінити пароль Wi-Fi. Після деплою — опублікувати TV ще раз.
+5. **11**: створити R2-бакет і прив'язати його до проєкту Pages як `MEDIA`.
+6. **17**: доступ до SENET API, якщо він є.
+7. **18**: моделі телевізорів; чи є міні-ПК і USB-CEC адаптер.
+8. **19**: Telegram-бот (токен і chat id) або Discord-вебхук.
+9. **22**: сертифікат підпису коду або акаунт Azure Trusted Signing.
+10. **23**: секрет `OWNER_TOKEN` у Cloudflare.
+11. **27–28**: ключ Anthropic API і вибір моделі.
+12. **29**: список схвалених акцій із цінами; за бажанням — доступ до GA4.
+
+## Журнал планів
+
+### 01 — розвідка і чекліст
+
+- **Файли**: лише `TASKS.md` (новий). Код не змінюється.
+- **Перевірки**:
+  - `npm install`, `npm run typecheck`, `npm test` у launcher;
+  - `node --test tests/` у site;
+  - звірка 8 тверджень аудиту й символів із промптів 02–30;
+  - запит до живого сайту лише за лічильниками.
+- **Рецензія**: окремий субагент звіряє цей файл із кодом.
+- **Гілка**: `feat/01-recon` (launcher).
+- **Результат**: усі 8 тверджень аудиту підтверджені; 10 розбіжностей (Р1–Р10) прив'язані до завдань. Рецензент хибних тверджень не знайшов. Його уточнення внесено: Р1 (`VADE_TOKEN` у `HUMAN_ACTIONS.md`, повний список змін), Р2 (шість місць із правилами картинок), Р3, Р4, Р6, Р10, примітки до 02, 03 і 06, ризик із `SEED_PCS`.
