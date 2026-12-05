@@ -19,6 +19,9 @@ import type {
   TvDisplayConfig,
 } from './types';
 import { DEFAULT_AGENT_PORT, DEFAULT_DISCOVERY_PORT, DEFAULT_TV_PORT } from './types';
+import { SUPPORTED_TV_SCHEMA_VERSIONS, TV_LIMITS, TV_SCHEMA_VERSION } from './tv';
+
+export { SUPPORTED_TV_SCHEMA_VERSIONS, TV_LIMITS, TV_SCHEMA_VERSION };
 
 export const DEFAULT_EXTRA_UPDATERS: ExtraUpdatersConfig = {
   enabled: false,
@@ -69,7 +72,7 @@ export const DEFAULT_MAINTENANCE: MaintenanceConfig = {
     treatNoSubscriptionAsError: false,
     validate: false,
   },
-  extraUpdaters: structuredClone(DEFAULT_EXTRA_UPDATERS),
+  extraUpdaters: /* @__PURE__ */ structuredClone(DEFAULT_EXTRA_UPDATERS),
   after: { action: 'hibernate', delaySec: 30 },
 };
 
@@ -291,24 +294,15 @@ export const AFTER_ACTION_TITLES = {
   shutdown: 'Вимкнення',
 } as const;
 
-export const TV_LIMITS = {
-  maxSlides: 8,
-  maxQrCards: 4,
-  minDurationSec: 5,
-  maxDurationSec: 30,
-  defaultDurationSec: 8,
-  minPort: 1024,
-  maxPort: 65535,
-  maxDataUrlBytes: 1_500_000,
-} as const;
-
 export function defaultTvConfig(): TvDisplayConfig {
   return {
+    schemaVersion: TV_SCHEMA_VERSION,
     updatedAt: 0,
     lang: 'pl',
     defaultSlideDurationSec: TV_LIMITS.defaultDurationSec,
     localServerEnabled: true,
     localServerPort: DEFAULT_TV_PORT,
+    autoPublish: true,
     slides: [],
     qrCards: [],
   };

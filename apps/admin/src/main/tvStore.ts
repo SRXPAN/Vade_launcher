@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   defaultTvConfig,
   sanitizeTvConfig,
+  TV_SCHEMA_VERSION,
   type TvDisplayConfig,
   type TvQrCard,
   type TvSlide,
@@ -238,11 +239,13 @@ export class TvStore {
     });
 
     return {
+      schemaVersion: TV_SCHEMA_VERSION,
       updatedAt: cfg.updatedAt,
       lang: cfg.lang,
       defaultSlideDurationSec: cfg.defaultSlideDurationSec,
       localServerEnabled: cfg.localServerEnabled,
       localServerPort: cfg.localServerPort,
+      autoPublish: cfg.autoPublish ?? true,
       slides,
       qrCards,
     };

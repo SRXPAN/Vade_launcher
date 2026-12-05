@@ -110,6 +110,8 @@ export const ZONE_COLORS = [
   { label: 'Сірий', value: '#64748b' },
 ] as const;
 
+export const MAX_MAP_LAYOUT_BYTES = 256 * 1024;
+
 /**
  * Local editor / storage limits. Never make these stricter than a released version:
  * saved map_layout.json files and backups are clamped to them on load, so a tighter limit drops PCs and walls.
@@ -440,6 +442,15 @@ export function toPublicMapLayout(input: unknown): PublicMapResult {
   if (pcs.length > PUBLIC_MAP_LIMITS.maxPcs) return { ok: false, code: 'map_too_large' };
 
   return { ok: true, layout: { version: 1, cols, rows, pcs, walls, landmarks, labels, zones } };
+}
+
+/** Validates and normalises a public MapLayout payload; returns null for non-objects or unsupported versions. */
+export function sanitizePublicMapLayout(input: unknown): PublicMapLayout | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const version = (input as Record<string, unknown>).version;
+  if (version !== undefined && version !== 1) return null;
+  const result = toPublicMapLayout(input);
+  return result.ok ? result.layout : null;
 }
 
 /** Derives the club website map layout endpoint (/api/map-layout) from the configured site webhook URL. */

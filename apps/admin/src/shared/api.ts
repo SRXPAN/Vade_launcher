@@ -278,6 +278,25 @@ export interface BackupStatus {
   lastError: string | null;
 }
 
+export type TvServerLogLevel = 'info' | 'warn' | 'error';
+
+export type TvServerLogEvent =
+  | 'start'
+  | 'stop'
+  | 'restart'
+  | 'error'
+  | 'retry'
+  | 'client_connect'
+  | 'client_disconnect';
+
+export interface TvServerLogEntry {
+  id: number;
+  ts: string;
+  level: TvServerLogLevel;
+  event: TvServerLogEvent;
+  message: string;
+}
+
 export interface TvServerStatus {
   enabled: boolean;
   running: boolean;
@@ -285,6 +304,9 @@ export interface TvServerStatus {
   urls: string[];
   clients: number;
   error: string | null;
+  retryAttempt: number;
+  nextRetryAt: string | null;
+  retryDelaySec: number | null;
 }
 
 export interface TvPublishResult {
@@ -296,9 +318,24 @@ export interface TvPublishResult {
   bytes?: number;
 }
 
+export type TvRemoteSyncState = 'unknown' | 'synced' | 'outdated' | 'unreachable';
+
+export interface TvRemoteStatus {
+  state: TvRemoteSyncState;
+  checkedAt: string | null;
+  localUpdatedAt: number;
+  remoteUpdatedAt: number | null;
+  status?: number;
+  error?: string;
+}
+
 export interface TvPublishStatus {
   lastPublishAt: string | null;
   lastResult: TvPublishResult | null;
+  pending: boolean;
+  nextRetryAt: string | null;
+  retryAttempt: number;
+  remote: TvRemoteStatus;
 }
 
 /** Map publish failure codes; the renderer translates them (map.publishErr.*). */
@@ -399,10 +436,14 @@ export interface VadeApi {
   getTvConfig(): Promise<TvDisplayConfig>;
   saveTvConfig(cfg: TvDisplayConfig): Promise<TvDisplayConfig>;
   getTvServerStatus(): Promise<TvServerStatus>;
+  restartTvServer(): Promise<TvServerStatus>;
+  getTvServerLogs(): Promise<TvServerLogEntry[]>;
   onTvServerStatus(cb: (s: TvServerStatus) => void): () => void;
+  onTvServerLogs(cb: (logs: TvServerLogEntry[]) => void): () => void;
   publishTvConfig(): Promise<TvPublishResult>;
   getTvPublishStatus(): Promise<TvPublishStatus>;
   onTvPublishStatus(cb: (s: TvPublishStatus) => void): () => void;
+  checkTvRemote(): Promise<TvRemoteStatus>;
   openTvPreview(): Promise<{ ok: boolean; url?: string; error?: string }>;
   pickDeployFile(): Promise<PickedDeployFile | null>;
   startDeployExec(req: DeployExecRequest): Promise<{ ok: boolean; error?: string }>;
@@ -483,8 +524,11 @@ export const IPC = {
   tvConfigGet: 'tv:config-get',
   tvConfigSave: 'tv:config-save',
   tvServerStatus: 'tv:server-status',
+  tvServerRestart: 'tv:server-restart',
+  tvServerLogs: 'tv:server-logs',
   tvPublish: 'tv:publish',
   tvPublishStatus: 'tv:publish-status',
+  tvCheckRemote: 'tv:check-remote',
   tvOpenPreview: 'tv:open-preview',
   deployPickFile: 'deploy:pick-file',
   deployExecStart: 'deploy:exec-start',
@@ -509,6 +553,7 @@ export const IPC = {
   roleChanged: 'role:changed',
   auditUpdate: 'audit:update',
   tvServerUpdate: 'tv:server-update',
+  tvServerLogsUpdate: 'tv:server-logs-update',
   tvPublishUpdate: 'tv:publish-update',
   mapPublishUpdate: 'map:publish-update',
 } as const;

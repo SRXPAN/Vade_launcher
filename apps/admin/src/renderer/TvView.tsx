@@ -38,7 +38,7 @@ import {
   type TvSlide,
   type TvSlideMode,
 } from '@vade/protocol';
-import type { TvPublishStatus, TvServerStatus } from '../shared/api';
+import type { TvServerLogEntry, TvServerStatus } from '../shared/api';
 import { api, errorText } from './api';
 import { fmtDateTime } from './format';
 import { useI18n } from './i18n';
@@ -52,6 +52,7 @@ import {
 } from './imageOpt';
 import { useRole } from './role';
 import { SaveBar } from './SaveBar';
+import { TvRemoteStatusBox, useTvRemoteStatus } from './TvRemoteStatus';
 import { Option, Segmented, Switch, useToast } from './ui';
 
 interface Props {
@@ -116,6 +117,18 @@ function safeQrDataUrl(text: string): { dataUrl: string | null; tooLong: boolean
     return { dataUrl: qrToSvgDataUrl(trimmed), tooLong: false };
   } catch {
     return { dataUrl: null, tooLong: true };
+  }
+}
+
+function fmtLogTime(iso: string, locale: string): string {
+  try {
+    return new Date(iso).toLocaleTimeString(locale, {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  } catch {
+    return iso;
   }
 }
 
@@ -231,13 +244,18 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
   const [saved, setSaved] = useState<TvDisplayConfig | null>(null);
   const [draft, setDraft] = useState<TvDisplayConfig | null>(null);
   const [serverStatus, setServerStatus] = useState<TvServerStatus | null>(null);
-  const [publishStatus, setPublishStatus] = useState<TvPublishStatus | null>(null);
+  const [serverLogs, setServerLogs] = useState<TvServerLogEntry[]>([]);
+  const [restartingServer, setRestartingServer] = useState(false);
+  const [retryNowMs, setRetryNowMs] = useState(() => Date.now());
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [optimizing, setOptimizing] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [previewSlideIdx, setPreviewSlideIdx] = useState(0);
   const [wifiDrafts, setWifiDrafts] = useState<Record<string, WifiDraft>>({});
+
+  const tvEndpointUrl = deriveTvConfigUrl(settings.site.url);
+  const { publishStatus, setPublishStatus, checkingRemote, checkRemote } = useTvRemoteStatus(tvEndpointUrl);
 
   const addSlideInputRef = useRef<HTMLInputElement>(null);
   const replaceSlideInputRef = useRef<HTMLInputElement>(null);
@@ -266,20 +284,38 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
       })
       .catch(() => undefined);
     void api
-      .getTvPublishStatus()
-      .then((st) => {
-        if (alive) setPublishStatus(st);
+      .getTvServerLogs()
+      .then((logs) => {
+        if (alive) setServerLogs(logs);
       })
       .catch(() => undefined);
 
     const offServer = api.onTvServerStatus((st) => setServerStatus(st));
-    const offPublish = api.onTvPublishStatus((st) => setPublishStatus(st));
+    const offLogs = api.onTvServerLogs((logs) => setServerLogs(logs));
     return () => {
       alive = false;
       offServer();
-      offPublish();
+      offLogs();
     };
   }, [toast]);
+
+  useEffect(() => {
+    if (serverStatus?.running || !serverStatus?.nextRetryAt) return;
+    setRetryNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setRetryNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [serverStatus?.running, serverStatus?.nextRetryAt]);
+
+  const retryRemainingSec = useMemo(() => {
+    if (serverStatus?.running || !serverStatus?.nextRetryAt) return null;
+    const target = Date.parse(serverStatus.nextRetryAt);
+    if (!Number.isFinite(target)) return serverStatus.retryDelaySec ?? null;
+    return Math.max(0, Math.ceil((target - retryNowMs) / 1000));
+  }, [serverStatus?.running, serverStatus?.nextRetryAt, serverStatus?.retryDelaySec, retryNowMs]);
+
+  const orderedServerLogs = useMemo(() => [...serverLogs].reverse(), [serverLogs]);
 
   const dirty = useMemo(() => {
     if (!draft || !saved) return false;
@@ -401,6 +437,27 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
         if (!res.ok && res.error) toast('error', res.error);
       })
       .catch((e) => toast('error', errorText(e)));
+  };
+
+  const handleRestartServer = () => {
+    requireOwner(tr('tv.unlockHint'), () => {
+      void (async () => {
+        setRestartingServer(true);
+        try {
+          const st = await api.restartTvServer();
+          setServerStatus(st);
+          if (st.running) {
+            toast('ok', tr('tv.serverRestartOk'));
+          } else if (st.error) {
+            toast('error', st.error);
+          }
+        } catch (e) {
+          toast('error', errorText(e));
+        } finally {
+          setRestartingServer(false);
+        }
+      })();
+    });
   };
 
   const handleAddSlidesFiles = async (files: FileList | null) => {
@@ -547,7 +604,6 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
     return <div className="loading">...</div>;
   }
 
-  const tvEndpointUrl = deriveTvConfigUrl(settings.site.url);
   const activePreviewSlide = enabledSlides[previewSlideIdx] ?? enabledSlides[0] ?? null;
   const lastPub = publishStatus?.lastResult ?? null;
   const lastPubAt = publishStatus?.lastPublishAt ?? null;
@@ -689,6 +745,16 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
             </div>
           )}
 
+          {retryRemainingSec !== null && (
+            <div className="hint tv-retry-hint" style={{ marginTop: 8 }}>
+              <LoaderCircle size={13} className="spin" />
+              {tr('tv.serverRetryIn', {
+                attempt: serverStatus?.retryAttempt ?? 1,
+                sec: retryRemainingSec,
+              })}
+            </div>
+          )}
+
           <div className="field" style={{ marginTop: 12 }}>
             <label>{tr('tv.lanUrls')}</label>
             {serverUrls.length > 0 ? (
@@ -736,6 +802,37 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
             <button type="button" className="btn" onClick={handleOpenPreview}>
               <ExternalLink size={15} /> {tr('tv.openPreview')}
             </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={restartingServer || !draft.localServerEnabled}
+              onClick={handleRestartServer}
+            >
+              <RefreshCw size={15} className={restartingServer ? 'spin' : undefined} />
+              {restartingServer ? tr('tv.serverRestarting') : tr('tv.serverRestartBtn')}
+            </button>
+          </div>
+
+          <div className="tv-server-logs-wrap">
+            <div className="tv-server-logs-head">
+              <label>{tr('tv.serverLogsTitle')}</label>
+              <span className="dim" style={{ fontSize: 11.5 }}>
+                {orderedServerLogs.length} / 200
+              </span>
+            </div>
+            {orderedServerLogs.length > 0 ? (
+              <div className="tv-server-log" role="log" aria-live="polite">
+                {orderedServerLogs.map((entry) => (
+                  <div key={entry.id} className="tv-server-log-row">
+                    <span className="tv-server-log-ts">{fmtLogTime(entry.ts, locale)}</span>
+                    <span className={`tv-server-log-lvl lv-${entry.level}`}>{entry.level}</span>
+                    <span className="tv-server-log-msg">{entry.message}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="tv-server-log-empty">{tr('tv.serverLogsEmpty')}</div>
+            )}
           </div>
         </section>
 
@@ -745,7 +842,14 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
           </h2>
           <div className="hint">{tr('tv.displayDesc')}</div>
 
-          <div className="form-grid">
+          <Option
+            title={tr('tv.autoPublish')}
+            desc={tr('tv.autoPublishDesc')}
+            on={draft.autoPublish !== false}
+            onChange={(v) => mutateDraft((d) => void (d.autoPublish = v))}
+          />
+
+          <div className="form-grid" style={{ marginTop: 10 }}>
             <div className="field">
               <label>{tr('tv.displayLang')}</label>
               <div>
@@ -863,6 +967,13 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
               {tr('tv.publishAutoSaveHint')}
             </div>
           )}
+
+          <TvRemoteStatusBox
+            publishStatus={publishStatus}
+            hasEndpoint={Boolean(tvEndpointUrl)}
+            checking={checkingRemote}
+            onCheck={() => void checkRemote()}
+          />
         </section>
       </div>
 

@@ -3,8 +3,10 @@ import {
   defaultMapLayout,
   deriveMapLayoutUrl,
   MAP_LIMITS,
+  MAX_MAP_LAYOUT_BYTES,
   PUBLIC_MAP_LIMITS,
   sanitizeMapLayout,
+  sanitizePublicMapLayout,
   toPublicMapLayout,
   cleanPublicMapText,
 } from '../src/index';
@@ -161,5 +163,35 @@ describe('cleanPublicMapText', () => {
     expect(cleanPublicMapText('  x  ')).toBe('x');
     expect(cleanPublicMapText('y'.repeat(50))).toHaveLength(40);
     expect(cleanPublicMapText(42)).toBe('');
+  });
+
+  it('sanitizePublicMapLayout rejects non-objects, arrays, and version !== 1, and normalises valid v1 layouts', () => {
+    expect(MAX_MAP_LAYOUT_BYTES).toBe(256 * 1024);
+    expect(sanitizePublicMapLayout(null)).toBeNull();
+    expect(sanitizePublicMapLayout(undefined)).toBeNull();
+    expect(sanitizePublicMapLayout('invalid')).toBeNull();
+    expect(sanitizePublicMapLayout([])).toBeNull();
+    expect(sanitizePublicMapLayout([defaultMapLayout()])).toBeNull();
+    expect(sanitizePublicMapLayout({ version: 2, cols: 12, rows: 10 })).toBeNull();
+    expect(sanitizePublicMapLayout({ version: '1', cols: 12, rows: 10 })).toBeNull();
+    expect(sanitizePublicMapLayout({ version: 0, cols: 12, rows: 10 })).toBeNull();
+
+    const withoutVersion = sanitizePublicMapLayout({ cols: 12, rows: 10, pcs: [{ id: 1, x: 1, y: 1, ip: '10.0.0.1' }] });
+    expect(withoutVersion).toEqual({
+      version: 1,
+      cols: 12,
+      rows: 10,
+      pcs: [{ id: 1, x: 1, y: 1 }],
+      walls: [],
+      landmarks: [],
+      labels: [],
+      zones: [],
+    });
+
+    // The site sanitizer follows the public-map rules (toPublicMapLayout): the seed map comes back without private details.
+    const seed = defaultMapLayout();
+    const publicSeed = toPublicMapLayout(seed);
+    expect(publicSeed.ok).toBe(true);
+    expect(sanitizePublicMapLayout(seed)).toEqual(publicSeed.ok ? publicSeed.layout : null);
   });
 });

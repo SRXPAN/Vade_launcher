@@ -1,10 +1,35 @@
-import { TV_LIMITS } from './defaults';
 import { deriveSiteEndpointUrl } from './siteUrl';
 import type { PublicTvDisplayConfig, TvDisplayConfig, TvLang, TvQrBgType, TvQrCard, TvQrScope, TvQrSource, TvSlide, TvSlideMode } from './types';
 
+export const TV_SCHEMA_VERSION = 2 as const;
+export const SUPPORTED_TV_SCHEMA_VERSIONS = [1, 2] as const;
+
+export const TV_LIMITS = {
+  maxSlides: 8,
+  maxQrCards: 4,
+  minDurationSec: 5,
+  maxDurationSec: 30,
+  defaultDurationSec: 8,
+  minPort: 1024,
+  maxPort: 65535,
+  maxDataUrlBytes: 1_500_000,
+} as const;
+
+export const TV_PUBLIC_MAX_BODY_BYTES = 4 * 1024 * 1024;
+
+export interface TvPayloadValidationError {
+  code: string;
+  message: string;
+  status: number;
+}
+
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:webp|jpeg|jpg|png|svg\+xml);base64,[A-Za-z0-9+/=]+$/i;
 const SAFE_LOCAL_ASSET_RE = /^\/tv-assets\/[a-f0-9]{16}\.(?:webp|jpg|jpeg|png|svg)$/i;
+const SAFE_PUBLIC_DATA_IMAGE_RE = /^data:image\/(?:webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/i;
+const SAFE_PUBLIC_LOCAL_ASSET_RE = /^\/tv-assets\/[a-f0-9]{16}\.(?:webp|jpg|jpeg|png)$/i;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const UNSAFE_URI_SCHEME_RE = /^(?:javascript|vbscript|data|file|blob|about|filesystem):/i;
+const HTTP_URL_RE = /^https?:\/\//i;
 const INVISIBLE_FORMAT_RE = /[\u0000-\u001f\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 const INVISIBLE_OR_SPACE_RE = /[\s\u0000-\u0020\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 
@@ -38,12 +63,45 @@ function normalizeQrScope(rawScope: unknown, rawQrText: unknown, rawLabel: unkno
   return isWifiQrText(rawQrText) || looksLikeWifiLabel(rawLabel, rawSublabel) ? 'lan' : 'both';
 }
 
-/** Checks whether a TV banner or QR image reference is a safe base64 data URI or local /tv-assets/ path. */
-export function isSafeTvImageRef(v: unknown): v is string {
+function matchesSafeImageRef(v: unknown, dataRe: RegExp, localRe: RegExp): v is string {
   if (typeof v !== 'string') return false;
   const trimmed = v.trim();
   if (!trimmed || trimmed.length > TV_LIMITS.maxDataUrlBytes) return false;
-  return SAFE_DATA_IMAGE_RE.test(trimmed) || SAFE_LOCAL_ASSET_RE.test(trimmed);
+  return dataRe.test(trimmed) || localRe.test(trimmed);
+}
+
+/** Checks whether a TV banner or QR image reference is a safe base64 data URI or local /tv-assets/ path. */
+export function isSafeTvImageRef(v: unknown): v is string {
+  return matchesSafeImageRef(v, SAFE_DATA_IMAGE_RE, SAFE_LOCAL_ASSET_RE);
+}
+
+/** Checks whether a public TV image reference is a safe raster (no SVG) base64 data URI or /tv-assets/ path. */
+export function isSafePublicTvImageRef(v: unknown): v is string {
+  return matchesSafeImageRef(v, SAFE_PUBLIC_DATA_IMAGE_RE, SAFE_PUBLIC_LOCAL_ASSET_RE);
+}
+
+/** Rejects dangerous URI schemes (including space/zero-width obfuscated ones) and non-HTTP(S) protocol URLs in QR payloads. */
+export function isSafeQrText(v: unknown): boolean {
+  if (typeof v !== 'string') return false;
+  const cleaned = v.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 500);
+  if (!cleaned) return true;
+  const collapsed = v.replace(INVISIBLE_OR_SPACE_RE, '');
+  if (UNSAFE_URI_SCHEME_RE.test(collapsed)) return false;
+  if (/:\/\//.test(collapsed) && (!HTTP_URL_RE.test(collapsed) || !HTTP_URL_RE.test(cleaned))) {
+    return false;
+  }
+  return true;
+}
+
+const EDGE_INVISIBLE_OR_SPACE_RE = new RegExp(`^(?:${INVISIBLE_OR_SPACE_RE.source})+|(?:${INVISIBLE_OR_SPACE_RE.source})+$`, 'g');
+
+/**
+ * Drops unsafe QR text payloads and trims whitespace / invisible characters at both ends. The inside of the text is kept
+ * as is (multi-line vCard, tabs, ZWJ): obfuscated URI schemes are already rejected by isSafeQrText on the collapsed text.
+ */
+export function sanitizeQrText(v: unknown): string {
+  if (typeof v !== 'string' || !isSafeQrText(v)) return '';
+  return v.replace(EDGE_INVISIBLE_OR_SPACE_RE, '').slice(0, 500);
 }
 
 function normalizeLang(v: unknown, fallback: TvLang = 'pl'): TvLang {
@@ -69,39 +127,18 @@ function cleanUniqueId(raw: unknown, used: Set<string>, prefix: string): string 
   return id;
 }
 
-/** Normalises and bounds an untrusted TvDisplayConfig payload before saving, serving, or publishing. */
-export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDisplayConfig {
-  const base: TvDisplayConfig = fallback ?? {
-    updatedAt: 0,
-    lang: 'pl',
-    defaultSlideDurationSec: TV_LIMITS.defaultDurationSec,
-    localServerEnabled: true,
-    localServerPort: 7425,
-    slides: [],
-    qrCards: [],
-  };
-  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-
-  const updatedAtRaw = Number(src.updatedAt);
-  const updatedAt = Number.isFinite(updatedAtRaw) && updatedAtRaw >= 0 ? Math.floor(updatedAtRaw) : base.updatedAt;
-  const lang = normalizeLang(src.lang, base.lang);
-  const defaultSlideDurationSec = clampInt(
-    src.defaultSlideDurationSec,
-    TV_LIMITS.minDurationSec,
-    TV_LIMITS.maxDurationSec,
-    base.defaultSlideDurationSec,
-  );
-  const localServerEnabled = typeof src.localServerEnabled === 'boolean' ? src.localServerEnabled : base.localServerEnabled;
-  const localServerPort = clampInt(src.localServerPort, TV_LIMITS.minPort, TV_LIMITS.maxPort, base.localServerPort);
-
+function sanitizeSlides(
+  rawSlides: unknown[],
+  defaultSlideDurationSec: number,
+  isValidImage: (v: unknown) => v is string,
+): TvSlide[] {
   const slideIds = new Set<string>();
   const slides: TvSlide[] = [];
-  const rawSlides = Array.isArray(src.slides) ? src.slides : base.slides;
   for (const item of rawSlides) {
     if (slides.length >= TV_LIMITS.maxSlides) break;
     if (!item || typeof item !== 'object') continue;
     const s = item as Record<string, unknown>;
-    const imageDataUrl = isSafeTvImageRef(s.imageDataUrl) ? s.imageDataUrl.trim() : '';
+    const imageDataUrl = isValidImage(s.imageDataUrl) ? s.imageDataUrl.trim() : '';
     const mode: TvSlideMode = s.mode === 'with_text' ? 'with_text' : 'image_only';
     const title = typeof s.title === 'string' ? s.title.trim().slice(0, 120) : '';
     const subtitle = typeof s.subtitle === 'string' ? s.subtitle.trim().slice(0, 220) : '';
@@ -119,10 +156,15 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
       ...(durationSec !== undefined ? { durationSec } : {}),
     });
   }
+  return slides;
+}
 
+function sanitizeQrCards(
+  rawCards: unknown[],
+  options: { isValidImage: (v: unknown) => v is string; publicOnly: boolean },
+): TvQrCard[] {
   const cardIds = new Set<string>();
   const qrCards: TvQrCard[] = [];
-  const rawCards = Array.isArray(src.qrCards) ? src.qrCards : base.qrCards;
   for (const item of rawCards) {
     if (qrCards.length >= TV_LIMITS.maxQrCards) break;
     if (!item || typeof item !== 'object') continue;
@@ -130,13 +172,21 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
     const label = typeof c.label === 'string' ? c.label.trim().slice(0, 40) : '';
     const sublabel = typeof c.sublabel === 'string' ? c.sublabel.trim().slice(0, 60) : '';
     const qrSource: TvQrSource = c.qrSource === 'upload' ? 'upload' : 'generate';
-    const qrText = typeof c.qrText === 'string' ? c.qrText.trim().slice(0, 500) : '';
-    const qrImageDataUrl = isSafeTvImageRef(c.qrImageDataUrl) ? c.qrImageDataUrl.trim() : undefined;
+    // Detection and scope resolution run on the RAW input, so a WIFI: tail beyond the 500-char limit still counts.
+    const rawQrText = typeof c.qrText === 'string' ? c.qrText : '';
+    const qrText = options.publicOnly ? sanitizeQrText(c.qrText) : rawQrText.trim().slice(0, 500);
+    const scope = normalizeQrScope(c.scope, c.qrText, c.label, c.sublabel);
+    if (
+      options.publicOnly &&
+      (c.enabled === false || scope === 'lan' || isWifiQrText(rawQrText) || isWifiQrText(label) || isWifiQrText(sublabel))
+    ) {
+      continue;
+    }
+    const qrImageDataUrl = options.isValidImage(c.qrImageDataUrl) ? c.qrImageDataUrl.trim() : undefined;
     const bgType: TvQrBgType = c.bgType === 'image' ? 'image' : 'color';
     const bgColorRaw = typeof c.bgColor === 'string' ? c.bgColor.trim() : '';
     const bgColor = HEX_COLOR_RE.test(bgColorRaw) ? bgColorRaw.toLowerCase() : '#161b26';
-    const bgImageDataUrl = isSafeTvImageRef(c.bgImageDataUrl) ? c.bgImageDataUrl.trim() : undefined;
-    const scope = normalizeQrScope(c.scope, c.qrText, c.label, c.sublabel);
+    const bgImageDataUrl = options.isValidImage(c.bgImageDataUrl) ? c.bgImageDataUrl.trim() : undefined;
     qrCards.push({
       id: cleanUniqueId(c.id, cardIds, 'qr'),
       enabled: c.enabled !== false,
@@ -151,13 +201,147 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
       scope,
     });
   }
+  return qrCards;
+}
+
+/** Returns default empty public TV display config with current schemaVersion. */
+export function defaultPublicTvConfig(): PublicTvDisplayConfig {
+  return {
+    schemaVersion: TV_SCHEMA_VERSION,
+    updatedAt: 0,
+    lang: 'pl',
+    defaultSlideDurationSec: TV_LIMITS.defaultDurationSec,
+    slides: [],
+    qrCards: [],
+  };
+}
+
+/** Validates an untrusted public TV config POST body before sanitization. */
+export function validatePublicTvPayload(raw: unknown): TvPayloadValidationError | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { code: 'bad_payload', message: 'Invalid payload', status: 400 };
+  }
+  const src = raw as Record<string, unknown>;
+  if (
+    src.schemaVersion !== undefined &&
+    (typeof src.schemaVersion !== 'number' || !SUPPORTED_TV_SCHEMA_VERSIONS.includes(src.schemaVersion as 1 | 2))
+  ) {
+    return { code: 'bad_schema_version', message: 'Unsupported TV schema version', status: 400 };
+  }
+  for (const item of (Array.isArray(src.slides) ? src.slides : []).slice(0, 64)) {
+    if (!item || typeof item !== 'object') continue;
+    const s = item as Record<string, unknown>;
+    if (typeof s.imageDataUrl === 'string' && s.imageDataUrl.trim() && !isSafePublicTvImageRef(s.imageDataUrl)) {
+      return { code: 'bad_image', message: 'Unsupported image format', status: 400 };
+    }
+  }
+  for (const item of (Array.isArray(src.qrCards) ? src.qrCards : []).slice(0, 64)) {
+    if (!item || typeof item !== 'object') continue;
+    const c = item as Record<string, unknown>;
+    for (const field of [c.qrImageDataUrl, c.bgImageDataUrl]) {
+      if (typeof field === 'string' && field.trim() && !isSafePublicTvImageRef(field)) {
+        return { code: 'bad_image', message: 'Unsupported image format', status: 400 };
+      }
+    }
+    if (typeof c.qrText === 'string' && c.qrText.trim() && !isSafeQrText(c.qrText)) {
+      return { code: 'bad_qr_text', message: 'Unsafe QR text', status: 400 };
+    }
+    if (typeof c.bgColor === 'string' && c.bgColor.trim() && !HEX_COLOR_RE.test(c.bgColor.trim())) {
+      return { code: 'bad_color', message: 'Invalid color format', status: 400 };
+    }
+  }
+  return null;
+}
+
+/** Normalises and bounds an untrusted TvDisplayConfig payload before saving, serving, or publishing. */
+export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDisplayConfig {
+  const base: TvDisplayConfig = fallback ?? {
+    schemaVersion: TV_SCHEMA_VERSION,
+    updatedAt: 0,
+    lang: 'pl',
+    defaultSlideDurationSec: TV_LIMITS.defaultDurationSec,
+    localServerEnabled: true,
+    localServerPort: 7425,
+    autoPublish: true,
+    slides: [],
+    qrCards: [],
+  };
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+
+  const updatedAtRaw = Number(src.updatedAt);
+  const updatedAt = Number.isFinite(updatedAtRaw) && updatedAtRaw >= 0 ? Math.floor(updatedAtRaw) : base.updatedAt;
+  const lang = normalizeLang(src.lang, base.lang);
+  const defaultSlideDurationSec = clampInt(
+    src.defaultSlideDurationSec,
+    TV_LIMITS.minDurationSec,
+    TV_LIMITS.maxDurationSec,
+    base.defaultSlideDurationSec,
+  );
+  const localServerEnabled = typeof src.localServerEnabled === 'boolean' ? src.localServerEnabled : base.localServerEnabled;
+  const localServerPort = clampInt(src.localServerPort, TV_LIMITS.minPort, TV_LIMITS.maxPort, base.localServerPort);
+  const autoPublish = typeof src.autoPublish === 'boolean' ? src.autoPublish : (base.autoPublish ?? true);
+
+  const slides = sanitizeSlides(
+    Array.isArray(src.slides) ? src.slides : base.slides,
+    defaultSlideDurationSec,
+    isSafeTvImageRef,
+  );
+  const qrCards = sanitizeQrCards(
+    Array.isArray(src.qrCards) ? src.qrCards : base.qrCards,
+    { isValidImage: isSafeTvImageRef, publicOnly: false },
+  );
 
   return {
+    schemaVersion: TV_SCHEMA_VERSION,
     updatedAt,
     lang,
     defaultSlideDurationSec,
     localServerEnabled,
     localServerPort,
+    autoPublish,
+    slides,
+    qrCards,
+  };
+}
+
+/** Normalises an untrusted public TV config payload for the club website (raster images only, no LAN/Wi-Fi/localServer). */
+export function sanitizePublicTvConfig(raw: unknown, fallbackUpdatedAt?: number): PublicTvDisplayConfig {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const updatedAtRaw = Number(src.updatedAt);
+  const updatedAt =
+    Number.isFinite(updatedAtRaw) && updatedAtRaw > 0
+      ? Math.floor(updatedAtRaw)
+      : fallbackUpdatedAt !== undefined
+        ? fallbackUpdatedAt
+        : Date.now();
+  const lang = normalizeLang(src.lang, 'pl');
+  const defaultSlideDurationSec = clampInt(
+    src.defaultSlideDurationSec,
+    TV_LIMITS.minDurationSec,
+    TV_LIMITS.maxDurationSec,
+    TV_LIMITS.defaultDurationSec,
+  );
+  const slides = sanitizeSlides(
+    Array.isArray(src.slides) ? src.slides : [],
+    defaultSlideDurationSec,
+    isSafePublicTvImageRef,
+  )
+    .filter((s) => s.enabled)
+    .map(({ title, subtitle, ...rest }): TvSlide => ({
+      ...rest,
+      ...(title && !isWifiQrText(title) ? { title } : {}),
+      ...(subtitle && !isWifiQrText(subtitle) ? { subtitle } : {}),
+    }));
+  const qrCards = sanitizeQrCards(
+    Array.isArray(src.qrCards) ? src.qrCards : [],
+    { isValidImage: isSafePublicTvImageRef, publicOnly: true },
+  );
+
+  return {
+    schemaVersion: TV_SCHEMA_VERSION,
+    updatedAt,
+    lang,
+    defaultSlideDurationSec,
     slides,
     qrCards,
   };
@@ -170,23 +354,7 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
  */
 export function toPublicTvConfig(cfg: TvDisplayConfig): PublicTvDisplayConfig {
   const clean = sanitizeTvConfig(cfg);
-  const slides = clean.slides
-    .filter((s) => s.enabled)
-    .map(({ title, subtitle, ...rest }): TvSlide => ({
-      ...rest,
-      ...(title && !isWifiQrText(title) ? { title } : {}),
-      ...(subtitle && !isWifiQrText(subtitle) ? { subtitle } : {}),
-    }));
-  const qrCards = clean.qrCards.filter(
-    (c) => c.enabled && c.scope !== 'lan' && !isWifiQrText(c.qrText) && !isWifiQrText(c.label) && !isWifiQrText(c.sublabel),
-  );
-  return {
-    updatedAt: clean.updatedAt,
-    lang: clean.lang,
-    defaultSlideDurationSec: clean.defaultSlideDurationSec,
-    slides,
-    qrCards,
-  };
+  return sanitizePublicTvConfig(clean, clean.updatedAt);
 }
 
 /** Derives the club website TV config endpoint (/api/tv-config) from the configured site webhook URL. */

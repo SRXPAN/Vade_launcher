@@ -54,6 +54,7 @@ const AUDIT_ACTION_GROUP: Record<string, Exclude<AuditGroup, 'all'>> = {
   'tv.save': 'config',
   'tv.publish': 'config',
   'tv.server_toggle': 'config',
+  'tv.server_restart': 'config',
   'shift.open': 'shift',
   'shift.close': 'shift',
   'role.unlock': 'role',
@@ -104,6 +105,7 @@ const AUDIT_ACTION_KEY: Record<string, string> = {
   'tv.save': 'audit.action.tv.save',
   'tv.publish': 'audit.action.tv.publish',
   'tv.server_toggle': 'audit.action.tv.server_toggle',
+  'tv.server_restart': 'audit.action.tv.server_restart',
 };
 
 const AUDIT_GROUP_OPTIONS: Array<{ value: AuditGroup; labelKey: string }> = [

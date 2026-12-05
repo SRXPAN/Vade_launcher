@@ -24,9 +24,9 @@
 | 01 | Розвідка і чекліст | `готово` | `feat/01-recon`, launcher #1 | Код не змінювався, лише цей файл |
 | 02 | Wi-Fi лише в LAN | `готово` | `feat/02-wifi-lan-only`, launcher #2, site #5 | Wi-Fi-картки, картки «лише в залі» і `localServer*` не йдуть на сайт ні з лаунчера, ні через `GET` (включно зі старими записами в D1). Лишилось окремим завданням: `IPC.tvConfigGet` не вимагає ролі «Власник», тож оператор бачить `qrText` з паролем у лаунчері (лише локально) |
 | 03 | Одна карта залу | `готово` | `feat/02-wifi-lan-only`: launcher #4, site #7 (03 + правки рецензії) | `MapLayout` і санітайзер у `@vade/protocol` (локально до `80×64`, на сайт — `64×64`, `500` ПК; ширша карта стискається або публікація відмовляє з `map_too_large`), `MapPublisher` (debounce 5 с, автоповтор, аудит кожної спроби), `/api/map-layout` (D1 `map_layout`, `max-age=60`, ліміт 256 КБ, лише геометрія й номери столів) і `vade/club-map.js` із fallback на `SLOTS` |
-| 04 | Автопублікація TV | `не почато` | — | Р9 |
-| 05 | Надійний TV-сервер | `не почато` | — | Р8 |
-| 06 | Один кіоск і одна схема | `не почато` | — | Р2, Р3. Обмеження `security/hardening`: CSP без `'unsafe-inline'` у `style-src`; `tests/web-security.test.mjs` забороняє inline `style=` у `tv.js` і посилання на cdnjs |
+| 04 | Автопублікація TV | `готово` | `feat/04-tv-autopublish` (launcher) | `autoPublish` (`true` за замовч., debounce 3 с, backoff 30 с → 2 хв → 10 хв), `TvPublisher.checkRemote()` (кожні 5 хв + при відкритті `TvView`/`SiteView`) та аудит `tv.publish` для кожної публікації (Р9 закрито) |
+| 05 | Надійний TV-сервер | `готово` | `feat/05-tv-server-reliable` (launcher) | Автоповтор 5 с → 30 с → 2 хв (далі що 2 хв) зі скиданням при старті, `tv:server-restart` (кнопка + аудит `tv.server_restart`), кільцевий лог на 200 подій у `TvView` (Р8 закрито) |
+| 06 | Один кіоск і одна схема | `в роботі` | `feat/06-unified-kiosk-schema` (launcher + site) | Р2, Р3. Обмеження `security/hardening`: CSP без `'unsafe-inline'` у `style-src`; `tests/web-security.test.mjs` забороняє inline `style=` у `tv.js` і посилання на cdnjs |
 | 07 | `/api/site-content` | `не почато` | — | Залежить від рішення щодо `security/hardening` (Р1) |
 | 08 | Нові блоки сайту | `не почато` | — | Р10 |
 | 09 | Модель контенту в лаунчері | `не почато` | — | — |
@@ -218,3 +218,26 @@
   - site: ті самі правила в `functions/api/map-layout.js` (спільний `functions/_lib/wifi.js`), GET завжди `{ok, updatedAt, layout|null}`, `club-map.js` без гонок і мерехтіння (`layoutReady`, головна й `/tv` чекають ≤ 1,5 с), підписи орієнтирів pl/en/uk/ru, тестові токени/IP/MAC замінено, спільна фікстура `PARITY_MAP` в обох репо.
 - **Перевірка після виправлень**: launcher `typecheck` зелений, 213/213; site 56/56, `secret-scan` (з історією), `check-xss-lint`, `check-headers` зелені; `wrangler pages dev` 26/26 (шкідливий POST з IP/MAC/іменами/сервером/Wi-Fi/XSS → у GET лише геометрія; 401 без токена; 400 на `version: 2`; 413 > 256 КБ; `/`, `/tv`, `/api/status`, `/api/tv-config` працюють).
 - **Лишилось**: старі українські написи в `ClubMap.tsx`, що були до 03 («Редагувати карту» тощо), — окремим дрібним завданням.
+
+### 04 — Автопублікація TV
+
+- **Файли (launcher)**: `packages/protocol/src/{types,defaults,tv}.ts`, `apps/admin/src/shared/api.ts`, `apps/admin/src/preload/index.ts`, `apps/admin/src/main/{tvStore,tvPublisher,index}.ts`, `apps/admin/src/renderer/{TvRemoteStatus,TvView,SiteView}.tsx`, `apps/admin/src/renderer/i18n/{uk,pl,en}.ts`.
+- **Зміни**: `TvDisplayConfig.autoPublish` (за замовчуванням `true`), автопублікація після `tvConfigSave` (debounce 3 с, повтор 30 с → 2 хв → 10 хв), `TvPublisher.checkRemote()` (GET `/api/tv-config`, порівняння `updatedAt`, фонова перевірка раз на 5 хв + при відкритті `TvView` / `SiteView`), індикація стану «На сайті актуально / застаріло / недоступно» в `TvView` і `SiteView`, запис `'tv.publish'` в журнал аудиту для кожної публікації (ручної й авто), локалізація `uk/pl/en`.
+- **Тести**: `packages/protocol/test/{tv,site}.test.ts`, `apps/admin/test/tv.test.ts`.
+- **Гілка**: `feat/04-tv-autopublish` (від `feat/03-map-publish` у launcher).
+- **Результат**: `npm run typecheck` (0 помилок), `npm test` (`23/23` файлів, `196/196` тестів; 2 NTFS-junction тести в `agent.test.ts` проходять поза пісочницею). Виправлено знахідки рецензента: збереження активного debounce-таймера в `finish()` при паралельному `schedulePublish()`, `publishEpoch` у `checkRemote()`, захист `this.stopped` у `publish()`/`checkRemote()`, `resetRemote()` при очищенні `site.url` / імпорті бекапу, спрощення `useTvRemoteStatus` та 5 нових concurrency/stop тестів.
+
+### 05 — Надійний TV-сервер
+
+- **Файли (launcher)**: `packages/protocol/src/types.ts`, `apps/admin/src/shared/api.ts`, `apps/admin/src/preload/index.ts`, `apps/admin/src/main/{tvServer,index}.ts`, `apps/admin/src/renderer/{TvView,HistoryView}.tsx`, `apps/admin/src/renderer/styles.css`, `apps/admin/src/renderer/i18n/{uk,pl,en}.ts`.
+- **Зміни**: автоматичний повтор старту `TvServer` при помилках `listen()`/`error` (5 с → 30 с → 2 хв і далі кожні 2 хв, скидання лічильника після успішного старту або `stop()`/`restart()`), статус `retryAttempt` / `nextRetryAt` / `retryDelaySec` із зворотним відліком «повтор через N с» у `TvView`, кнопка «Перезапустити сервер» (`IPC.tvServerRestart` з `requireOwner` + аудит `tv.server_restart`), кільцевий лог `TvServer` на 200 подій (`start`, `stop`, `restart`, `error`, `retry`, `client_connect`, `client_disconnect`) з показом у `TvView`, рядки у `uk/pl/en`.
+- **Тести**: `apps/admin/test/tv.test.ts` (автоповтор зі штучно зайнятим `portOverride`, відновлення та скидання лічильника, розклад 5 с → 30 с → 2 хв → 2 хв, `restart()`, скасування таймера при `stop()`, кільцевий буфер на 200 подій і SSE connect/disconnect).
+- **Гілка**: `feat/05-tv-server-reliable` (від `feat/04-tv-autopublish` у launcher).
+- **Результат**: `npm run typecheck` (0 помилок), `npm test` (`23/23` файлів, `200/200` тестів із урахуванням `agent.test.ts` `21/21` поза пісочницею). Виправлено знахідки рецензента: перенесено скидання `clearRetryTimer(true)`/`lastError` всередину `enqueueLifecycle` у `restart()`, вимкнено кнопку перезапуску при `localServerEnabled = false` і прибрано хибний зелений тост, очищення `retryAttempt`/`lastError` при вимкненні конфігу у таймері/в `reconfigure()`, очікування `srv.close()` перед retry при runtime-помилці, перевірка `!win.isDestroyed()`, і додаткові тести edge-case у `apps/admin/test/tv.test.ts`.
+
+### 06 — Один кіоск і одна схема
+
+- **Файли (launcher)**: `packages/protocol/src/{types,defaults,tv,mapLayout,index,site-tv-schema.entry,site-map-schema.entry}.ts`, `packages/kiosk/{package.json,tsconfig.json,scripts/build.mjs,src/{tv.html,tv.css,logo.svg,config.ts,i18n.ts,mapRenderer.ts,tv.ts}}`, `apps/admin/{src/main/tvServer.ts,scripts/build.mjs,scripts/dev.mjs}`, `scripts/{kiosk-export.mjs,generate-site-schemas.mjs}`, `package.json`, `packages/protocol/test/{tv,site,siteSync}.test.ts`, `apps/admin/test/tv.test.ts`.
+- **Файли (site)**: `functions/_lib/{tv-schema,map-schema}.js` (згенеровані), `functions/api/{tv-config,map-layout}.js`, `vade/{tv.html,tv.js,tv.css}` (експортовані з `packages/kiosk`), `tests/api.test.mjs`.
+- **Зміни**: єдиний кіоск `packages/kiosk` (HTML/CSS/TS без фреймворку, збирається esbuild у `dist/`) для LAN (SSE `/api/events` + Wi-Fi/LAN QR) і сайту (опитування 30 с + без `'unsafe-inline'`/`style=`), заміна `renderKioskHtml()` у `tvServer.ts`, `npm run kiosk:export -- <шлях до vade/>`, генератор `functions/_lib/{tv,map}-schema.js` із `packages/protocol`, `schemaVersion: 2` у `TvDisplayConfig` (сайт приймає 1 і 2), скріншоти «до»/«після» 1920×1080 у Playwright.
+- **Гілки**: `feat/06-unified-kiosk-schema` (від `feat/05-tv-server-reliable` у launcher; від `feat/03-map-publish` у site).

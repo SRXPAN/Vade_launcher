@@ -15,7 +15,8 @@ import {
 import { buildBackupEntries, validateAndImportBackupZip, writeBackupZip, type BackupStoreLike } from '../src/main/backup';
 import { AdminStore } from '../src/main/store';
 import { TvPublisher } from '../src/main/tvPublisher';
-import { TvServer } from '../src/main/tvServer';
+import { resolveKioskDistDir, TV_SERVER_MAX_LOGS, TV_SERVER_RETRY_DELAYS_MS, TvServer } from '../src/main/tvServer';
+import type { TvServerLogEntry, TvServerStatus } from '../src/shared/api';
 import { TvStore } from '../src/main/tvStore';
 import { writeZipFile } from '../src/main/zip';
 
@@ -147,13 +148,15 @@ describe('TvStore', () => {
       ],
     });
 
+    expect(saved.schemaVersion).toBe(2);
     expect(saved.updatedAt).toBeGreaterThan(0);
     expect(saved.slides[0].imageDataUrl).toBe(PNG_DATA_URL);
     expect(saved.qrCards[0].qrImageDataUrl).toBe(SVG_DATA_URL);
     expect(saved.qrCards[0].bgImageDataUrl).toBe(SVG_2_DATA_URL);
 
-    // On disk, tv-config.json stores @asset:<sha256_16>.<ext>
+    // On disk, tv-config.json stores @asset:<sha256_16>.<ext> and preserves schemaVersion
     const diskJson = JSON.parse(fs.readFileSync(store.configFile, 'utf8')) as TvDisplayConfig;
+    expect(diskJson.schemaVersion).toBe(2);
     expect(diskJson.slides[0].imageDataUrl).toMatch(/^@asset:[a-f0-9]{16}\.png$/);
     expect(diskJson.qrCards[0].qrImageDataUrl).toMatch(/^@asset:[a-f0-9]{16}\.svg$/);
     expect(diskJson.qrCards[0].bgImageDataUrl).toMatch(/^@asset:[a-f0-9]{16}\.svg$/);
@@ -162,6 +165,7 @@ describe('TvStore', () => {
     expect(assetsBefore).toHaveLength(3);
 
     const localServed = store.getLocalServedConfig();
+    expect(localServed.schemaVersion).toBe(2);
     expect(localServed.slides[0].imageDataUrl).toMatch(/^\/tv-assets\/[a-f0-9]{16}\.png$/);
     const slideAssetName = localServed.slides[0].imageDataUrl.slice('/tv-assets/'.length);
     const resolved = store.resolveAsset(slideAssetName);
@@ -287,8 +291,14 @@ describe('TvStore', () => {
     );
 
     const legacyStore = new TvStore(tmp);
+    expect(legacyStore.getHydratedConfig().autoPublish).toBe(true);
     expect(legacyStore.getHydratedConfig().qrCards.map((c) => c.scope)).toEqual(['lan', 'both']);
     expect(legacyStore.getLocalServedConfig().qrCards.map((c) => c.scope)).toEqual(['lan', 'both']);
+
+    const disabledSaved = legacyStore.save({ ...legacyStore.getHydratedConfig(), autoPublish: false });
+    expect(disabledSaved.autoPublish).toBe(false);
+    expect(legacyStore.getLocalServedConfig().autoPublish).toBe(false);
+    expect(new TvStore(tmp).getHydratedConfig().autoPublish).toBe(false);
   });
 });
 
@@ -346,14 +356,45 @@ describe('TvServer', () => {
     const baseUrl = `http://127.0.0.1:${st.port}`;
 
     try {
-      // Kiosk HTML routes
+      // Kiosk HTML, JS, CSS, config, stubs, and SVG logo routes
       for (const route of ['/', '/tv', '/tv.html']) {
         const res = await fetch(`${baseUrl}${route}`);
         expect(res.status).toBe(200);
         expect(res.headers.get('content-type')).toContain('text/html');
         const html = await res.text();
-        expect(html).toContain("EventSource('/api/events')");
-        expect(html).toContain("!== 'public'");
+        expect(html).toContain('id="tvRoot"');
+        expect(html).toContain('src="tv.js"');
+        expect(html).not.toMatch(/\bstyle\s*=/i);
+      }
+
+      const tvJsRes = await fetch(`${baseUrl}/tv.js`);
+      expect(tvJsRes.status).toBe(200);
+      expect(tvJsRes.headers.get('content-type')).toContain('application/javascript');
+      const tvJs = await tvJsRes.text();
+      expect(tvJs).toContain('EventSource');
+      expect(tvJs).toMatch(/[!=]==\s*["']public["']/);
+
+      const tvCssRes = await fetch(`${baseUrl}/tv.css`);
+      expect(tvCssRes.status).toBe(200);
+      expect(tvCssRes.headers.get('content-type')).toContain('text/css');
+      expect(await tvCssRes.text()).toContain('.tv-qr-card');
+
+      const configJsRes = await fetch(`${baseUrl}/config.js`);
+      expect(configJsRes.status).toBe(200);
+      expect(configJsRes.headers.get('content-type')).toContain('application/javascript');
+      expect(await configJsRes.text()).toContain('window.VADE_KIOSK_CONFIG = { mode: "lan" };');
+
+      for (const stubRoute of ['/qr.js', '/club-map.js']) {
+        const stubRes = await fetch(`${baseUrl}${stubRoute}`);
+        expect(stubRes.status).toBe(200);
+        expect(stubRes.headers.get('content-type')).toContain('application/javascript');
+      }
+
+      for (const svgRoute of ['/assets/logo.svg', '/assets/favicon.svg']) {
+        const svgRes = await fetch(`${baseUrl}${svgRoute}`);
+        expect(svgRes.status).toBe(200);
+        expect(svgRes.headers.get('content-type')).toContain('image/svg+xml');
+        expect(await svgRes.text()).toContain('<svg');
       }
 
       // /api/status
@@ -374,10 +415,27 @@ describe('TvServer', () => {
       expect(statusJson.pcs.find((p) => p.id === 4)?.state).toBe('offline');
       expect(statusJson.pcs.find((p) => p.id === 1)?.pos).toEqual({ x: 10, y: 1 });
 
+      // HEAD support for HTML, JS, CSS
+      for (const [route, expectedCt] of [
+        ['/', 'text/html'],
+        ['/tv.js', 'application/javascript'],
+        ['/tv.css', 'text/css'],
+      ] as const) {
+        const headRes = await fetch(`${baseUrl}${route}`, { method: 'HEAD' });
+        expect(headRes.status).toBe(200);
+        expect(headRes.headers.get('content-type')).toContain(expectedCt);
+        expect(await headRes.text()).toBe('');
+      }
+
+      // resolveKioskDistDir resolves workspace packages/kiosk/dist cleanly
+      expect(resolveKioskDistDir()).toBeTruthy();
+
       // /api/tv-config and ?inline=1
       const cfgLocal = (await (await fetch(`${baseUrl}/api/tv-config`)).json()) as TvDisplayConfig;
+      expect(cfgLocal.schemaVersion).toBe(2);
       expect(cfgLocal.slides[0].imageDataUrl).toMatch(/^\/tv-assets\/[a-f0-9]{16}\.png$/);
       const cfgInline = (await (await fetch(`${baseUrl}/api/tv-config?inline=1`)).json()) as TvDisplayConfig;
+      expect(cfgInline.schemaVersion).toBe(2);
       expect(cfgInline.slides[0].imageDataUrl).toBe(PNG_DATA_URL);
 
       // /api/map-layout
@@ -460,6 +518,7 @@ describe('TvServer', () => {
       await conflictingServer.start();
       expect(conflictingServer.status().running).toBe(false);
       expect(conflictingServer.status().error).toBeTruthy();
+      await conflictingServer.stop();
 
       // Reconfigure disables server cleanly
       store.save({ ...store.getHydratedConfig(), localServerEnabled: false });
@@ -468,6 +527,348 @@ describe('TvServer', () => {
       expect(server.status().enabled).toBe(false);
     } finally {
       await server.stop();
+    }
+  });
+
+  it('retries failed listen() with 5s -> 30s -> 2m -> 2m progression and auto-recovers once port frees', async () => {
+    expect(TV_SERVER_RETRY_DELAYS_MS).toEqual([5_000, 30_000, 120_000]);
+    expect(TV_SERVER_MAX_LOGS).toBe(200);
+
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), localServerEnabled: true });
+
+    const blocker = http.createServer((_req, res) => res.end('busy'));
+    await new Promise<void>((resolve) => blocker.listen(0, '0.0.0.0', () => resolve()));
+    const blockerAddr = blocker.address();
+    const blockedPort = blockerAddr && typeof blockerAddr === 'object' ? blockerAddr.port : 0;
+    expect(blockedPort).toBeGreaterThan(0);
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+
+    const server = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: blockedPort,
+    });
+
+    const waitNextStatus = (pred: (s: TvServerStatus) => boolean): Promise<TvServerStatus> => {
+      const cur = server.status();
+      if (pred(cur)) return Promise.resolve(cur);
+      return new Promise<TvServerStatus>((resolve) => {
+        const onStatus = (s: TvServerStatus) => {
+          if (pred(s)) {
+            server.off('status', onStatus);
+            resolve(s);
+          }
+        };
+        server.on('status', onStatus);
+      });
+    };
+
+    try {
+      await server.start();
+      const s1 = server.status();
+      expect(s1.running).toBe(false);
+      expect(s1.error).toBeTruthy();
+      expect(s1.retryAttempt).toBe(1);
+      expect(s1.retryDelaySec).toBe(5);
+      expect(s1.nextRetryAt).toBeTruthy();
+
+      // 5s -> attempt #2 schedules 30s
+      const p2 = waitNextStatus((s) => s.retryAttempt === 2);
+      await vi.advanceTimersByTimeAsync(5_000);
+      const s2 = await p2;
+      expect(s2.retryDelaySec).toBe(30);
+
+      // 30s -> attempt #3 schedules 120s (2 min)
+      const p3 = waitNextStatus((s) => s.retryAttempt === 3);
+      await vi.advanceTimersByTimeAsync(30_000);
+      const s3 = await p3;
+      expect(s3.retryDelaySec).toBe(120);
+
+      // 120s -> attempt #4 stays at 120s (2 min)
+      const p4 = waitNextStatus((s) => s.retryAttempt === 4);
+      await vi.advanceTimersByTimeAsync(120_000);
+      const s4 = await p4;
+      expect(s4.retryDelaySec).toBe(120);
+
+      // Free the port and advance 120s -> recovers and resets retry counters to 0
+      await new Promise<void>((resolve) => blocker.close(() => resolve()));
+      const pRecovered = waitNextStatus((s) => s.running);
+      await vi.advanceTimersByTimeAsync(120_000);
+      const sOk = await pRecovered;
+      expect(sOk.running).toBe(true);
+      expect(sOk.port).toBe(blockedPort);
+      expect(sOk.error).toBeNull();
+      expect(sOk.retryAttempt).toBe(0);
+      expect(sOk.nextRetryAt).toBeNull();
+      expect(sOk.retryDelaySec).toBeNull();
+    } finally {
+      await server.stop();
+      await new Promise<void>((resolve) => {
+        try {
+          blocker.close(() => resolve());
+        } catch {
+          resolve();
+        }
+      });
+    }
+  });
+
+  it('supports restart() and cancels pending retries permanently on stop()', async () => {
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), localServerEnabled: true });
+
+    const server = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: 0,
+      retryDelaysMs: [40, 80],
+    });
+
+    try {
+      await server.start();
+      expect(server.status().running).toBe(true);
+
+      const restarted = await server.restart();
+      expect(restarted.running).toBe(true);
+      expect(restarted.error).toBeNull();
+      expect(restarted.retryAttempt).toBe(0);
+      expect(server.logs().some((l) => l.event === 'restart')).toBe(true);
+    } finally {
+      await server.stop();
+    }
+
+    // Now test stop() cancelling pending retry
+    const blocker = http.createServer((_req, res) => res.end('busy'));
+    await new Promise<void>((resolve) => blocker.listen(0, '0.0.0.0', () => resolve()));
+    const blockerAddr = blocker.address();
+    const blockedPort = blockerAddr && typeof blockerAddr === 'object' ? blockerAddr.port : 0;
+
+    const retryServer = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: blockedPort,
+      retryDelaysMs: [40, 80],
+    });
+
+    try {
+      await retryServer.start();
+      expect(retryServer.status().running).toBe(false);
+      expect(retryServer.status().retryAttempt).toBe(1);
+      expect(retryServer.status().nextRetryAt).toBeTruthy();
+
+      await retryServer.stop();
+      const afterStop = retryServer.status();
+      expect(afterStop.running).toBe(false);
+      expect(afterStop.retryAttempt).toBe(0);
+      expect(afterStop.nextRetryAt).toBeNull();
+      expect(afterStop.retryDelaySec).toBeNull();
+      expect(afterStop.error).toBeNull();
+
+      const logCountAtStop = retryServer.logs().length;
+      await new Promise<void>((resolve) => blocker.close(() => resolve()));
+      await new Promise((r) => setTimeout(r, 150));
+
+      expect(retryServer.status().running).toBe(false);
+      expect(retryServer.logs()).toHaveLength(logCountAtStop);
+    } finally {
+      await retryServer.stop();
+      await new Promise<void>((resolve) => {
+        try {
+          blocker.close(() => resolve());
+        } catch {
+          resolve();
+        }
+      });
+    }
+  });
+
+  it('records ring logs without duplicate client_disconnect and enforces strict 200-entry cap with monotonic id', async () => {
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), localServerEnabled: true });
+
+    const blocker = http.createServer((_req, res) => res.end('busy'));
+    await new Promise<void>((resolve) => blocker.listen(0, '0.0.0.0', () => resolve()));
+    const blockerAddr = blocker.address();
+    const blockedPort = blockerAddr && typeof blockerAddr === 'object' ? blockerAddr.port : 0;
+
+    let useBlockedPort = true;
+    const emittedLogs: TvServerLogEntry[][] = [];
+    const server = new TvServer({
+      getConfig: () => ({ ...store.getHydratedConfig(), localServerPort: useBlockedPort ? blockedPort : 0 }),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getLocalIps: () => ['127.0.0.1'],
+      retryDelaysMs: [5_000],
+    });
+    server.on('logs', (entries) => emittedLogs.push(entries));
+
+    try {
+      // 1. Failing start logs error + retry
+      await server.start();
+      expect(server.logs().some((e) => e.event === 'error' && e.level === 'error')).toBe(true);
+      expect(server.logs().some((e) => e.event === 'retry' && e.level === 'warn')).toBe(true);
+
+      // 2. Reconfigure to ephemeral free port -> logs start
+      useBlockedPort = false;
+      await server.reconfigure();
+      const port = server.status().port;
+      expect(server.status().running).toBe(true);
+      expect(server.logs().some((e) => e.event === 'start')).toBe(true);
+
+      // 3. Real SSE connect & disconnect logs exactly one client_connect and one client_disconnect
+      await new Promise<void>((resolve, reject) => {
+        const req = http.get(`http://127.0.0.1:${port}/api/events`, async (res) => {
+          try {
+            await readSseEvent(res, (e) => e === 'status');
+            req.destroy();
+            resolve();
+          } catch (err) {
+            req.destroy();
+            reject(err);
+          }
+        });
+        req.on('error', reject);
+      });
+      await new Promise((r) => setTimeout(r, 40));
+      expect(server.status().clients).toBe(0);
+      expect(server.logs().filter((e) => e.event === 'client_connect')).toHaveLength(1);
+      expect(server.logs().filter((e) => e.event === 'client_disconnect')).toHaveLength(1);
+
+      // 4. Overflow past 200 entries via real restarts -> strict cap of 200 & monotonic IDs
+      for (let i = 0; i < 105; i++) {
+        await server.restart();
+      }
+      await server.stop();
+
+      const finalLogs = server.logs();
+      expect(finalLogs).toHaveLength(TV_SERVER_MAX_LOGS);
+      expect(finalLogs[0].id).toBeGreaterThan(1);
+      expect(finalLogs[finalLogs.length - 1].event).toBe('stop');
+      for (let i = 1; i < finalLogs.length; i++) {
+        expect(finalLogs[i].id).toBe(finalLogs[i - 1].id + 1);
+      }
+      expect(emittedLogs.length).toBeGreaterThan(200);
+    } finally {
+      await server.stop();
+      await new Promise<void>((resolve) => {
+        try {
+          blocker.close(() => resolve());
+        } catch {
+          resolve();
+        }
+      });
+    }
+  });
+
+  it('clears active retry on reconfigure(disabled), resets retry on queued restart(), and logs single disconnect on stop() with live SSE', async () => {
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), localServerEnabled: true });
+
+    const blocker = http.createServer((_req, res) => res.end('busy'));
+    await new Promise<void>((resolve) => blocker.listen(0, '0.0.0.0', () => resolve()));
+    const blockerAddr = blocker.address();
+    const blockedPort = blockerAddr && typeof blockerAddr === 'object' ? blockerAddr.port : 0;
+
+    let enabled = true;
+    let useFreePort = false;
+    const server = new TvServer({
+      getConfig: () => ({
+        ...store.getHydratedConfig(),
+        localServerEnabled: enabled,
+        localServerPort: useFreePort ? 0 : blockedPort,
+      }),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getLocalIps: () => ['127.0.0.1'],
+      retryDelaysMs: [50, 100],
+    });
+
+    let activeReq: http.ClientRequest | null = null;
+    try {
+      // 1. Concurrent start() (failing on blocked port) followed immediately by restart() on free port:
+      // restart() inside enqueueLifecycle must reset retry state from the queued failing start().
+      const startPromise = server.start();
+      useFreePort = true;
+      const restartPromise = server.restart();
+      await Promise.all([startPromise, restartPromise]);
+
+      expect(server.status().running).toBe(true);
+      expect(server.status().retryAttempt).toBe(0);
+      expect(server.status().nextRetryAt).toBeNull();
+      expect(server.status().error).toBeNull();
+
+      // 2. Connect SSE client and call stop() while stream is open -> single client_disconnect + stop
+      const livePort = server.status().port;
+      activeReq = await new Promise<http.ClientRequest>((resolve, reject) => {
+        const req = http.get(`http://127.0.0.1:${livePort}/api/events`, async (res) => {
+          try {
+            await readSseEvent(res, (e) => e === 'status');
+            resolve(req);
+          } catch (err) {
+            reject(err);
+          }
+        });
+        req.on('error', () => {
+          // Expected when server closes connections during stop()
+        });
+      });
+      await server.stop();
+      await new Promise((r) => setTimeout(r, 30));
+
+      expect(server.status().clients).toBe(0);
+      expect(server.logs().filter((e) => e.event === 'client_connect')).toHaveLength(1);
+      expect(server.logs().filter((e) => e.event === 'client_disconnect')).toHaveLength(1);
+
+      // 3. Reconfigure to disabled during an active retry timer clears retry state and error
+      useFreePort = false;
+      enabled = true;
+      await server.start();
+      expect(server.status().running).toBe(false);
+      expect(server.status().retryAttempt).toBe(1);
+      expect(server.status().error).toBeTruthy();
+
+      enabled = false;
+      await server.reconfigure();
+      const disabledStatus = server.status();
+      expect(disabledStatus.enabled).toBe(false);
+      expect(disabledStatus.running).toBe(false);
+      expect(disabledStatus.retryAttempt).toBe(0);
+      expect(disabledStatus.nextRetryAt).toBeNull();
+      expect(disabledStatus.retryDelaySec).toBeNull();
+      expect(disabledStatus.error).toBeNull();
+    } finally {
+      activeReq?.destroy();
+      await server.stop();
+      await new Promise<void>((resolve) => {
+        try {
+          blocker.close(() => resolve());
+        } catch {
+          resolve();
+        }
+      });
     }
   });
 });
@@ -628,6 +1029,343 @@ describe('TvPublisher', () => {
 
     const parsed = JSON.parse(rawBody) as { qrCards: Array<{ id: string }> };
     expect(parsed.qrCards.map((c) => c.id)).toEqual(['pub-card', 'both-card']);
+    expect('autoPublish' in parsed).toBe(false);
+  });
+
+  it('debounces rapid schedulePublish() calls into one auto-publish after 3 s and respects autoPublish/URL gates', async () => {
+    vi.useFakeTimers();
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), lang: 'ua', autoPublish: true });
+
+    let siteUrl = 'https://club.vade.gg/api/club-status';
+    const fetchCalls: Array<{ method: string }> = [];
+    const onPublishCalls: Array<{ ok: boolean; source: 'manual' | 'auto' }> = [];
+
+    const publisher = new TvPublisher({
+      getSiteSettings: () => ({
+        enabled: false, // TV auto-publish works even if PC status sync toggle is off, as long as URL is set
+        url: siteUrl,
+        token: 'tok',
+        heartbeatSec: 600,
+        debounceSec: 2,
+        dailyLimit: 900,
+      }),
+      getHydratedConfig: () => store.getHydratedConfig(),
+      userAgent: 'VadeAdmin/0.6.0',
+      fetchImpl: async (_input, init) => {
+        fetchCalls.push({ method: String(init?.method ?? 'GET') });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+      onPublish: (res, source) => onPublishCalls.push({ ok: res.ok, source }),
+    });
+
+    publisher.schedulePublish();
+    publisher.schedulePublish();
+    publisher.schedulePublish();
+    expect(publisher.status().pending).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(fetchCalls).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchCalls).toHaveLength(1);
+    expect(publisher.status().pending).toBe(false);
+    expect(publisher.status().remote.state).toBe('synced');
+    expect(onPublishCalls).toEqual([{ ok: true, source: 'auto' }]);
+
+    // Skips when autoPublish === false
+    store.save({ ...store.getHydratedConfig(), autoPublish: false });
+    publisher.schedulePublish();
+    expect(publisher.status().pending).toBe(false);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetchCalls).toHaveLength(1);
+
+    // Skips when URL is missing
+    store.save({ ...store.getHydratedConfig(), autoPublish: true });
+    siteUrl = '';
+    publisher.schedulePublish();
+    expect(publisher.status().pending).toBe(false);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetchCalls).toHaveLength(1);
+
+    publisher.stop();
+  });
+
+  it('retries failed auto-publishes with 30s -> 2m -> 10m backoff, stops after 3 retries, and resets on manual/cancel/stop', async () => {
+    vi.useFakeTimers();
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), autoPublish: true });
+
+    let fail = true;
+    const onPublishCalls: Array<{ ok: boolean; source: 'manual' | 'auto' }> = [];
+
+    const publisher = new TvPublisher({
+      getSiteSettings: () => ({
+        enabled: true,
+        url: 'https://club.vade.gg/api/club-status',
+        token: 'tok',
+        heartbeatSec: 600,
+        debounceSec: 2,
+        dailyLimit: 900,
+      }),
+      getHydratedConfig: () => store.getHydratedConfig(),
+      userAgent: 'VadeAdmin/0.6.0',
+      fetchImpl: async () => {
+        if (fail) return new Response('Server Error', { status: 500, statusText: 'Internal Server Error' });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+      onPublish: (res, source) => onPublishCalls.push({ ok: res.ok, source }),
+    });
+
+    publisher.schedulePublish();
+    // Initial auto publish after 3s
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(onPublishCalls).toHaveLength(1);
+    expect(onPublishCalls[0]).toEqual({ ok: false, source: 'auto' });
+    expect(publisher.status().pending).toBe(true);
+    expect(publisher.status().retryAttempt).toBe(1);
+    expect(publisher.status().nextRetryAt).toBeTruthy();
+
+    // Retry #1 after 30s
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(onPublishCalls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onPublishCalls).toHaveLength(2);
+    expect(publisher.status().retryAttempt).toBe(2);
+
+    // Retry #2 after 2 min (120s)
+    await vi.advanceTimersByTimeAsync(119_999);
+    expect(onPublishCalls).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onPublishCalls).toHaveLength(3);
+    expect(publisher.status().retryAttempt).toBe(3);
+
+    // Retry #3 after 10 min (600s) -> stops retrying after 3rd retry fails
+    await vi.advanceTimersByTimeAsync(599_999);
+    expect(onPublishCalls).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onPublishCalls).toHaveLength(4);
+    expect(publisher.status().pending).toBe(false);
+    expect(publisher.status().nextRetryAt).toBeNull();
+
+    // No 4th retry even after long wait
+    await vi.advanceTimersByTimeAsync(1_200_000);
+    expect(onPublishCalls).toHaveLength(4);
+
+    // Manual publish resets retryAttempt and clears pending retry
+    publisher.schedulePublish();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(onPublishCalls).toHaveLength(5);
+    expect(publisher.status().pending).toBe(true);
+    expect(publisher.status().retryAttempt).toBe(1);
+
+    fail = false;
+    const manualRes = await publisher.publish('manual');
+    expect(manualRes.ok).toBe(true);
+    expect(onPublishCalls[5]).toEqual({ ok: true, source: 'manual' });
+    expect(publisher.status().pending).toBe(false);
+    expect(publisher.status().retryAttempt).toBe(0);
+    expect(publisher.status().nextRetryAt).toBeNull();
+
+    // cancelPending() cancels pending retry cleanly
+    fail = true;
+    publisher.schedulePublish();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(publisher.status().pending).toBe(true);
+    publisher.cancelPending();
+    expect(publisher.status().pending).toBe(false);
+    expect(publisher.status().retryAttempt).toBe(0);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(onPublishCalls).toHaveLength(7);
+
+    // stop() also cancels pending timers
+    publisher.schedulePublish();
+    expect(publisher.status().pending).toBe(true);
+    publisher.stop();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(onPublishCalls).toHaveLength(7);
+  });
+
+  it('checks remote sync state (synced/outdated/unreachable), updates on local change, and polls every 5 minutes', async () => {
+    vi.useFakeTimers();
+    const store = new TvStore(tmp);
+    const saved = store.save({ ...defaultTvConfig(), lang: 'pl' });
+
+    let siteUrl = 'https://club.vade.gg/api/club-status';
+    let remoteMode: 'match' | 'stale' | 'http500' | 'networkErr' | 'badJson' = 'match';
+    let getCount = 0;
+
+    const publisher = new TvPublisher({
+      getSiteSettings: () => ({
+        enabled: true,
+        url: siteUrl,
+        token: 'tok',
+        heartbeatSec: 600,
+        debounceSec: 2,
+        dailyLimit: 900,
+      }),
+      getHydratedConfig: () => store.getHydratedConfig(),
+      userAgent: 'VadeAdmin/0.6.0',
+      fetchImpl: async (_input, init) => {
+        if (init?.method === 'GET') getCount++;
+        if (remoteMode === 'http500') return new Response('Boom', { status: 500, statusText: 'Internal Server Error' });
+        if (remoteMode === 'networkErr') throw new Error('ECONNREFUSED');
+        if (remoteMode === 'badJson') return new Response(JSON.stringify({ nope: true }), { status: 200 });
+        const ts = remoteMode === 'match' ? store.getHydratedConfig().updatedAt : saved.updatedAt - 1000;
+        return new Response(JSON.stringify({ updatedAt: ts }), { status: 200 });
+      },
+    });
+
+    // synced
+    const r1 = await publisher.checkRemote();
+    expect(r1.state).toBe('synced');
+    expect(r1.localUpdatedAt).toBe(saved.updatedAt);
+    expect(r1.remoteUpdatedAt).toBe(saved.updatedAt);
+    expect(r1.checkedAt).toBeTruthy();
+
+    // notifyLocalChange marks previously synced state as outdated
+    await vi.advanceTimersByTimeAsync(50);
+    const saved2 = store.save({ ...store.getHydratedConfig(), lang: 'en' });
+    publisher.notifyLocalChange();
+    expect(publisher.status().remote.state).toBe('outdated');
+    expect(publisher.status().remote.localUpdatedAt).toBe(saved2.updatedAt);
+
+    // outdated when remote updatedAt != local updatedAt
+    remoteMode = 'stale';
+    const r2 = await publisher.checkRemote();
+    expect(r2.state).toBe('outdated');
+
+    // unreachable on HTTP error, network error, bad JSON, and missing URL
+    remoteMode = 'http500';
+    const r3 = await publisher.checkRemote();
+    expect(r3.state).toBe('unreachable');
+    expect(r3.status).toBe(500);
+
+    remoteMode = 'networkErr';
+    const r4 = await publisher.checkRemote();
+    expect(r4.state).toBe('unreachable');
+    expect(r4.error).toContain('ECONNREFUSED');
+
+    remoteMode = 'badJson';
+    const r5 = await publisher.checkRemote();
+    expect(r5.state).toBe('unreachable');
+
+    const prevUrl = siteUrl;
+    siteUrl = '';
+    const r6 = await publisher.checkRemote();
+    expect(r6.state).toBe('unreachable');
+    expect(r6.remoteUpdatedAt).toBeNull();
+
+    // 5-min polling
+    siteUrl = prevUrl;
+    remoteMode = 'match';
+    const countBeforePoll = getCount;
+    publisher.startRemotePolling();
+    await vi.advanceTimersByTimeAsync(5 * 60_000 - 1);
+    expect(getCount).toBe(countBeforePoll);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(getCount).toBe(countBeforePoll + 1);
+    expect(publisher.status().remote.state).toBe('synced');
+
+    publisher.stop();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(getCount).toBe(countBeforePoll + 1);
+  });
+
+  it('handles inFlight concurrency, checkRemote vs publish race, resetRemote, and stop guards safely', async () => {
+    vi.useFakeTimers();
+    const store = new TvStore(tmp);
+    const saved = store.save({ ...defaultTvConfig(), lang: 'pl', autoPublish: true });
+
+    let postResolver!: (res: Response) => void;
+    let getResolver!: (res: Response) => void;
+    let postFail = false;
+    const audited: Array<{ ok: boolean; source: 'manual' | 'auto' }> = [];
+
+    const publisher = new TvPublisher({
+      getSiteSettings: () => ({
+        enabled: true,
+        url: 'https://club.vade.gg/api/club-status',
+        token: 'tok',
+        heartbeatSec: 600,
+        debounceSec: 2,
+        dailyLimit: 900,
+      }),
+      getHydratedConfig: () => store.getHydratedConfig(),
+      userAgent: 'VadeAdmin/0.6.0',
+      debounceMs: 3000,
+      retryDelaysMs: [30_000],
+      onPublish: (res, source) => audited.push({ ok: res.ok, source }),
+      fetchImpl: async (_input, init) => {
+        if (init?.method === 'GET') {
+          return new Promise<Response>((r) => {
+            getResolver = r;
+          });
+        }
+        if (postFail) {
+          return new Promise<Response>((r) => {
+            postResolver = r;
+          });
+        }
+        return new Promise<Response>((r) => {
+          postResolver = r;
+        });
+      },
+    });
+
+    // 1. schedulePublish while publish('auto') is inFlight keeps pending & does not schedule 30s retry on failure
+    postFail = true;
+    const inFlightAuto = publisher.publish('auto');
+    publisher.schedulePublish();
+    expect(publisher.status().pending).toBe(true);
+    postResolver(new Response('Err', { status: 500, statusText: 'Err' }));
+    await inFlightAuto;
+    expect(publisher.status().pending).toBe(true);
+    expect(publisher.status().nextRetryAt).toBeNull();
+
+    // Debounce timer fires after 3s cleanly
+    postFail = false;
+    await vi.advanceTimersByTimeAsync(3000);
+    postResolver(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(publisher.status().remote.state).toBe('synced');
+    expect(publisher.status().pending).toBe(false);
+
+    // 2. Manual publish during inFlight auto triggers single rerun and resets state
+    const slowAuto = publisher.publish('auto');
+    const queuedManual = publisher.publish('manual');
+    postResolver(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    await vi.advanceTimersByTimeAsync(0);
+    postResolver(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    await Promise.all([slowAuto, queuedManual]);
+    expect(audited.filter((a) => a.source === 'manual')).toHaveLength(1);
+
+    // 3. Stale checkRemote resolving AFTER a newer publish succeeded does not overwrite 'synced'
+    store.save({ ...store.getHydratedConfig(), lang: 'en' });
+    const staleCheck = publisher.checkRemote();
+    const freshPublish = publisher.publish('manual');
+    postResolver(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    await freshPublish;
+    expect(publisher.status().remote.state).toBe('synced');
+
+    getResolver(new Response(JSON.stringify({ updatedAt: saved.updatedAt - 5000 }), { status: 200 }));
+    const resolvedCheck = await staleCheck;
+    expect(resolvedCheck.state).toBe('synced');
+    expect(publisher.status().remote.state).toBe('synced');
+
+    // 4. resetRemote clears remote status cleanly
+    publisher.resetRemote();
+    expect(publisher.status().remote.state).toBe('unknown');
+    expect(publisher.status().remote.checkedAt).toBeNull();
+
+    // 5. stop() guards direct publish() and checkRemote()
+    const auditsBeforeStop = audited.length;
+    publisher.stop();
+    const afterStopPub = await publisher.publish('manual');
+    expect(afterStopPub.ok).toBe(false);
+    expect(audited).toHaveLength(auditsBeforeStop);
+    const afterStopCheck = await publisher.checkRemote();
+    expect(afterStopCheck.state).toBe('unknown');
   });
 });
 

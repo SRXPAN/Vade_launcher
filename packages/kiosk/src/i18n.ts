@@ -1,0 +1,195 @@
+import type { LangOption, LocalizedValue, VadeSiteConfig } from './config';
+
+const ESC: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
+
+const LANG_ALIASES: Record<string, string> = { ua: 'uk' };
+
+const DEFAULT_LANGS: LangOption[] = [
+  { code: 'pl', label: 'PL', name: 'Polski', locale: 'pl-PL' },
+  { code: 'uk', label: 'UA', name: 'Українська', locale: 'uk-UA' },
+  { code: 'en', label: 'EN', name: 'English', locale: 'en-GB' },
+  { code: 'ru', label: 'RU', name: 'Русский', locale: 'ru-RU' },
+];
+
+const DEFAULT_UI: Record<string, unknown> = {
+  availability: {
+    state: {
+      free: { pl: 'Wolny', uk: 'Вільний', en: 'Free', ru: 'Свободен' },
+      busy: { pl: 'Zajęty', uk: 'Зайнятий', en: 'Busy', ru: 'Занят' },
+      maintenance: { pl: 'Serwis', uk: 'Сервіс', en: 'Maintenance', ru: 'Сервис' },
+      offline: { pl: 'Wyłączony', uk: 'Вимкнено', en: 'Off', ru: 'Выключен' },
+    },
+    updated: {
+      pl: 'Stan na {time}',
+      uk: 'Станом на {time}',
+      en: 'As of {time}',
+      ru: 'По состоянию на {time}',
+    },
+    otherZone: {
+      pl: 'Pozostałe',
+      uk: 'Інші',
+      en: 'Other',
+      ru: 'Другие',
+    },
+    map: {
+      label: {
+        pl: 'Mapa sali VADE',
+        uk: 'Карта залу VADE',
+        en: 'VADE hall map',
+        ru: 'Карта зала VADE',
+      },
+      entrance: 'IN',
+      admin: 'ADMIN',
+      wc: 'WC',
+      regular: 'Regular',
+      stream: 'Stream',
+    },
+    tv: {
+      title: {
+        pl: 'WOLNE KOMPUTERY',
+        uk: "ВІЛЬНІ КОМП'ЮТЕРИ",
+        en: 'FREE PCS',
+        ru: 'СВОБОДНЫЕ ПК',
+      },
+      reconnecting: {
+        pl: 'Ponowne łączenie…',
+        uk: 'Перепідключення…',
+        en: 'Reconnecting…',
+        ru: 'Переподключение…',
+      },
+      loading: {
+        pl: 'Łączenie…',
+        uk: 'Підключення…',
+        en: 'Connecting…',
+        ru: 'Подключение…',
+      },
+    },
+  },
+};
+
+/** Escapes HTML special characters for safe template interpolation. */
+export function esc(v: unknown): string {
+  return String(v ?? '').replace(/[&<>"']/g, (ch) => ESC[ch] ?? ch);
+}
+
+function isDict(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+function lookupPath(root: unknown, path: string): unknown {
+  return path.split('.').reduce<unknown>((node, key) => (isDict(node) ? node[key] : undefined), root);
+}
+
+function fill(text: unknown, vars?: Record<string, unknown>): string {
+  return String(text ?? '').replace(/\{(\w+)\}/g, (m, k) => String(vars?.[k] ?? m));
+}
+
+export interface KioskI18n {
+  getLang: () => string;
+  setLangFromConfig: (raw: unknown) => boolean;
+  ui: (path: string, vars?: Record<string, unknown>) => string;
+  t: (val: LocalizedValue | unknown, vars?: Record<string, unknown>) => string;
+  zoneTitle: (zone: string) => string;
+  formatClubTime: (date: Date) => string;
+  clubHourMinute: () => { hour: number; minute: number };
+}
+
+/** Creates localization helpers supporting both `window.VADE_CONFIG` overrides and standalone LAN defaults. */
+export function createI18n(siteCfg: VadeSiteConfig, search: string): KioskI18n {
+  const configuredLangs = (siteCfg.languages?.list ?? []).filter((l): l is LangOption => Boolean(l && l.code));
+  const langs = configuredLangs.length ? configuredLangs : DEFAULT_LANGS;
+  const codes = langs.map((l) => l.code);
+
+  const normalizeLangCode = (raw: unknown): string | null => {
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    const base = raw.trim().toLowerCase().split(/[-_]/)[0] ?? '';
+    const code = LANG_ALIASES[base] ?? base;
+    return codes.includes(code) ? code : null;
+  };
+
+  const defaultLang = normalizeLangCode(siteCfg.languages?.default) ?? (codes.includes('pl') ? 'pl' : codes[0] ?? 'pl');
+  const urlForcedLang = normalizeLangCode(new URLSearchParams(search).get('lang'));
+  let lang = urlForcedLang ?? defaultLang;
+
+  const timeZone = siteCfg.site?.timeZone || 'Europe/Warsaw';
+
+  const getLangInfo = (): LangOption => langs.find((l) => l.code === lang) ?? { code: lang, locale: 'pl-PL' };
+
+  const tr = (value: unknown): unknown => {
+    if (!isDict(value)) return value ?? '';
+    return value[lang] ?? value[defaultLang] ?? Object.values(value).find((v) => v != null) ?? '';
+  };
+
+  const ui = (path: string, vars?: Record<string, unknown>): string => {
+    const fromSite = siteCfg.ui ? lookupPath(siteCfg.ui, path) : undefined;
+    const raw = fromSite !== undefined ? fromSite : lookupPath(DEFAULT_UI, path);
+    return fill(tr(raw ?? path), vars);
+  };
+
+  const t = (val: LocalizedValue | unknown, vars?: Record<string, unknown>): string => fill(tr(val), vars);
+
+  const zoneTitle = (zone: string): string => {
+    if (!zone) return '';
+    const key = zone.trim().toLowerCase();
+    const match = (siteCfg.zones ?? []).find((z) =>
+      [tr(z.name), z.id].some((v) => v && String(v).trim().toLowerCase() === key),
+    );
+    return match ? t(match.name) : zone;
+  };
+
+  const formatClubTime = (date: Date): string => {
+    const info = getLangInfo();
+    try {
+      return new Intl.DateTimeFormat(info.locale || lang, {
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+        timeZone,
+      }).format(date);
+    } catch {
+      return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+    }
+  };
+
+  const clubHourMinute = (): { hour: number; minute: number } => {
+    try {
+      const parts = new Intl.DateTimeFormat('en-GB', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+        timeZone,
+      }).formatToParts(new Date());
+      return {
+        hour: Number(parts.find((p) => p.type === 'hour')?.value),
+        minute: Number(parts.find((p) => p.type === 'minute')?.value),
+      };
+    } catch {
+      const d = new Date();
+      return { hour: d.getHours(), minute: d.getMinutes() };
+    }
+  };
+
+  const setLangFromConfig = (raw: unknown): boolean => {
+    if (urlForcedLang || !raw) return false;
+    const nextLang = normalizeLangCode(raw);
+    if (!nextLang || nextLang === lang) return false;
+    lang = nextLang;
+    return true;
+  };
+
+  return {
+    getLang: () => lang,
+    setLangFromConfig,
+    ui,
+    t,
+    zoneTitle,
+    formatClubTime,
+    clubHourMinute,
+  };
+}

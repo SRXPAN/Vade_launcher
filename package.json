@@ -12,12 +12,15 @@
     "dev": "npm run dev -w @vade/admin",
     "start": "npm run start -w @vade/admin",
     "agent:dev": "npm run dev -w @vade/agent",
-    "build": "npm run build:agent && npm run build:admin",
+    "build": "npm run build:kiosk && npm run build:agent && npm run build:admin",
+    "build:kiosk": "npm run build -w @vade/kiosk",
     "build:agent": "npm run build -w @vade/agent",
     "build:admin": "npm run build -w @vade/admin",
-    "dist": "npm run build:agent && npm run dist -w @vade/admin",
-    "typecheck": "tsc -p packages/protocol --noEmit && tsc -p apps/agent --noEmit && tsc -p apps/admin --noEmit",
-    "test": "vitest run"
+    "dist": "npm run build:kiosk && npm run build:agent && npm run dist -w @vade/admin",
+    "typecheck": "tsc -p packages/protocol --noEmit && tsc -p packages/kiosk --noEmit && tsc -p apps/agent --noEmit && tsc -p apps/admin --noEmit",
+    "test": "npm run build:kiosk && vitest run",
+    "schemas:generate": "node scripts/generate-site-schemas.mjs",
+    "kiosk:export": "node scripts/kiosk-export.mjs"
   },
   "devDependencies": {
     "@types/node": "26.6.6",
