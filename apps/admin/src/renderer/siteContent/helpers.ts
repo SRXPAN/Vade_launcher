@@ -391,6 +391,7 @@ export function countSectionMissingTranslations(content: SiteContent): Record<Co
   let bookingGames = count(content.booking?.title) + count(content.booking?.subtitle);
   for (const g of content.games ?? []) bookingGames += count(g);
   for (const h of content.highlights ?? []) bookingGames += count(h);
+  for (const gal of content.gallery ?? []) bookingGames += count(gal.caption);
 
   let reviewsFaq = 0;
   for (const q of content.reviews?.quotes ?? []) {

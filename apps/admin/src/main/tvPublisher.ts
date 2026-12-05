@@ -1,15 +1,17 @@
 import { EventEmitter } from 'node:events';
 import { deriveTvConfigUrl, toPublicTvConfig, type SiteSettings, type TvDisplayConfig } from '@vade/protocol';
-import type { TvPublishResult, TvPublishStatus, TvRemoteStatus, TvRemoteSyncState } from '../shared/api';
+import type { MediaUploadResult, TvPublishResult, TvPublishStatus, TvRemoteStatus, TvRemoteSyncState } from '../shared/api';
 
 export const DEFAULT_DEBOUNCE_MS = 3_000;
 export const DEFAULT_RETRY_DELAYS_MS = [30_000, 120_000, 600_000] as const;
 export const DEFAULT_REMOTE_POLL_MS = 5 * 60_000;
 const DEFAULT_TIMEOUT_MS = 20_000;
+const PUBLIC_RASTER_DATA_URI_RE = /^data:image\/(webp|jpeg|jpg|png);base64,([A-Za-z0-9+/=]+)$/i;
 
 export interface TvPublisherDeps {
   getSiteSettings: () => SiteSettings;
   getHydratedConfig: () => TvDisplayConfig;
+  uploadMedia?: (bytes: Buffer, filenameHint?: string) => Promise<MediaUploadResult>;
   userAgent: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
@@ -323,7 +325,8 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
       );
     }
 
-    const cfg = toPublicTvConfig(hydratedCfg);
+    const publicCfg = toPublicTvConfig(hydratedCfg);
+    const cfg = this.d.uploadMedia ? await this.offloadPublicMedia(publicCfg) : publicCfg;
     const body = JSON.stringify(cfg);
     const bytes = Buffer.byteLength(body, 'utf8');
     const timeoutMs = this.d.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -423,6 +426,42 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
     this.emit('status', this.status());
     this.d.onPublish?.(result, activeSource);
     return result;
+  }
+
+  private async offloadPublicMedia(cfg: ReturnType<typeof toPublicTvConfig>): Promise<ReturnType<typeof toPublicTvConfig>> {
+    const upload = this.d.uploadMedia;
+    if (!upload) return cfg;
+
+    let r2Unavailable = false;
+    const maybeUpload = async (ref: string | undefined, idxHint: string): Promise<string | undefined> => {
+      if (!ref || r2Unavailable) return ref;
+      const m = PUBLIC_RASTER_DATA_URI_RE.exec(ref.trim());
+      if (!m) return ref;
+      const ext = m[1].toLowerCase() === 'jpeg' ? 'jpg' : m[1].toLowerCase();
+      const bytes = Buffer.from(m[2], 'base64');
+      if (bytes.length === 0) return ref;
+      const res = await upload(bytes, `${idxHint}.${ext}`);
+      if (res.ok && res.item?.url) return res.item.url;
+      if (res.status === 503 || res.status === 404) {
+        r2Unavailable = true;
+      }
+      return ref;
+    };
+
+    for (let i = 0; i < cfg.slides.length; i++) {
+      const nextUrl = await maybeUpload(cfg.slides[i].imageDataUrl, `slide-${i + 1}`);
+      if (nextUrl) cfg.slides[i].imageDataUrl = nextUrl;
+    }
+    for (let i = 0; i < cfg.qrCards.length; i++) {
+      const card = cfg.qrCards[i];
+      if (card.qrImageDataUrl) {
+        card.qrImageDataUrl = await maybeUpload(card.qrImageDataUrl, `qr-${i + 1}`);
+      }
+      if (card.bgImageDataUrl) {
+        card.bgImageDataUrl = await maybeUpload(card.bgImageDataUrl, `qr-bg-${i + 1}`);
+      }
+    }
+    return cfg;
   }
 
   private safeLocalUpdatedAt(): number {

@@ -6,6 +6,7 @@ import {
   Globe,
   HardDrive,
   History,
+  Images,
   Monitor,
   Moon,
   Settings,
@@ -21,6 +22,7 @@ import { occupancyOf, STATUS_ORDER } from './format';
 import { GamesView } from './GamesView';
 import { HistoryView } from './HistoryView';
 import { I18nProvider, useI18n } from './i18n';
+import { MediaView } from './MediaView';
 import { PcsView } from './PcsView';
 import { RoleControls, RoleProvider } from './role';
 import { ScheduleView } from './ScheduleView';
@@ -30,7 +32,7 @@ import { SiteView } from './SiteView';
 import { TvView } from './TvView';
 import { ToastProvider, useNow, useToast } from './ui';
 
-type Tab = 'pcs' | 'games' | 'schedule' | 'history' | 'site' | 'site-content' | 'tv' | 'settings';
+type Tab = 'pcs' | 'games' | 'schedule' | 'history' | 'site' | 'site-content' | 'media' | 'tv' | 'settings';
 
 function useSystemDark(): boolean {
   const [dark, setDark] = useState(() => (typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)').matches : true));
@@ -111,6 +113,9 @@ function AppShell(props: {
           <button className={`tab ${tab === 'site-content' ? 'active' : ''}`} onClick={() => setTab('site-content')}>
             <FileText size={16} /> {t('nav.siteContent')}
           </button>
+          <button className={`tab ${tab === 'media' ? 'active' : ''}`} onClick={() => setTab('media')}>
+            <Images size={16} /> {t('nav.media')}
+          </button>
           <button className={`tab ${tab === 'tv' ? 'active' : ''}`} onClick={() => setTab('tv')}>
             <Tv size={16} /> {t('nav.tv')}
           </button>
@@ -173,6 +178,7 @@ function AppShell(props: {
             onOpenTvTab={() => setTab('tv')}
           />
         )}
+        {tab === 'media' && <MediaView settings={settings} onOpenSiteTab={() => setTab('site')} />}
         {tab === 'tv' && <TvView settings={settings} onOpenSiteTab={() => setTab('site')} />}
         {tab === 'settings' && (
           <SettingsView

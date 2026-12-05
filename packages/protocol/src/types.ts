@@ -320,6 +320,8 @@ export type AuditAction =
   | 'tv.server_restart'
   | 'site.content_publish'
   | 'site.content_rollback'
+  | 'media.upload'
+  | 'media.delete'
   | (string & {});
 
 export interface AuditEntry {

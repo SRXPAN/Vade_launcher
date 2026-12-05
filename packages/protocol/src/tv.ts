@@ -1,3 +1,4 @@
+import { isSafeMediaImageUrl, isSafeMediaUrl } from './media';
 import { deriveSiteEndpointUrl } from './siteUrl';
 import { sanitizeTimestampIso } from './warsawTime';
 import type { PublicTvDisplayConfig, TvDisplayConfig, TvLang, TvQrBgType, TvQrCard, TvQrScope, TvQrSource, TvSlide, TvSlideMode } from './types';
@@ -51,14 +52,22 @@ function matchesSafeImageRef(v: unknown, dataRe: RegExp, localRe: RegExp): v is 
   return dataRe.test(trimmed) || localRe.test(trimmed);
 }
 
-/** Checks whether a TV banner or QR image reference is a safe base64 data URI or local /tv-assets/ path. */
+/** Checks whether a TV banner or QR image reference is a safe base64 data URI, local /tv-assets/, or /media/ path. */
 export function isSafeTvImageRef(v: unknown): v is string {
-  return matchesSafeImageRef(v, SAFE_DATA_IMAGE_RE, SAFE_LOCAL_ASSET_RE);
+  return matchesSafeImageRef(v, SAFE_DATA_IMAGE_RE, SAFE_LOCAL_ASSET_RE) || isSafeMediaUrl(v);
 }
 
-/** Checks whether a public TV image reference is a safe raster (no SVG) base64 data URI or /tv-assets/ path. */
+/** Checks whether a public TV slide media reference is a safe raster base64, /tv-assets/ path, or /media/ URL. */
 export function isSafePublicTvImageRef(v: unknown): v is string {
-  return matchesSafeImageRef(v, SAFE_PUBLIC_DATA_IMAGE_RE, SAFE_PUBLIC_LOCAL_ASSET_RE);
+  return matchesSafeImageRef(v, SAFE_PUBLIC_DATA_IMAGE_RE, SAFE_PUBLIC_LOCAL_ASSET_RE) || isSafeMediaUrl(v);
+}
+
+function isSafeTvCardImageRef(v: unknown): v is string {
+  return matchesSafeImageRef(v, SAFE_DATA_IMAGE_RE, SAFE_LOCAL_ASSET_RE) || isSafeMediaImageUrl(v);
+}
+
+function isSafePublicTvCardImageRef(v: unknown): v is string {
+  return matchesSafeImageRef(v, SAFE_PUBLIC_DATA_IMAGE_RE, SAFE_PUBLIC_LOCAL_ASSET_RE) || isSafeMediaImageUrl(v);
 }
 
 /** Rejects dangerous URI schemes (including space/zero-width obfuscated ones) and non-HTTP(S) protocol URLs in QR payloads. */
@@ -216,7 +225,7 @@ export function validatePublicTvPayload(raw: unknown): TvPayloadValidationError 
     if (!item || typeof item !== 'object') continue;
     const c = item as Record<string, unknown>;
     for (const field of [c.qrImageDataUrl, c.bgImageDataUrl]) {
-      if (typeof field === 'string' && field.trim() && !isSafePublicTvImageRef(field)) {
+      if (typeof field === 'string' && field.trim() && !isSafePublicTvCardImageRef(field)) {
         return { code: 'bad_image', message: 'Unsupported image format', status: 400 };
       }
     }
@@ -265,7 +274,7 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
   );
   const qrCards = sanitizeQrCards(
     Array.isArray(src.qrCards) ? src.qrCards : base.qrCards,
-    { isValidImage: isSafeTvImageRef, publicOnly: false },
+    { isValidImage: isSafeTvCardImageRef, publicOnly: false },
   );
 
   return {
@@ -305,7 +314,7 @@ export function sanitizePublicTvConfig(raw: unknown, fallbackUpdatedAt?: number)
   );
   const qrCards = sanitizeQrCards(
     Array.isArray(src.qrCards) ? src.qrCards : [],
-    { isValidImage: isSafePublicTvImageRef, publicOnly: true },
+    { isValidImage: isSafePublicTvCardImageRef, publicOnly: true },
   );
 
   return {

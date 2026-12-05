@@ -31,7 +31,7 @@
 | 08 | Нові блоки сайту | `готово` | `feat/08-site-new-blocks` `d5e8c8d` (site) | `hours.exceptions`, `promoBar` (`Europe/Warsaw`, UTM, `promo_click`, WCAG AA), `liveStream.autoOffAt`, ціна з нових даних, 4 мови `ui` |
 | 09 | Модель контенту в лаунчері | `готово` | `feat/09-site-content-model` (launcher + site schema) | Модель `SiteContent`, `SiteContentStore`, `SiteContentPublisher`, IPC, аудит і бекап |
 | 10 | Вкладка «Контент» | `готово` | `feat/10-site-content-ui` (launcher) | Вкладка «Сайт → Контент», режим Власника, 4 мови `pl/uk/en/ru` з підсвіткою порожніх, `SaveBar`, синхронізація, історія/відкат, «На TV» з датами, імпорт ігор з матриці і превʼю сайту |
-| 11 | Медіатека R2 | `не почато` | — | Потрібен R2-бакет (власник) |
+| 11 | Медіатека R2 | `готово` | `feat/11-media-r2` (лаунчер + сайт) | Потрібен R2-бакет `vade-media` та біндинг `MEDIA` (власник) |
 | 12 | Реєстр екранів | `не почато` | — | — |
 | 13 | Сцени | `не почато` | — | Сцена `stream` потребує `frame-src` для Twitch/YouTube у `vade/_headers` |
 | 14 | Розклад і дати банерів | `не почато` | — | — |
@@ -152,7 +152,7 @@
 2. **GitHub CLI**: `winget install GitHub.cli`, потім `gh auth login` — або відкривати PR вручну за посиланням із звіту.
 3. **Після кожного завдання**: переглянути й змерджити PR, задеплоїти сайт.
 4. **02**: після деплою сайту натиснути «Опублікувати на сайт» у вкладці TV (перезаписати запис у D1) і змінити пароль Wi-Fi, бо старий уже був публічним. До цього не натискати публікацію TV на старому бекенді.
-5. **11**: створити R2-бакет і прив'язати його до проєкту Pages як `MEDIA`.
+5. **11**: створити R2-бакет (`npx wrangler r2 bucket create vade-media`) і прив'язати його в Cloudflare Pages (Settings → Functions → R2 bucket bindings) під змінною `MEDIA`.
 6. **17**: доступ до SENET API, якщо він є.
 7. **18**: моделі телевізорів; чи є міні-ПК і USB-CEC адаптер.
 8. **19**: Telegram-бот (токен і chat id) або Discord-вебхук.
@@ -244,3 +244,21 @@
 - **Тести**: `packages/protocol/test/tv.test.ts` (`TvSlide` `startAt`/`endAt`), `apps/admin/test/siteContent.test.ts` (`checkRemote`, `markLocalChanged`, `resetRemote`, `resolveClubGameNames`, `mergeClubGames`, `getMissingLangs`, `isoToWarsawInput`/`warsawInputToIso`, `computeStreamAutoOffIso`, `buildPromoTvSlide`).
 - **Гілка**: `feat/10-site-content-ui` (від `feat/09-site-content-model` у launcher).
 - **Результат**: `npm run typecheck` — exit 0; `npm run build:admin` — exit 0 (`apps/admin/out`); `npm test` — 27/27 файлів, 232/232 тести зелені (25/27 у sandbox + `agent.test.ts` і `siteSync.test.ts` поза sandbox); у `VADE_Cyber_Club` `node --test tests/*.test.mjs` (`50/50`), `check-headers.mjs` і `check-xss-lint.mjs` пройшли.
+
+### 11 — Медіатека в Cloudflare R2
+
+- **Гілки**: `feat/11-media-r2` у `Vade_Launcher` і `VADE_Cyber_Club` (НЕ злито в `main`).
+- **Лаунчер (`Vade_Launcher`)**:
+  - `packages/protocol/src/media.ts`, `packages/protocol/src/types.ts`, `packages/protocol/src/tv.ts`, `packages/protocol/src/siteContent.ts`: спільні константи (`MEDIA_MAX_IMAGE_BYTES` 2 МБ, `MEDIA_MAX_VIDEO_BYTES` 30 МБ), перевірка сигнатур `detectMediaSignature` (WebP, JPEG, PNG, MP4, WebM), валідатори `/media/<hash>.<ext>`, аудит-дії `'media.upload' | 'media.delete'`, підтримка `/media/…` у `isSafeTvImageRef` / `isSafePublicTvImageRef` та секції `SiteContent.gallery` (до 30 елементів, `/media/…` і `https://`).
+  - `packages/kiosk/src/tv.ts` та експорт у `VADE_Cyber_Club/vade/tv.{html,js,css}`: відтворення `<video>` для `.mp4`/`.webm` слайдів без інлайнового `style=`, безпечний `/media/…` для слайдів і фонів QR-карток.
+  - `apps/admin/src/main/mediaClient.ts`: `MediaClient` з кешем SHA-256 (`media_cache.json`) і локальним сховищем блобів (`media-cache/`), методи `uploadBuffer`, `uploadFile`, `list`, `delete`, `resolveCachedMedia`.
+  - `apps/admin/src/main/tvStore.ts`, `tvPublisher.ts`, `tvServer.ts`, `index.ts`: збереження `/media/…`, одноразовий offload публічних слайдів і зображень QR-карток у R2 під час `TvPublisher.publish()` з фолбеком на base64 при `503`/`404`, LAN-маршрут `GET`/`HEAD /media/<key>`, IPC `media:list`, `media:upload-pick`, `media:delete` з перевіркою ролі власника (`media.manage`) та журналюванням аудиту.
+  - `apps/admin/src/renderer/MediaView.tsx`, `shared/mediaUsage.ts`, `siteContent/ListsEditors.tsx`, `i18n/{uk,pl,en}.ts`: вкладка «Медіатека» (сітка файлів, розмір, де використовується через `collectMediaUsage`, копіювання `/media/…`, завантаження файлів, видалення невикористаних), редактор галереї сайту та паритет ключів перекладів (`uk`/`pl`/`en` по 749 ключів).
+  - Тести: `packages/protocol/test/media.test.ts` (4 тести), `apps/admin/test/media.test.ts` (4 тести).
+- **Сайт (`VADE_Cyber_Club`)**:
+  - `wrangler.toml`: додано `[[r2_buckets]]` `binding = "MEDIA"`, `bucket_name = "vade-media"`.
+  - `functions/_lib/media.js`, `functions/api/media.js`, `functions/api/media/[key].js`, `functions/media/[key].js`: `POST /api/media` з Bearer-авторизацією, валідацією сигнатур і лімітів, дедуплікацією за `sha256` (`<24 hex>.<ext>`), `GET /api/media` (список), `DELETE /api/media` і `DELETE /api/media/<key>`, публічні `GET`/`HEAD /media/<key>` із `Cache-Control: public, max-age=31536000, immutable`, `nosniff`, Edge Cache та підтримкою HTTP `Range` (`206 Partial Content`).
+  - `vade/_headers`, `scripts/check-headers.mjs`, `vade/app.js`, синхронізовані `functions/_lib/{tv,map,site-content}-schema.js`: CSP для `/media/*` і `'self'` у `img-src`/`media-src`, додано `'gallery'` до `ALLOWED_CONTENT_KEYS`.
+  - Тести: `tests/media.test.mjs` (2 тести).
+- **Потрібно від власника**: створити R2-бакет `vade-media` (`npx wrangler r2 bucket create vade-media`) та підключити біндинг `MEDIA` у Cloudflare Pages.
+- **Результат**: `npm run typecheck` — exit 0; `npm run build:admin` — exit 0 (`apps/admin/out`); `npm test` (27/29 у sandbox) + `apps/agent/test/agent.test.ts` і `packages/protocol/test/siteSync.test.ts` (поза sandbox) — 29/29 файлів, 240/240 тестів зелені; паритет перекладів `uk/pl/en` — 749/749; у `VADE_Cyber_Club` `node --test tests/*.test.mjs` (`52/52`), `check-headers.mjs` і `check-xss-lint.mjs` пройшли.

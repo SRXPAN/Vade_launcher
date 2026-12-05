@@ -1,3 +1,4 @@
+import { isSafeMediaUrl } from './media';
 import { deriveSiteEndpointUrl } from './siteUrl';
 import { sanitizeTimestamp } from './warsawTime';
 
@@ -14,6 +15,7 @@ export const ALLOWED_CONTENT_KEYS = [
   'booking',
   'games',
   'highlights',
+  'gallery',
   'reviews',
   'faq',
   'socials',
@@ -138,6 +140,13 @@ export interface SiteContentPromoBar {
   endAt: number | string | null;
 }
 
+export interface SiteContentGalleryItem {
+  src: string;
+  icon?: string;
+  caption?: LocalizedText;
+  isVideo?: boolean;
+}
+
 export interface SiteContent {
   schemaVersion: 1;
   hours?: SiteContentHours;
@@ -147,6 +156,7 @@ export interface SiteContent {
   booking?: SiteContentBooking;
   games?: LocalizedText[];
   highlights?: LocalizedText[];
+  gallery?: SiteContentGalleryItem[];
   reviews?: SiteContentReviews;
   faq?: SiteContentFaqItem[];
   socials?: SiteContentSocial[];
@@ -514,6 +524,37 @@ function sanitizeLinks(raw: unknown): SiteContentLink[] {
   return out;
 }
 
+function sanitizeMediaOrHttpsUrl(v: unknown): string {
+  if (typeof v !== 'string') return '';
+  const trimmed = v.replace(INVISIBLE_FORMAT_RE, '').trim();
+  if (!trimmed) return '';
+  if (isSafeMediaUrl(trimmed)) return trimmed;
+  if (/^assets\/[a-zA-Z0-9._/-]+\.(?:webp|jpg|jpeg|png|mp4|webm)$/i.test(trimmed) && !trimmed.includes('..')) {
+    return trimmed;
+  }
+  return sanitizeHttpsUrl(trimmed);
+}
+
+function sanitizeGallery(raw: unknown): SiteContentGalleryItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SiteContentGalleryItem[] = [];
+  for (const item of raw) {
+    if (out.length >= 30) break;
+    if (!isPlainObject(item)) continue;
+    const src = sanitizeMediaOrHttpsUrl(item.src);
+    const caption = sanitizeLocalized(item.caption, 140);
+    const icon = cleanStr(item.icon, 24);
+    if (!src) continue;
+    const next: SiteContentGalleryItem = { src };
+    if (icon && ALLOWED_ICONS.has(icon)) next.icon = icon;
+    if (hasText(caption)) next.caption = caption;
+    if (typeof item.isVideo === 'boolean') next.isVideo = item.isVideo;
+    else if (/\.(?:mp4|webm)$/i.test(src)) next.isVideo = true;
+    out.push(next);
+  }
+  return out;
+}
+
 function sanitizePromoBar(raw: unknown): SiteContentPromoBar | null {
   if (!isPlainObject(raw)) return null;
   const text = sanitizeLocalized(raw.text, 200);
@@ -598,6 +639,9 @@ export function sanitizeSiteContent(raw: unknown): SiteContent | null {
   }
   if (src.highlights !== undefined) {
     out.highlights = sanitizeStringList(src.highlights, 12, 80);
+  }
+  if (src.gallery !== undefined) {
+    out.gallery = sanitizeGallery(src.gallery);
   }
   if (src.reviews !== undefined) {
     const clean = sanitizeReviews(src.reviews);
