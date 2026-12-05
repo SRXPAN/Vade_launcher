@@ -38,7 +38,7 @@
 | 15 | Візуальні доповнення TV | `готово` | `feat/14-15-tv-schedules-visuals` (лаунчер + сайт) | `seasonalTheme` (canvas + FPS/reduced-motion), `focusX`/`focusY`/`zoom`, `largeCounters`, бігучий рядок, відео-банери (тривалість ролика + HTTP `Range`), `appendTvQrUtm` |
 | 16 | Екстрене оголошення | `готово` | `feat/16-17-announce-reserved-tournaments` (лаунчер + сайт) | Кнопка «Оголошення», 1/3 мови, 1–30 хв, вибір екранів, шаблони, `diag.notify` (з підтвердженням для зайнятих), LAN SSE `announce` + сайт, автоповернення, аудит `tv.announce` |
 | 17 | Стан reserved і турніри | `готово` | `feat/16-17-announce-reserved-tournaments` (лаунчер + сайт) | `reserved` («заброньовано з HH:MM»), захист обслуговування `ERR_RESERVED`, приватний `note` не йде на сайт; `Tournament` (сітка 4/8/16 + таблиця), сцена `tournament`, «Почати/Завершити», T-10хв `diag.notify`, бекап |
-| 18 | Дисплей-агент | `не почато` | — | Моделі TV, міні-ПК, USB-CEC — від власника |
+| 18 | Дисплей-агент | `готово` | `feat/18-display-agent` (launcher) | `role: 'display'`, `display.{open,reload,power,status}`, вочдог кіоску через Планувальник, `cec-client` + fallback сигналу монітора, UI в «Екрани» та макросах зміни; моделі TV, USB-CEC і міні-ПК — від власника |
 | 19 | Сповіщення | `не почато` | — | Telegram-бот або Discord-вебхук — від власника; Р6 |
 | 20 | Ранковий звіт | `не почато` | — | — |
 | 21 | Розклад по зонах | `не почато` | — | Можна відкласти |
@@ -154,7 +154,7 @@
 4. **02**: після деплою сайту натиснути «Опублікувати на сайт» у вкладці TV (перезаписати запис у D1) і змінити пароль Wi-Fi, бо старий уже був публічним. До цього не натискати публікацію TV на старому бекенді.
 5. **11**: створити R2-бакет (`npx wrangler r2 bucket create vade-media`) і прив'язати його в Cloudflare Pages (Settings → Functions → R2 bucket bindings) під змінною `MEDIA`.
 6. **17**: доступ до SENET API, якщо він є.
-7. **18**: моделі телевізорів; чи є міні-ПК і USB-CEC адаптер.
+7. **18**: моделі телевізорів, чи є USB-CEC адаптер, які міні-ПК.
 8. **19**: Telegram-бот (токен і chat id) або Discord-вебхук.
 9. **22**: сертифікат підпису коду або акаунт Azure Trusted Signing.
 10. **23**: секрет `OWNER_TOKEN` у Cloudflare.
@@ -339,3 +339,18 @@
   - `vade/{club-map,app,config}.js`, `vade/styles.css`, експортовані `vade/tv.{html,js,css}` та синхронізовані `functions/_lib/{tv,map,site-content}-schema.js`; 4-мовні рядки `availability.state.reserved` і `availability.since.reserved`.
   - Тести: `tests/api.test.mjs` (`reserved` + `reservedFrom`, `counts.reserved`, невідомий статус, нуль приватного `note`).
 - **Результат**: `npm run typecheck` — exit 0; `npm run build:kiosk` & `npm run build:admin` — exit 0; `npm test` (поза sandbox/включно з `agent.test.ts` & `siteSync.test.ts`: **31/31 файлів, 265/265 тестів** зелені); паритет перекладів `uk/pl/en` перевірено `newModules.test.ts`; у `VADE_Cyber_Club` `node --test tests\*.test.mjs` (**56/56**), `check-headers.mjs` і `check-xss-lint.mjs` (33 файли) пройшли.
+
+### 18 — Дисплей-агент і живлення телевізора
+
+- **Гілка**: `feat/18-display-agent` у `Vade_Launcher` (НЕ злито в `main`).
+- **Протокол (`packages/protocol`)**:
+  - `src/types.ts`, `src/messages.ts`, `src/resolve.ts`: команди `display.open {url}`, `display.reload`, `display.power {state}`, `display.status`, роль `AgentRole = 'gaming' | 'display'`, `screenId`, типізовані результати `DisplayActionResult` (`method: 'cec' | 'monitor' | 'dry-run' | 'none'`) та `DisplayStatusResult`, аудит `display.{open,reload,power}`, `ERR_DISPLAY_ROLE`, фільтр `isDisplayPc` у `isPcScheduled`, `buildAgentConfig` (вимикає розклад/детектор/очищення) та `buildSitePayload` (виключає TV-стіки з публічного статусу сайту).
+- **Агент (`apps/agent`)**:
+  - `src/win/display.ts`, `src/{store,main,agent,server}.ts`: роль `display` в `agent.json` і CLI (`--role display --screen <id> --kiosk-url <url>`), запуск Edge/Chrome `--kiosk` з ізольованим профілем у сесії користувача через задачу Планувальника (`S-1-5-32-545` + `conhost --headless`), вочдог автоперезапуску при зникненні процесу браузера (пауза при `power === 'off'`), керування живленням TV через `cec-client` (libCEC) із fallback на `SC_MONITORPOWER` у сесії користувача та поверненням методу у відповіді; відключено детектор присутності, нічне обслуговування та команди Steam для ролі `display`.
+- **Лаунчер (`apps/admin`)**:
+  - `src/main/{store,hub,tvServer,maintenanceQueue,index}.ts`, `src/shared/api.ts`, `src/preload/index.ts`: виключення дисплей-ПК із `/api/status` на TV-сервері, із черги обслуговування та ігрового залу; IPC і аудит `display:{open,reload,power,status}`.
+  - `src/renderer/{App,PcsView,PcEditor,TvView,ShiftMacroModal,HistoryView}.tsx`, `src/renderer/i18n/{uk,pl,en}.ts`: вибір ролі й `screenId` у `PcEditor`, блок «Дисплей-агенти (міні-ПК / TV-стіки)» у `TvView` під «Екрани» («Відкрити кіоск», «Оновити», «Увімк. TV» / «Вимк. TV» з індикацією методу, «Скріншот» через `diag.screenshot`, WoL, бейджі прив'язки в таблиці екранів), увімкнення/вимкнення TV у макросах «Відкрити зал» / «Закрити зал» (`ShiftMacroModal`).
+- **Тести і перевірки**:
+  - `apps/agent/test/display.test.ts` (6 тестів: валідація URL, dry-run `display.*`, вочдог перезапуску, `cec-client` → `monitor` fallback, синтаксична перевірка PowerShell-скриптів, блокування ігрового обслуговування в ролі `display`), а також тести в `packages/protocol/test/site.test.ts`, `apps/admin/test/tv.test.ts`, `apps/admin/test/integration.test.ts`.
+  - **Результат**: `npm run typecheck` — exit 0; `npm run build:kiosk` & `npm run build:admin` — exit 0; `npm test` (30/32 у sandbox + `agent.test.ts` та `siteSync.test.ts` поза sandbox) — **32/32 файлів, 274/274 тестів** зелені.
+- **Потрібно від власника**: моделі телевізорів, чи є USB-CEC адаптер, які міні-ПК.

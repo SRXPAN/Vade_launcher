@@ -1868,4 +1868,37 @@ describe('TvServer screen registry & remote merge (Task 12)', () => {
       await server.stop();
     }
   });
+
+  it('excludes role=display PCs from GET /api/status hall counts and map array', async () => {
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), lang: 'ua' });
+    const server = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [
+        { id: 1, ip: '10.0.0.1', mac: 'aa:bb:cc:dd:ee:01', zone: 'Regular' },
+        { id: 91, ip: '10.0.0.91', mac: 'aa:bb:cc:dd:ee:91', zone: 'Display', role: 'display', screenId: 'lobby' },
+      ],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: 0,
+    });
+
+    await server.start();
+    const base = `http://127.0.0.1:${server.status().port}`;
+    try {
+      const res = (await (await fetch(`${base}/api/status`)).json()) as {
+        total: number;
+        offline: number;
+        pcs: Array<{ id: number }>;
+      };
+      expect(res.total).toBe(1);
+      expect(res.offline).toBe(1);
+      expect(res.pcs.map((p) => p.id)).toEqual([1]);
+    } finally {
+      await server.stop();
+    }
+  });
 });

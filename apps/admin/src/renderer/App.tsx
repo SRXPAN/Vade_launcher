@@ -20,6 +20,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   defaultTvConfig,
   deriveDisplayStatus,
+  isDisplayPc,
   resolveActiveAnnouncement,
   worstDiskLevel,
   type AppSettings,
@@ -101,9 +102,14 @@ function AppShell(props: {
     return Number.isFinite(ms) && ms > now.getTime() && Boolean(resolveActiveAnnouncement(ann, ann.screens?.[0] ?? 'default', now) || ann);
   }, [tvConfig.announcement, now]);
 
+  const gamingPcs = useMemo(
+    () => pcs.filter((p) => !isDisplayPc(p, runtimes[p.id])),
+    [pcs, runtimes],
+  );
+
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
-    for (const p of pcs) {
+    for (const p of gamingPcs) {
       const s = deriveDisplayStatus(runtimes[p.id]);
       c[s] = (c[s] ?? 0) + 1;
       if (occupancyOf(runtimes[p.id]) === 'occupied') c.occupied = (c.occupied ?? 0) + 1;
@@ -111,7 +117,7 @@ function AppShell(props: {
       if (rt?.link === 'online' && worstDiskLevel(rt.status?.disks, settings.alerts) === 'crit') c.diskCrit = (c.diskCrit ?? 0) + 1;
     }
     return c;
-  }, [pcs, runtimes, settings]);
+  }, [gamingPcs, runtimes, settings]);
 
   const showUpdateBanner = updateState?.phase === 'downloaded' && !!updateState.availableVersion;
 
@@ -214,22 +220,22 @@ function AppShell(props: {
       )}
       <main className="content">
         {tab === 'pcs' && <PcsView pcs={pcs} setPcs={setPcs} runtimes={runtimes} settings={settings} onSettingsSaved={setSettings} />}
-        {tab === 'games' && <GamesView pcs={pcs} runtimes={runtimes} settings={settings} onSettingsSaved={setSettings} />}
-        {tab === 'schedule' && <ScheduleView settings={settings} onSaved={setSettings} pcs={pcs} setPcs={setPcs} />}
+        {tab === 'games' && <GamesView pcs={gamingPcs} runtimes={runtimes} settings={settings} onSettingsSaved={setSettings} />}
+        {tab === 'schedule' && <ScheduleView settings={settings} onSaved={setSettings} pcs={gamingPcs} setPcs={setPcs} />}
         {tab === 'history' && <HistoryView pcs={pcs} />}
-        {tab === 'site' && <SiteView settings={settings} onSaved={setSettings} pcs={pcs} runtimes={runtimes} />}
+        {tab === 'site' && <SiteView settings={settings} onSaved={setSettings} pcs={gamingPcs} runtimes={runtimes} />}
         {tab === 'site-content' && (
           <SiteContentView
             settings={settings}
-            pcs={pcs}
+            pcs={gamingPcs}
             runtimes={runtimes}
             onOpenSiteTab={() => setTab('site')}
             onOpenTvTab={() => setTab('tv')}
           />
         )}
         {tab === 'media' && <MediaView settings={settings} onOpenSiteTab={() => setTab('site')} />}
-        {tab === 'tv' && <TvView settings={settings} onOpenSiteTab={() => setTab('site')} />}
-        {tab === 'tournaments' && <TournamentsView pcs={pcs} settings={settings} />}
+        {tab === 'tv' && <TvView settings={settings} pcs={pcs} setPcs={setPcs} runtimes={runtimes} onOpenSiteTab={() => setTab('site')} />}
+        {tab === 'tournaments' && <TournamentsView pcs={gamingPcs} settings={settings} />}
         {tab === 'settings' && (
           <SettingsView
             settings={settings}
@@ -244,7 +250,7 @@ function AppShell(props: {
       </main>
       {announceOpen && (
         <AnnounceModal
-          pcs={pcs}
+          pcs={gamingPcs}
           runtimes={runtimes}
           tvConfig={tvConfig}
           screens={tvScreens}

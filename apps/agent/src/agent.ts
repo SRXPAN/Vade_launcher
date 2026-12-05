@@ -9,12 +9,14 @@ import {
   DEFAULT_HEALTH_TELEMETRY,
   DEFAULT_POST_SESSION_CLEAN,
   ERR_BUSY,
+  ERR_DISPLAY_ROLE,
   ERR_NOT_SERVICE,
   ERR_OCCUPIED,
   OCCUPANCY_REASON_TITLES,
   PROTOCOL_VERSION,
   type AgentConfigPayload,
   type AgentInfo,
+  type AgentRole,
   type AgentState,
   type AgentStatus,
   type DeployExecArgs,
@@ -28,6 +30,9 @@ import {
   type DiagProcess,
   type DiagRestartLauncherArgs,
   type DiagScreenshotResult,
+  type DisplayActionResult,
+  type DisplayPowerState,
+  type DisplayStatusResult,
   type GamesInstallResult,
   type GamesUninstallResult,
   type HealthTelemetrySettings,
@@ -61,6 +66,7 @@ import {
   sendUserMessage,
 } from './win/diagnostics';
 import { DiskMonitor } from './win/disks';
+import { DisplayController, type DisplayControllerDeps } from './win/display';
 import { HealthMonitor } from './win/health';
 import { syncWindowsTime } from './win/time';
 import { AgentScheduler } from './scheduler';
@@ -86,6 +92,8 @@ export interface AgentDeps {
   dataDir: string;
   /** How the player-session reporter runs. Default: scheduled task (service), own child process in dry-run. */
   presenceMode?: PresenceMode;
+  /** Optional DisplayController dependency overrides (used by tests). */
+  displayDeps?: Partial<Omit<DisplayControllerDeps, 'sys' | 'log' | 'getScreenId' | 'onChange'>>;
 }
 
 /** Older admin apps do not send the detector section. */
@@ -164,6 +172,12 @@ export function validateConfigPayload(p: unknown): string | null {
       return 'health.pollIntervalSec';
     }
   }
+  if (c.role !== undefined && c.role !== 'gaming' && c.role !== 'display') {
+    return 'role';
+  }
+  if (c.screenId !== undefined && (typeof c.screenId !== 'string' || c.screenId.length > 32)) {
+    return 'screenId';
+  }
   return null;
 }
 
@@ -176,6 +190,7 @@ export class Agent extends EventEmitter {
   readonly scheduler: AgentScheduler;
   readonly detector: OccupancyDetector;
   readonly postSession: PostSessionWatcher;
+  readonly display: DisplayController;
   private readonly presence: PresenceReporter;
   private readonly disks: DiskMonitor;
   private readonly health: HealthMonitor;
@@ -253,7 +268,22 @@ export class Agent extends EventEmitter {
     });
     this.disks = new DiskMonitor(d.sys, () => this.changed());
     this.health = new HealthMonitor(d.sys, () => this.changed(), () => effectiveHealth(d.store.state.config));
+    this.display = new DisplayController({
+      sys: d.sys,
+      log: d.log,
+      getScreenId: () => this.screenId(),
+      onChange: () => this.changed(),
+      ...(d.displayDeps ?? {}),
+    });
     d.log.on('line', (line) => this.emit('log', line));
+  }
+
+  role(): AgentRole {
+    return this.d.store.file.role === 'display' || this.d.store.state.config?.role === 'display' ? 'display' : 'gaming';
+  }
+
+  screenId(): string | undefined {
+    return this.d.store.state.config?.screenId || this.d.store.file.screenId || undefined;
   }
 
   /** Anything that must not overlap with a job, a quick clean, a game install/uninstall, or a self-update. */
@@ -270,6 +300,21 @@ export class Agent extends EventEmitter {
     await sys.detectOemCodepage();
     void ensureDefenderExclusions(sys, log, store, AGENT_VERSION);
     await applyPowerPolicy(sys, log);
+    if (this.role() === 'display') {
+      await syncWakeTask(sys, log, null);
+      this.disks.start();
+      this.health.start();
+      await this.display.init();
+      log.info(`Агент працює в ролі display${this.screenId() ? ` (екран ${this.screenId()})` : ''}: детектор присутності й нічне обслуговування вимкнені`);
+      if (store.file.kioskUrl) {
+        try {
+          await this.display.open(store.file.kioskUrl);
+        } catch (e) {
+          log.error(`Не вдалося автозапустити кіоск (${store.file.kioskUrl}): ${errMsg(e)}`);
+        }
+      }
+      return;
+    }
     // A crash in the middle of an update could leave the junction behind.
     const steamcmdDir = store.state.config?.maintenance.steamcmdDir ?? 'C:\\steamcmd';
     const slot = path.join(steamcmdDir, 'steamapps');
@@ -291,6 +336,8 @@ export class Agent extends EventEmitter {
         if (a.family === 'IPv4' && !a.internal && a.mac !== '00:00:00:00:00:00') nics.push({ name, mac: a.mac.toLowerCase(), ip: a.address });
       }
     }
+    const role = this.role();
+    const screenId = this.screenId();
     return {
       protocol: PROTOCOL_VERSION,
       version: AGENT_VERSION,
@@ -298,11 +345,16 @@ export class Agent extends EventEmitter {
       nics,
       os: `${os.version()} (${os.release()})`,
       startedAt: this.startedAt,
+      role,
+      ...(screenId ? { screenId } : {}),
     };
   }
 
   status(): AgentStatus {
     const cfg = this.d.store.state.config;
+    const role = this.role();
+    const screenId = this.screenId();
+    const isDisplay = role === 'display';
     let state: AgentState = 'idle';
     if (this.powering) state = 'powering';
     else if (this.runner.isRunning()) state = this.runner.phase() ?? 'cleaning';
@@ -311,20 +363,23 @@ export class Agent extends EventEmitter {
       state,
       job: this.runner.current,
       lastJob: this.d.store.state.lastJob,
-      nextRunAt: this.scheduler.nextRunAt(),
+      nextRunAt: isDisplay ? null : this.scheduler.nextRunAt(),
       pendingPower: this.pendingPower,
       configRev: cfg?.rev ?? null,
-      steamcmdInstalled: fs.existsSync(path.join(cfg?.maintenance.steamcmdDir ?? 'C:\\steamcmd', 'steamcmd.exe')),
+      steamcmdInstalled: isDisplay ? false : fs.existsSync(path.join(cfg?.maintenance.steamcmdDir ?? 'C:\\steamcmd', 'steamcmd.exe')),
       dryRun: this.d.sys.dryRun,
-      occupancy: this.detector.state.occupancy,
-      occupancyReason: this.detector.state.reason,
-      occupancyDetail: this.detector.state.detail,
-      presence: this.detector.state.presence,
+      occupancy: isDisplay ? 'unknown' : this.detector.state.occupancy,
+      occupancyReason: isDisplay ? 'disabled' : this.detector.state.reason,
+      occupancyDetail: isDisplay ? undefined : this.detector.state.detail,
+      presence: isDisplay ? null : this.detector.state.presence,
       disks: this.disks.disks,
-      quickCleanAt: this.quickCleanAt,
-      lastQuickClean: this.d.store.state.lastQuickClean ?? null,
+      quickCleanAt: isDisplay ? null : this.quickCleanAt,
+      lastQuickClean: isDisplay ? null : (this.d.store.state.lastQuickClean ?? null),
       health: this.health.health,
       agentTimeMs: Date.now(),
+      role,
+      ...(screenId ? { screenId } : {}),
+      display: isDisplay ? this.display.status() : null,
     };
   }
 
@@ -349,7 +404,8 @@ export class Agent extends EventEmitter {
     const err = validateConfigPayload(p);
     if (err) throw new Error(`Некоректні налаштування: ${err}`);
     const prev = this.d.store.state.config;
-    if (prev?.rev === p.rev) return { changed: false, nextRunAt: this.scheduler.nextRunAt() };
+    if (prev?.rev === p.rev) return { changed: false, nextRunAt: this.role() === 'display' ? null : this.scheduler.nextRunAt() };
+    const prevRole = this.role();
     const s = p.schedule;
     const scheduleChanged =
       !prev ||
@@ -358,19 +414,34 @@ export class Agent extends EventEmitter {
       prev.schedule.wakeLeadMin !== s.wakeLeadMin;
     const healthChanged = JSON.stringify(prev?.health) !== JSON.stringify(p.health);
     this.d.store.state.config = p;
-    if (scheduleChanged) {
+    const nextRole = this.role();
+    if (scheduleChanged && nextRole !== 'display') {
       // A slot that is already in the past today must not fire right now.
       const past = AgentScheduler.pastSlotKey(s);
       if (past) this.d.store.state.lastScheduledKey = past;
     }
     this.save();
-    this.d.log.info(
-      `Отримано налаштування (rev ${p.rev}): ПК №${p.pcId}, розклад ${s.enabled ? s.runTime : 'вимкнено'}, після — ${AFTER_ACTION_TITLES[p.maintenance.after.action]}`,
-    );
-    if (scheduleChanged) await syncWakeTask(this.d.sys, this.d.log, s);
+    if (nextRole === 'display') {
+      this.d.log.info(
+        `Отримано налаштування (rev ${p.rev}): дисплей-ПК №${p.pcId}${this.screenId() ? ` (екран ${this.screenId()})` : ''}`,
+      );
+      if (prevRole !== 'display') {
+        this.scheduler.stop();
+        this.detector.stop();
+        this.presence.stop();
+        this.postSession.stop();
+        await this.display.init();
+      }
+      await syncWakeTask(this.d.sys, this.d.log, null);
+    } else {
+      this.d.log.info(
+        `Отримано налаштування (rev ${p.rev}): ПК №${p.pcId}, розклад ${s.enabled ? s.runTime : 'вимкнено'}, після — ${AFTER_ACTION_TITLES[p.maintenance.after.action]}`,
+      );
+      if (scheduleChanged) await syncWakeTask(this.d.sys, this.d.log, s);
+    }
     if (healthChanged) this.health.reconfigure();
     this.changed();
-    return { changed: true, nextRunAt: this.scheduler.nextRunAt() };
+    return { changed: true, nextRunAt: nextRole === 'display' ? null : this.scheduler.nextRunAt() };
   }
 
   /**
@@ -378,6 +449,9 @@ export class Agent extends EventEmitter {
    * force = true is the admin's explicit "run anyway".
    */
   startJob(mode: JobMode, force = false): string {
+    if (this.role() === 'display') {
+      throw new AgentError('Нічне та ручне обслуговування Steam вимкнено для ролі display', ERR_DISPLAY_ROLE);
+    }
     if (this.powering) throw new Error('ПК вимикається');
     if (this.updating) throw new AgentError('Оновлюється агент', ERR_BUSY);
     if (this.quickCleanBusy) throw new AgentError('Виконується швидке очищення', ERR_BUSY);
@@ -449,6 +523,9 @@ export class Agent extends EventEmitter {
    * that runs the night updates. The password is used once and never stored.
    */
   async steamLogin(user: string, password: string, guardCode?: string): Promise<SteamLoginResult> {
+    if (this.role() === 'display') {
+      throw new AgentError('Вхід SteamCMD вимкнено для ролі display', ERR_DISPLAY_ROLE);
+    }
     if (this.runner.isRunning()) throw new Error('Зараз виконується обслуговування');
     if (this.loginBusy) throw new Error('Вхід SteamCMD уже виконується');
     if (!/^[\w.@-]{2,64}$/.test(user)) throw new Error('Некоректний логін Steam');
@@ -484,6 +561,9 @@ export class Agent extends EventEmitter {
    * Manual runs on an occupied PC are refused with "occupied" unless forced.
    */
   async quickClean(trigger: 'auto' | 'manual', force = false): Promise<QuickCleanResult> {
+    if (this.role() === 'display') {
+      throw new AgentError('Швидке очищення сесії вимкнено для ролі display', ERR_DISPLAY_ROLE);
+    }
     if (this.isBusy()) throw new AgentError('Зараз виконується інше завдання', ERR_BUSY);
     const s = this.detector.state;
     if (!force && s.occupancy === 'occupied') {
@@ -651,7 +731,24 @@ export class Agent extends EventEmitter {
     return downloadDeployFile(this.d.sys, this.d.log, args);
   }
 
+  displayOpen(url: string): Promise<DisplayActionResult> {
+    return this.display.open(url);
+  }
+
+  displayReload(): Promise<DisplayActionResult> {
+    return this.display.reload();
+  }
+
+  displayPower(state: DisplayPowerState): Promise<DisplayActionResult> {
+    return this.display.power(state);
+  }
+
+  displayStatus(): DisplayStatusResult {
+    return this.display.status();
+  }
+
   async shutdown(): Promise<void> {
+    this.display.stop();
     this.scheduler.stop();
     this.detector.stop();
     this.presence.stop();

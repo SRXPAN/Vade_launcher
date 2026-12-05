@@ -333,6 +333,9 @@ export type AuditAction =
   | 'site.content_rollback'
   | 'media.upload'
   | 'media.delete'
+  | 'display.open'
+  | 'display.reload'
+  | 'display.power'
   | (string & {});
 
 export interface AuditEntry {
@@ -406,6 +409,8 @@ export interface PcOverrides {
   updateAppIds?: number[];
 }
 
+export type AgentRole = 'gaming' | 'display';
+
 export interface PcRecord {
   /** Table number, unique. Also defines the schedule slot. */
   id: number;
@@ -414,6 +419,10 @@ export interface PcRecord {
   mac: string;
   zone: Zone;
   name?: string;
+  /** Default 'gaming'; 'display' marks a TV stick / mini-PC managed under TV Screens. */
+  role?: AgentRole;
+  /** Kiosk screen ID opened by this display agent (?screen=<id>). */
+  screenId?: string;
   overrides?: PcOverrides;
   serviceNote?: PcServiceNote;
   reservation?: PcReservation | null;
@@ -436,6 +445,8 @@ export interface AgentConfigPayload {
   /** Hash of the payload, lets both sides see whether the agent is up to date */
   rev: string;
   pcId: number;
+  role?: AgentRole;
+  screenId?: string;
   maintenance: MaintenanceConfig;
   schedule: AgentSchedule;
   detector: DetectorSettings;
@@ -566,6 +577,9 @@ export interface AgentStatus {
   health?: HardwareHealth | null;
   /** Agent's local Date.now() epoch ms when this status was built (for NTP drift detection) */
   agentTimeMs?: number;
+  role?: AgentRole;
+  screenId?: string;
+  display?: DisplayStatusResult | null;
 }
 
 export interface AgentNic {
@@ -581,6 +595,8 @@ export interface AgentInfo {
   nics: AgentNic[];
   os: string;
   startedAt: string;
+  role?: AgentRole;
+  screenId?: string;
 }
 
 export type LogLevel = 'info' | 'warn' | 'error' | 'steam';
@@ -722,6 +738,40 @@ export interface DeployFileResult {
   bytes: number;
   targetPath: string;
   message: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Display Agent & TV Power Control (Task 18)                          */
+/* ------------------------------------------------------------------ */
+
+export type DisplayPowerState = 'on' | 'off';
+export type DisplayPowerMethod = 'cec' | 'monitor' | 'dry-run' | 'none';
+
+export interface DisplayOpenArgs {
+  url: string;
+}
+
+export interface DisplayPowerArgs {
+  state: DisplayPowerState;
+}
+
+export interface DisplayActionResult {
+  ok: boolean;
+  method?: DisplayPowerMethod;
+  message: string;
+}
+
+export interface DisplayStatusResult {
+  running: boolean;
+  browser: 'edge' | 'chrome' | null;
+  pid: number | null;
+  url: string | null;
+  screenId?: string;
+  power: 'on' | 'off' | 'unknown';
+  cecAvailable: boolean;
+  watchdogActive: boolean;
+  restartCount: number;
+  lastLaunchAt: string | null;
 }
 
 /* ------------------------------------------------------------------ */

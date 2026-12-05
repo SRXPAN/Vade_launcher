@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DEFAULT_AGENT_PORT, DEFAULT_DISCOVERY_PORT, type AgentConfigPayload, type JobState, type QuickCleanInfo } from '@vade/protocol';
+import { DEFAULT_AGENT_PORT, DEFAULT_DISCOVERY_PORT, sanitizeTvScreenId, type AgentConfigPayload, type AgentRole, type JobState, type QuickCleanInfo } from '@vade/protocol';
 import { parseJsonFile } from './util';
 
 /** agent.json — written by the installer, read-only for the agent. */
@@ -12,6 +12,12 @@ export interface AgentFileConfig {
   allowFrom: string[];
   /** UDP port for LAN discovery beacons (default 7422) */
   discoveryPort: number;
+  /** Agent role: 'gaming' (default) or 'display' (TV stick / kiosk). */
+  role?: AgentRole;
+  /** Kiosk screen ID opened by this display agent (?screen=<id>). */
+  screenId?: string;
+  /** Optional kiosk URL auto-opened on agent start when role === 'display'. */
+  kioskUrl?: string;
 }
 
 /** state.json — owned by the agent. */
@@ -55,6 +61,9 @@ export class AgentStore {
       bind: typeof raw.bind === 'string' && raw.bind ? raw.bind : '0.0.0.0',
       allowFrom: Array.isArray(raw.allowFrom) ? raw.allowFrom.filter((x): x is string => typeof x === 'string' && !!x) : [],
       discoveryPort: Number.isInteger(raw.discoveryPort) && raw.discoveryPort! > 0 ? raw.discoveryPort! : DEFAULT_DISCOVERY_PORT,
+      ...(raw.role === 'display' || raw.role === 'gaming' ? { role: raw.role } : {}),
+      ...(typeof raw.screenId === 'string' && raw.screenId.trim() ? { screenId: sanitizeTvScreenId(raw.screenId) } : {}),
+      ...(typeof raw.kioskUrl === 'string' && raw.kioskUrl.trim() ? { kioskUrl: raw.kioskUrl.trim().slice(0, 1024) } : {}),
     };
   }
 

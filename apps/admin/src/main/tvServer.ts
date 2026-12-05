@@ -6,6 +6,7 @@ import {
   DEFAULT_TV_SCENE_ID,
   DEFAULT_TV_SCREEN_ID,
   extractMediaKey,
+  isDisplayPc,
   publicPcStatus,
   qrToSvg,
   resolveActiveAnnouncement,
@@ -691,6 +692,7 @@ export class TvServer extends EventEmitter<{
     const nowMs = Date.now();
 
     const pcs = [...this.d.getPcs()]
+      .filter((pc) => !isDisplayPc(pc, this.d.getRuntime(pc.id)))
       .sort((a, b) => a.id - b.id)
       .map((pc) => {
         const pub = publicPcStatus(this.d.getRuntime(pc.id), pc, { nowMs, activeTournament });

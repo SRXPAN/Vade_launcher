@@ -2,8 +2,10 @@ import { EventEmitter } from 'node:events';
 import os from 'node:os';
 import {
   buildAgentConfig,
+  ERR_DISPLAY_ROLE,
   ERR_RESERVED,
   isClockDrifted,
+  isDisplayPc,
   normalizeMac,
   resolvePcReservation,
   type AgentInfo,
@@ -17,6 +19,9 @@ import {
   type DiagNotifyArgs,
   type DiagProcess,
   type DiagScreenshotResult,
+  type DisplayActionResult,
+  type DisplayPowerState,
+  type DisplayStatusResult,
   type GamesInstallResult,
   type GamesUninstallResult,
   type JobHistoryEntry,
@@ -289,8 +294,18 @@ export class AgentHub extends EventEmitter<HubEvents> {
     });
   }
 
+  private assertNotDisplayPc(id: number): void {
+    const pc = this.store.pcs.find((p) => p.id === id);
+    if (isDisplayPc(pc, this.runtime(id))) {
+      const err = new Error('Операція недоступна для дисплей-ПК') as Error & { code?: string };
+      err.code = ERR_DISPLAY_ROLE;
+      throw err;
+    }
+  }
+
   /** Starts a job and returns its id; errors keep the agent's code (e.g. "occupied" or "reserved"). */
   async startJob(id: number, mode: JobMode, force: boolean): Promise<string> {
+    this.assertNotDisplayPc(id);
     this.assertNotReserved(id, force);
     const link = this.onlineLink(id);
     await this.pushConfig(id);
@@ -374,6 +389,28 @@ export class AgentHub extends EventEmitter<HubEvents> {
     return this.onlineLink(pcId).request('deploy.file', args, 15 * 60_000);
   }
 
+  async displayOpen(pcId: number, url: string): Promise<DisplayActionResult> {
+    const res = await this.onlineLink(pcId).request('display.open', { url }, 25_000);
+    this.adminLog(pcId, res.ok ? 'info' : 'warn', res.message);
+    return res;
+  }
+
+  async displayReload(pcId: number): Promise<DisplayActionResult> {
+    const res = await this.onlineLink(pcId).request('display.reload', {}, 25_000);
+    this.adminLog(pcId, res.ok ? 'info' : 'warn', res.message);
+    return res;
+  }
+
+  async displayPower(pcId: number, state: DisplayPowerState): Promise<DisplayActionResult> {
+    const res = await this.onlineLink(pcId).request('display.power', { state }, 25_000);
+    this.adminLog(pcId, res.ok ? 'info' : 'warn', res.message);
+    return res;
+  }
+
+  displayStatus(pcId: number): Promise<DisplayStatusResult> {
+    return this.onlineLink(pcId).request('display.status', {}, 15_000);
+  }
+
   private onlineLink(id: number): AgentLink {
     const link = this.links.get(id);
     if (!link || link.state !== 'online') throw new Error("Агент не на зв'язку");
@@ -400,6 +437,7 @@ export class AgentHub extends EventEmitter<HubEvents> {
         return 'Magic Packet надіслано';
       case 'test':
       case 'run': {
+        this.assertNotDisplayPc(id);
         this.assertNotReserved(id, force);
         const link = this.onlineLink(id);
         await this.pushConfig(id);
@@ -431,6 +469,7 @@ export class AgentHub extends EventEmitter<HubEvents> {
         return r.cancelled ? 'Скасовано' : 'Немає запланованої дії';
       }
       case 'clean-logins': {
+        this.assertNotDisplayPc(id);
         this.assertNotReserved(id, force);
         const link = this.onlineLink(id);
         await this.pushConfig(id);

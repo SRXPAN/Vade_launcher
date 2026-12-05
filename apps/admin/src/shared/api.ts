@@ -11,6 +11,9 @@ import type {
   DiagNotifyArgs,
   DiagProcess,
   DiagScreenshotResult,
+  DisplayActionResult,
+  DisplayPowerState,
+  DisplayStatusResult,
   GamesInstallResult,
   GamesUninstallResult,
   InstalledSteamGame,
@@ -608,6 +611,10 @@ export interface VadeApi {
   tvAnnounceClear(): Promise<{ ok: boolean; config?: TvDisplayConfig }>;
   tvSaveAnnouncementTemplates(templates: string[]): Promise<TvDisplayConfig>;
   onTvConfigChanged(cb: (cfg: TvDisplayConfig) => void): () => void;
+  displayOpen(pcId: number, url: string): Promise<DisplayActionResult>;
+  displayReload(pcId: number): Promise<DisplayActionResult>;
+  displayPower(pcId: number, state: DisplayPowerState): Promise<DisplayActionResult>;
+  displayStatus(pcId: number): Promise<DisplayStatusResult>;
   listTournaments(): Promise<Tournament[]>;
   saveTournament(t: Tournament): Promise<{ ok: boolean; tournaments: Tournament[]; tournament?: Tournament; error?: string }>;
   deleteTournament(id: string): Promise<Tournament[]>;
@@ -718,6 +725,10 @@ export const IPC = {
   tvAnnounceClear: 'tv:announce-clear',
   tvSaveAnnounceTemplates: 'tv:announce-templates-save',
   tvConfigChanged: 'tv:config-changed',
+  displayOpen: 'display:open',
+  displayReload: 'display:reload',
+  displayPower: 'display:power',
+  displayStatus: 'display:status',
   tournamentsList: 'tournaments:list',
   tournamentsSave: 'tournaments:save',
   tournamentsDelete: 'tournaments:delete',

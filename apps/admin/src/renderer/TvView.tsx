@@ -4,6 +4,7 @@ import {
   ArrowRight,
   ArrowUp,
   Calendar,
+  Camera,
   Check,
   CircleCheck,
   CircleX,
@@ -17,7 +18,10 @@ import {
   LoaderCircle,
   Lock,
   Monitor,
+  Pencil,
   Plus,
+  Power,
+  PowerOff,
   QrCode,
   RefreshCw,
   RotateCcw,
@@ -32,6 +36,7 @@ import {
   DEFAULT_TV_SCENE_ID,
   DEFAULT_TV_SCREEN_ID,
   deriveTvConfigUrl,
+  isDisplayPc,
   isSlideExpired,
   isValidTvScreenId,
   isWifiQrText,
@@ -40,7 +45,12 @@ import {
   TV_LIMITS,
   WARSAW_TIMEZONE,
   type AppSettings,
+  type DiagScreenshotResult,
+  type DisplayPowerMethod,
+  type DisplayPowerState,
   type MediaItem,
+  type PcRecord,
+  type PcRuntime,
   type SiteContent,
   type TvDisplayConfig,
   type TvLang,
@@ -53,11 +63,12 @@ import {
   type TvSlideMode,
 } from '@vade/protocol';
 import type { TvScreenCommand, TvScreenStatus, TvServerLogEntry, TvServerStatus } from '../shared/api';
+import { PcEditor } from './PcEditor';
 import { TvSceneMiniPreview, TvScenesEditor } from './TvScenesPanel';
 import { TV_DAY_KEY, TV_DAY_ORDER, TvScheduleEditor } from './TvScheduleEditor';
 import { TvVisualsPanel } from './TvVisualsPanel';
 import { api, errorText } from './api';
-import { fmtDateTime } from './format';
+import { fmtDateTime, nextFreeId, zonesOf } from './format';
 import { useI18n } from './i18n';
 import {
   buildWifiQrString,
@@ -70,12 +81,21 @@ import {
 import { useRole } from './role';
 import { SaveBar } from './SaveBar';
 import { TvRemoteStatusBox, useTvRemoteStatus } from './TvRemoteStatus';
-import { Option, Segmented, Switch, useToast } from './ui';
+import { Modal, Option, Segmented, Switch, useToast } from './ui';
 
 interface Props {
   settings: AppSettings;
+  pcs?: PcRecord[];
+  setPcs?: (pcs: PcRecord[]) => void;
+  runtimes?: Record<number, PcRuntime>;
   onOpenSiteTab?: () => void;
 }
+
+const DISPLAY_METHOD_KEY: Partial<Record<DisplayPowerMethod, string>> = {
+  cec: 'tv.displayMethodCec',
+  monitor: 'tv.displayMethodMonitor',
+  'dry-run': 'tv.displayMethodDryRun',
+};
 
 interface WifiDraft {
   open: boolean;
@@ -308,7 +328,7 @@ function QrCardPreview({ card, emptyText, compact }: { card: TvQrCard; emptyText
 }
 
 /** TV Kiosk display configuration editor: LAN server, website sync, 16:9 preview, promo banners, and 3:4 QR cards. */
-export function TvView({ settings, onOpenSiteTab }: Props) {
+export function TvView({ settings, pcs = [], setPcs, runtimes = {}, onOpenSiteTab }: Props) {
   const { t, locale } = useI18n();
   const tr = useCallback((k: string, p?: Record<string, string | number>) => t(k as never, p), [t]);
   const toast = useToast();
@@ -341,7 +361,21 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
   const [mediaPickerItems, setMediaPickerItems] = useState<MediaItem[]>([]);
   const [mediaPickerLoading, setMediaPickerLoading] = useState(false);
   const [siteContent, setSiteContent] = useState<SiteContent | null>(null);
+  const [displayBusyKey, setDisplayBusyKey] = useState<string | null>(null);
+  const [displayShot, setDisplayShot] = useState<{
+    pc: PcRecord;
+    loading: boolean;
+    data: DiagScreenshotResult | null;
+    error: string | null;
+  } | null>(null);
+  const [displayEditor, setDisplayEditor] = useState<{ pc: PcRecord; originalId: number | null } | null>(null);
   const previewCardRef = useRef<HTMLDivElement>(null);
+
+  const displayPcs = useMemo(
+    () => pcs.filter((p) => isDisplayPc(p, runtimes[p.id])).sort((a, b) => a.id - b.id),
+    [pcs, runtimes],
+  );
+  const allZones = useMemo(() => zonesOf(pcs), [pcs]);
 
   const tvEndpointUrl = deriveTvConfigUrl(settings.site.url);
   const { publishStatus, setPublishStatus, checkingRemote, checkRemote } = useTvRemoteStatus(tvEndpointUrl);
@@ -883,6 +917,98 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
     }
   };
 
+  const resolveDisplayKioskUrl = (screenId: string): string | null => {
+    const cleanScreen = screenId.trim() || DEFAULT_TV_SCREEN_ID;
+    const lanBase = serverUrls.find((u) => !u.includes('127.0.0.1')) ?? serverUrls[0] ?? '';
+    if (lanBase) {
+      const base = lanBase.replace(/\/$/, '');
+      return cleanScreen === DEFAULT_TV_SCREEN_ID ? `${base}/` : `${base}/?screen=${encodeURIComponent(cleanScreen)}`;
+    }
+    const rawSite = settings.site.url.trim();
+    if (rawSite) {
+      try {
+        const origin = new URL(rawSite).origin;
+        return cleanScreen === DEFAULT_TV_SCREEN_ID
+          ? `${origin}/tv`
+          : `${origin}/tv?screen=${encodeURIComponent(cleanScreen)}`;
+      } catch {
+        // ignore invalid URL
+      }
+    }
+    return null;
+  };
+
+  const handleDisplayOpen = async (pc: PcRecord) => {
+    const screenId = pc.screenId || runtimes[pc.id]?.info?.screenId || DEFAULT_TV_SCREEN_ID;
+    const url = resolveDisplayKioskUrl(screenId);
+    if (!url) {
+      toast('warn', tr('tv.displayNoKioskUrl'));
+      return;
+    }
+    const busyId = `${pc.id}:open`;
+    setDisplayBusyKey(busyId);
+    try {
+      const res = await api.displayOpen(pc.id, url);
+      toast(res.ok ? 'ok' : 'error', res.message);
+    } catch (e) {
+      toast('error', errorText(e));
+    } finally {
+      setDisplayBusyKey(null);
+    }
+  };
+
+  const handleDisplayReload = async (pc: PcRecord) => {
+    const busyId = `${pc.id}:reload`;
+    setDisplayBusyKey(busyId);
+    try {
+      const res = await api.displayReload(pc.id);
+      toast(res.ok ? 'ok' : 'error', res.message);
+    } catch (e) {
+      toast('error', errorText(e));
+    } finally {
+      setDisplayBusyKey(null);
+    }
+  };
+
+  const handleDisplayPower = async (pc: PcRecord, state: DisplayPowerState) => {
+    const busyId = `${pc.id}:power:${state}`;
+    setDisplayBusyKey(busyId);
+    try {
+      const res = await api.displayPower(pc.id, state);
+      const methodKey = res.method ? DISPLAY_METHOD_KEY[res.method] : undefined;
+      const suffix = methodKey ? ` (${tr(methodKey)})` : '';
+      toast(res.ok ? 'ok' : 'error', `${res.message}${suffix}`);
+    } catch (e) {
+      toast('error', errorText(e));
+    } finally {
+      setDisplayBusyKey(null);
+    }
+  };
+
+  const handleDisplayWake = async (pc: PcRecord) => {
+    const busyId = `${pc.id}:wake`;
+    setDisplayBusyKey(busyId);
+    try {
+      const res = await api.runAction('wake', [pc.id]);
+      const first = res[0];
+      toast(first?.ok ? 'ok' : 'error', first?.message ?? 'WoL');
+    } catch (e) {
+      toast('error', errorText(e));
+    } finally {
+      setDisplayBusyKey(null);
+    }
+  };
+
+  const handleDisplayScreenshot = async (pc: PcRecord) => {
+    setDisplayShot({ pc, loading: true, data: null, error: null });
+    try {
+      const data = await api.diagScreenshot(pc.id);
+      setDisplayShot({ pc, loading: false, data, error: null });
+    } catch (e) {
+      setDisplayShot({ pc, loading: false, data: null, error: errorText(e) });
+    }
+  };
+
   const getWifiDraft = (cardId: string): WifiDraft =>
     wifiDrafts[cardId] ?? { open: false, ssid: '', password: '', security: 'WPA' };
 
@@ -1389,6 +1515,7 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
                   const cfgScreen = draft.screens?.find((x) => x.id === scr.id);
                   const ruleCount = cfgScreen?.schedule?.length ?? 0;
                   const isScheduleOpen = expandedScheduleScreenId === scr.id;
+                  const linkedAgents = displayPcs.filter((dp) => (dp.screenId || DEFAULT_TV_SCREEN_ID) === scr.id);
                   return (
                     <Fragment key={scr.id}>
                       <tr>
@@ -1447,6 +1574,11 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
                             {scr.tabCount > 0 && (
                               <span className="pill">{tr('tv.screenTabs', { count: scr.tabCount })}</span>
                             )}
+                            {linkedAgents.map((dp) => (
+                              <span key={dp.id} className="pill">
+                                {tr('tv.displayAgentBadge', { id: dp.id })}
+                              </span>
+                            ))}
                             <span className="tv-screen-source">{sourceLabel}</span>
                           </div>
                         </td>
@@ -1540,6 +1672,160 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
             {tr('tv.screensEmpty')}
           </div>
         )}
+
+        <div style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--border)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 4 }}>
+            <h3 style={{ margin: 0, fontSize: 15, display: 'flex', alignItems: 'center', gap: 7 }}>
+              <Tv size={15} /> {tr('tv.displayAgentsTitle')}
+            </h3>
+            <span className="pill">{displayPcs.length}</span>
+            <span className="spacer" />
+            {setPcs && (
+              <button
+                type="button"
+                className="btn small primary"
+                onClick={() =>
+                  requireOwner(tr('tv.unlockHint'), () =>
+                    setDisplayEditor({
+                      pc: {
+                        id: nextFreeId(pcs),
+                        ip: '',
+                        mac: '',
+                        zone: 'Display',
+                        role: 'display',
+                        screenId: DEFAULT_TV_SCREEN_ID,
+                      },
+                      originalId: null,
+                    }),
+                  )
+                }
+              >
+                <Plus size={14} /> {tr('tv.displayAddPcBtn')}
+              </button>
+            )}
+          </div>
+          <div className="hint" style={{ marginBottom: 10 }}>
+            {tr('tv.displayAgentsDesc')}
+          </div>
+
+          {displayPcs.length > 0 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {displayPcs.map((pc) => {
+                const rt = runtimes[pc.id];
+                const online = rt?.link === 'online';
+                const disp = rt?.status?.display;
+                const screenId = pc.screenId || rt?.info?.screenId || DEFAULT_TV_SCREEN_ID;
+                const displayName = pc.name || `PC-${pc.id}`;
+                return (
+                  <div
+                    key={pc.id}
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      gap: 10,
+                      padding: '10px 12px',
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'var(--bg-2)',
+                      border: '1px solid var(--border)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 220 }}>
+                      <span className={`badge ${online ? 'st-online' : 'st-offline'}`}>
+                        <span className="dot" />
+                        #{pc.id} {displayName}
+                      </span>
+                      <span className="mono dim" style={{ fontSize: 12 }}>
+                        {pc.ip}
+                      </span>
+                      <span className="pill mono">{tr('tv.displayScreenLink', { screenId })}</span>
+                      {online && disp && (
+                        <>
+                          <span className="pill">
+                            {disp.running && disp.browser
+                              ? tr('tv.displayBrowserRunning', { browser: disp.browser })
+                              : tr('tv.displayBrowserStopped')}
+                          </span>
+                          <span className="pill">
+                            {disp.cecAvailable ? tr('tv.displayCecYes') : tr('tv.displayCecNo')}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <span className="spacer" />
+                    <div className="tv-screen-actions">
+                      <button
+                        type="button"
+                        className="btn small"
+                        disabled={!online || displayBusyKey !== null}
+                        onClick={() => void handleDisplayOpen(pc)}
+                      >
+                        <ExternalLink size={13} /> {tr('tv.displayOpenBtn')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn small"
+                        disabled={!online || !disp?.url || displayBusyKey !== null}
+                        onClick={() => void handleDisplayReload(pc)}
+                      >
+                        <RefreshCw size={13} className={displayBusyKey === `${pc.id}:reload` ? 'spin' : undefined} />{' '}
+                        {tr('tv.displayReloadBtn')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn small"
+                        disabled={!online || displayBusyKey !== null}
+                        onClick={() => void handleDisplayPower(pc, 'on')}
+                      >
+                        <Power size={13} /> {tr('tv.displayPowerOnBtn')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn small"
+                        disabled={!online || displayBusyKey !== null}
+                        onClick={() => void handleDisplayPower(pc, 'off')}
+                      >
+                        <PowerOff size={13} /> {tr('tv.displayPowerOffBtn')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn small"
+                        disabled={!online}
+                        onClick={() => void handleDisplayScreenshot(pc)}
+                      >
+                        <Camera size={13} /> {tr('tv.displayScreenshotBtn')}
+                      </button>
+                      {!online && pc.mac && (
+                        <button
+                          type="button"
+                          className="btn small"
+                          disabled={displayBusyKey !== null}
+                          onClick={() => void handleDisplayWake(pc)}
+                        >
+                          <Power size={13} /> {tr('tv.displayWakeBtn')}
+                        </button>
+                      )}
+                      {setPcs && (
+                        <button
+                          type="button"
+                          className="btn small"
+                          onClick={() => requireOwner(tr('tv.unlockHint'), () => setDisplayEditor({ pc, originalId: pc.id }))}
+                          title={tr('tv.displayEditBtn')}
+                        >
+                          <Pencil size={13} /> {tr('tv.displayEditBtn')}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="hint" style={{ marginBottom: 0 }}>
+              {tr('tv.displayAgentsEmpty')}
+            </div>
+          )}
+        </div>
       </section>
 
       {/* TV Visual Enhancements & Bottom Ticker (Task 15) */}
@@ -2851,6 +3137,64 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
       </section>
 
       <SaveBar dirty={dirty} saving={saving} onSave={handleSave} onReset={handleReset} />
+
+      {displayShot && (
+        <Modal
+          wide
+          title={tr('tv.displayScreenshotTitle', { name: displayShot.pc.name || `PC-${displayShot.pc.id}` })}
+          icon={<Camera size={18} color="var(--accent)" />}
+          onClose={() => setDisplayShot(null)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn"
+                disabled={displayShot.loading}
+                onClick={() => void handleDisplayScreenshot(displayShot.pc)}
+              >
+                <RefreshCw size={14} className={displayShot.loading ? 'spin' : undefined} /> {tr('tv.displayReloadBtn')}
+              </button>
+              <span className="spacer" />
+              <button type="button" className="btn primary" onClick={() => setDisplayShot(null)}>
+                {t('common.close')}
+              </button>
+            </>
+          }
+        >
+          {displayShot.loading ? (
+            <div className="hint" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <LoaderCircle size={15} className="spin" /> {tr('tv.displayScreenshotLoading')}
+            </div>
+          ) : displayShot.error ? (
+            <div className="errors">{displayShot.error}</div>
+          ) : displayShot.data ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <img
+                src={`data:image/jpeg;base64,${displayShot.data.jpegBase64}`}
+                alt={displayShot.pc.name || `PC-${displayShot.pc.id}`}
+                style={{ width: '100%', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)' }}
+              />
+              <div className="hint mono">
+                {displayShot.data.width}×{displayShot.data.height} · {fmtDateTime(displayShot.data.takenAt, locale, tr('common.todayTime'))}
+              </div>
+            </div>
+          ) : null}
+        </Modal>
+      )}
+
+      {displayEditor && setPcs && (
+        <PcEditor
+          initial={displayEditor.pc}
+          originalId={displayEditor.originalId}
+          pcs={pcs}
+          zones={allZones}
+          onClose={() => setDisplayEditor(null)}
+          onSaved={(list) => {
+            setPcs(list);
+            setDisplayEditor(null);
+          }}
+        />
+      )}
     </div>
   );
 }

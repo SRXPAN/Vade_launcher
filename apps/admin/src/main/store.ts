@@ -12,6 +12,7 @@ import {
   parseHHMM,
   sanitizeMapLayout,
   sanitizeTimestampIso,
+  sanitizeTvScreenId,
   SEED_PCS,
   validatePc,
   type AppSettings,
@@ -305,12 +306,16 @@ export class AdminStore {
           .map((p) => {
             const note = sanitizeServiceNote(p.serviceNote);
             const reservation = sanitizePcReservation(p.reservation);
+            const role = p.role === 'display' ? 'display' : undefined;
+            const screenId = role === 'display' ? sanitizeTvScreenId(p.screenId) : undefined;
             return {
               ...p,
               id: Number(p.id),
               ip: String(p.ip ?? '').trim(),
               mac: normalizeMac(String(p.mac ?? '')) ?? String(p.mac ?? '').trim().toLowerCase(),
               zone: String(p.zone ?? '').trim() || 'Regular',
+              ...(role ? { role } : {}),
+              ...(screenId ? { screenId } : {}),
               ...(note ? { serviceNote: note } : {}),
               ...(reservation ? { reservation } : {}),
             };
@@ -397,22 +402,28 @@ export class AdminStore {
         : existing?.reservation
           ? sanitizePcReservation(existing.reservation)
           : undefined;
+    const role = input.role === 'display' ? 'display' : undefined;
+    const screenId = role === 'display' ? sanitizeTvScreenId(input.screenId) : undefined;
     const pc: PcRecord = {
       id: Number(input.id),
       ip: String(input.ip ?? '').trim(),
       mac: String(input.mac ?? '').trim(),
-      zone: String(input.zone ?? '').trim() || 'Regular',
+      zone: String(input.zone ?? '').trim() || (role === 'display' ? 'Display' : 'Regular'),
+      ...(role ? { role } : {}),
+      ...(screenId ? { screenId } : {}),
       ...(note ? { serviceNote: note } : {}),
       ...(reservation ? { reservation } : {}),
     };
     if (input.name?.trim()) pc.name = input.name.trim();
-    const o = input.overrides ?? {};
-    const overrides: PcRecord['overrides'] = {};
-    if (o.scheduleEnabled === false) overrides.scheduleEnabled = false;
-    if (o.afterAction) overrides.afterAction = o.afterAction;
-    const ids = cleanIds(o.updateAppIds);
-    if (ids.length) overrides.updateAppIds = ids;
-    if (Object.keys(overrides).length) pc.overrides = overrides;
+    if (role !== 'display') {
+      const o = input.overrides ?? {};
+      const overrides: PcRecord['overrides'] = {};
+      if (o.scheduleEnabled === false) overrides.scheduleEnabled = false;
+      if (o.afterAction) overrides.afterAction = o.afterAction;
+      const ids = cleanIds(o.updateAppIds);
+      if (ids.length) overrides.updateAppIds = ids;
+      if (Object.keys(overrides).length) pc.overrides = overrides;
+    }
 
     const errors = validatePc(pc, this.pcs, originalId);
     if (errors.length) return { ok: false, errors };

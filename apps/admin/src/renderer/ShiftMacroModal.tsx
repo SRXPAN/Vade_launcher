@@ -10,11 +10,13 @@ import {
   ShieldAlert,
   Sparkles,
   Sun,
+  Tv,
   Wrench,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
   evaluateHealth,
+  isDisplayPc,
   isPcScheduled,
   resolveHealthThresholds,
   worstDiskLevel,
@@ -39,19 +41,22 @@ interface Props {
 const WAKE_TIMEOUT_MS = 120_000;
 
 export function ShiftMacroModal({ mode, pcs, runtimes, settings, onClose }: Props) {
+  const gamingPcs = useMemo(() => pcs.filter((p) => !isDisplayPc(p, runtimes[p.id])), [pcs, runtimes]);
+  const displayPcs = useMemo(() => pcs.filter((p) => isDisplayPc(p, runtimes[p.id])), [pcs, runtimes]);
   return mode === 'open' ? (
-    <OpenHallModal pcs={pcs} runtimes={runtimes} settings={settings} onClose={onClose} />
+    <OpenHallModal pcs={gamingPcs} displayPcs={displayPcs} runtimes={runtimes} settings={settings} onClose={onClose} />
   ) : (
-    <CloseHallModal pcs={pcs} runtimes={runtimes} settings={settings} onClose={onClose} />
+    <CloseHallModal pcs={gamingPcs} displayPcs={displayPcs} runtimes={runtimes} settings={settings} onClose={onClose} />
   );
 }
 
 function OpenHallModal({
   pcs,
+  displayPcs,
   runtimes,
   settings,
   onClose,
-}: Omit<Props, 'mode'>) {
+}: Omit<Props, 'mode'> & { displayPcs: PcRecord[] }) {
   const { t } = useI18n();
   const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const toast = useToast();
@@ -68,6 +73,16 @@ function OpenHallModal({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [retryingId, setRetryingId] = useState<number | null>(null);
   const [restoringId, setRestoringId] = useState<number | null>(null);
+  const [tvPowerNote, setTvPowerNote] = useState<string | null>(null);
+
+  const onlineDisplays = useMemo(
+    () => displayPcs.filter((p) => runtimes[p.id]?.link === 'online'),
+    [displayPcs, runtimes],
+  );
+  const offlineDisplays = useMemo(
+    () => displayPcs.filter((p) => runtimes[p.id]?.link !== 'online' && !p.serviceNote?.outOfService),
+    [displayPcs, runtimes],
+  );
 
   const sortedPcs = useMemo(() => [...pcs].sort((a, b) => a.id - b.id), [pcs]);
   const scopedPcs = useMemo(
@@ -157,17 +172,37 @@ function OpenHallModal({
   }, [scopedPcs, runtimes, settings.alerts]);
 
   const startOpening = async () => {
-    if (starting || activePcs.length === 0) return;
-    const wakeIds = toWake.map((p) => p.id);
+    const canRunDisplays = onlineDisplays.length > 0 || offlineDisplays.length > 0;
+    if (starting || (activePcs.length === 0 && !canRunDisplays)) return;
+    const wakeIds = [...toWake.map((p) => p.id), ...offlineDisplays.filter((d) => d.mac).map((d) => d.id)];
     setStarting(true);
     try {
       if (wakeIds.length > 0) {
         await api.runAction('wake', wakeIds);
       }
+      if (onlineDisplays.length > 0) {
+        const tvResults = await Promise.all(
+          onlineDisplays.map(async (d) => {
+            try {
+              return await api.displayPower(d.id, 'on');
+            } catch (e) {
+              return { ok: false, method: 'none' as const, message: errorText(e) };
+            }
+          }),
+        );
+        const okCount = tvResults.filter((r) => r.ok).length;
+        const methods = [...new Set(tvResults.filter((r) => r.ok && r.method).map((r) => r.method!))];
+        const summary = tr('shift.tvPowerOnDone', {
+          ok: okCount,
+          total: onlineDisplays.length,
+          methods: methods.join(', ') || 'monitor',
+        });
+        setTvPowerNote(summary);
+      }
       void api
         .recordAudit(
           'shift.open',
-          (wakeIds.length > 0 ? wakeIds : activePcs.map((p) => p.id)).map(String),
+          (wakeIds.length > 0 ? wakeIds : [...activePcs, ...onlineDisplays].map((p) => p.id)).map(String),
           zone,
         )
         .catch(() => undefined);
@@ -226,7 +261,7 @@ function OpenHallModal({
             <button
               type="button"
               className="btn primary"
-              disabled={starting || activePcs.length === 0}
+              disabled={starting || (activePcs.length === 0 && onlineDisplays.length === 0 && offlineDisplays.length === 0)}
               onClick={() => void startOpening()}
             >
               {starting ? <LoaderCircle size={14} className="spin" /> : <Power size={14} />}
@@ -295,7 +330,29 @@ function OpenHallModal({
         >
           {tr('shift.chipSkippedRepair', { count: skippedRepair.length })}
         </span>
+        {displayPcs.length > 0 && (
+          <span
+            className="result-chip"
+            style={{
+              padding: '4px 10px',
+              borderRadius: 999,
+              background: 'var(--panel-2)',
+              border: '1px solid var(--border)',
+              color: 'var(--text-2)',
+              fontSize: 12,
+            }}
+          >
+            <Tv size={12} /> {tr('shift.tvOpenChip', { online: onlineDisplays.length, offline: offlineDisplays.length })}
+          </span>
+        )}
       </div>
+
+      {tvPowerNote && (
+        <div className="notice" style={{ marginBottom: 12, background: 'var(--ok-soft)', color: 'var(--ok)' }}>
+          <Tv size={16} />
+          <span>{tvPowerNote}</span>
+        </div>
+      )}
 
       {started && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -507,18 +564,24 @@ function OpenHallModal({
 
 function CloseHallModal({
   pcs,
+  displayPcs,
   runtimes,
   settings,
   onClose,
-}: Omit<Props, 'mode'>) {
+}: Omit<Props, 'mode'> & { displayPcs: PcRecord[] }) {
   const { t } = useI18n();
   const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const toast = useToast();
 
   const [cleaning, setCleaning] = useState(false);
   const [results, setResults] = useState<ActionResult[] | null>(null);
+  const [tvPowerOffNote, setTvPowerOffNote] = useState<string | null>(null);
 
   const sortedPcs = useMemo(() => [...pcs].sort((a, b) => a.id - b.id), [pcs]);
+  const onlineDisplays = useMemo(
+    () => displayPcs.filter((p) => runtimes[p.id]?.link === 'online'),
+    [displayPcs, runtimes],
+  );
 
   const { freeOnline, occupied, offline } = useMemo(() => {
     const free: PcRecord[] = [];
@@ -542,19 +605,62 @@ function CloseHallModal({
     [pcs, settings],
   );
 
+  const powerOffDisplays = async (): Promise<string | null> => {
+    if (onlineDisplays.length === 0) return null;
+    const tvResults = await Promise.all(
+      onlineDisplays.map(async (d) => {
+        try {
+          return await api.displayPower(d.id, 'off');
+        } catch (e) {
+          return { ok: false, method: 'none' as const, message: errorText(e) };
+        }
+      }),
+    );
+    const okCount = tvResults.filter((r) => r.ok).length;
+    const methods = [...new Set(tvResults.filter((r) => r.ok && r.method).map((r) => r.method!))];
+    const msg = tr('shift.tvPowerOffDone', {
+      ok: okCount,
+      total: onlineDisplays.length,
+      methods: methods.join(', ') || 'monitor',
+    });
+    setTvPowerOffNote(msg);
+    return msg;
+  };
+
   const runCloseClean = async () => {
-    if (cleaning || freeOnline.length === 0) return;
+    if (cleaning || (freeOnline.length === 0 && onlineDisplays.length === 0)) return;
     const ids = freeOnline.map((p) => p.id);
     setCleaning(true);
     try {
-      const res = await api.runAction('clean-logins', ids);
-      setResults(res);
-      const okCount = res.filter((r) => r.ok).length;
-      const errCount = res.length - okCount;
-      void api
-        .recordAudit('shift.close', ids.map(String), `ok=${okCount}, err=${errCount}`)
-        .catch(() => undefined);
-      toast(errCount === 0 ? 'ok' : okCount > 0 ? 'warn' : 'error', tr('shift.cleanSummary', { ok: okCount, err: errCount }));
+      if (ids.length > 0) {
+        const res = await api.runAction('clean-logins', ids);
+        setResults(res);
+        const okCount = res.filter((r) => r.ok).length;
+        const errCount = res.length - okCount;
+        void api
+          .recordAudit('shift.close', ids.map(String), `ok=${okCount}, err=${errCount}`)
+          .catch(() => undefined);
+        toast(errCount === 0 ? 'ok' : okCount > 0 ? 'warn' : 'error', tr('shift.cleanSummary', { ok: okCount, err: errCount }));
+      }
+      if (onlineDisplays.length > 0) {
+        const tvMsg = await powerOffDisplays();
+        if (tvMsg && ids.length === 0) {
+          toast('ok', tvMsg);
+        }
+      }
+    } catch (e) {
+      toast('error', errorText(e));
+    } finally {
+      setCleaning(false);
+    }
+  };
+
+  const handleTvPowerOffOnly = async () => {
+    if (cleaning || onlineDisplays.length === 0) return;
+    setCleaning(true);
+    try {
+      const msg = await powerOffDisplays();
+      if (msg) toast('ok', msg);
     } catch (e) {
       toast('error', errorText(e));
     } finally {
@@ -576,6 +682,16 @@ function CloseHallModal({
           <button type="button" className="btn" onClick={onClose} disabled={cleaning}>
             {t('common.close')}
           </button>
+          {onlineDisplays.length > 0 && (
+            <button
+              type="button"
+              className="btn"
+              disabled={cleaning}
+              onClick={() => void handleTvPowerOffOnly()}
+            >
+              <Tv size={14} /> {tr('shift.tvPowerOffBtn', { count: onlineDisplays.length })}
+            </button>
+          )}
           <button
             type="button"
             className="btn primary"
@@ -629,7 +745,29 @@ function CloseHallModal({
         >
           {tr('shift.chipOffline', { count: offline.length })}
         </span>
+        {displayPcs.length > 0 && (
+          <span
+            className="result-chip"
+            style={{
+              padding: '4px 10px',
+              borderRadius: 999,
+              background: 'var(--panel-2)',
+              border: '1px solid var(--border)',
+              color: 'var(--text-2)',
+              fontSize: 12,
+            }}
+          >
+            <Tv size={12} /> {tr('shift.tvCloseChip', { count: onlineDisplays.length })}
+          </span>
+        )}
       </div>
+
+      {tvPowerOffNote && (
+        <div className="notice" style={{ marginBottom: 12, background: 'var(--ok-soft)', color: 'var(--ok)' }}>
+          <Tv size={16} />
+          <span>{tvPowerOffNote}</span>
+        </div>
+      )}
 
       {occupied.length > 0 && (
         <div
