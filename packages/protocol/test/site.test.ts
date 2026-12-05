@@ -38,6 +38,8 @@ import {
   worstDiskLevel,
   type AgentStatus,
   type PcRuntime,
+  sanitizeSiteContent,
+  type SiteContent,
 } from '../src/index';
 
 const status = (over: Partial<AgentStatus> = {}): AgentStatus => ({
@@ -325,6 +327,84 @@ describe('public map privacy', () => {
     expect(out.zones[1].name).toBe('');
     for (const z of out.zones) expect(z.color).toMatch(/^#[0-9a-f]{6}$/i);
     expect(JSON.stringify(out)).not.toMatch(/wi-?fi|wlan|has[lł]o|12345678|192\.0\.2|02:00:00/i);
+  });
+});
+
+describe('public site content privacy', () => {
+  // A full SiteContent document: every section and every nested object/array the sanitizer knows.
+  const RICH: SiteContent = {
+    schemaVersion: 1,
+    hours: { mon: '12:00-00:00', fri: '12:00-06:00', exceptions: [{ date: '2026-12-24', hours: '12:00-18:00', note: { pl: 'Wigilia' } }] },
+    zones: [
+      { name: { pl: 'VIP', en: 'VIP' }, price: 12, unit: 'h', featured: true, badge: 'Top', specs: ['RTX 4070'], rates: [{ days: 'Pn-Pt', hours: '12-18', price: 10 }] },
+    ],
+    packages: [{ name: 'Noc', price: 40, unit: 'noc', details: '22-08', hours: '10h', bonus: 'Cola' }],
+    liveStream: { active: true, url: 'https://twitch.tv/vade', autoOffAt: '2026-12-24T23:00', text: 'Live', subtitle: 'CS2' },
+    booking: { url: 'tel:+48515588475', title: 'Book', subtitle: 'Call us' },
+    games: ['CS2', { pl: 'Dota 2' }],
+    highlights: ['144 Hz'],
+    reviews: { rating: 4.9, count: 120, showRatingFrom: 4, url: 'https://g.page/vade', writeUrl: 'https://g.page/vade/review', quotes: [{ author: 'Ola', text: 'Super', stars: 5, lang: 'pl', translated: { en: 'Great' } }] },
+    faq: [{ q: 'Parking?', a: { pl: 'Tak', en: 'Yes' } }],
+    socials: [{ network: 'instagram', url: 'https://instagram.com/vade' }],
+    links: [{ id: 'menu', type: 'link', icon: 'utensils', color: '#ff0000', url: 'https://vade.pl/menu', title: 'Menu', subtitle: 'Bar' }],
+    promoBar: { enabled: true, text: { pl: 'Promo' }, url: 'https://vade.pl/promo', startAt: '2026-12-01T00:00', endAt: '2026-12-31T23:59' },
+  };
+
+  const PRIVATE: Record<string, string> = {
+    ip: '192.0.2.55',
+    ipAddress: '192.0.2.56',
+    mac: '02:00:00:00:00:42',
+    macAddress: '02:00:00:00:00:43',
+    pcName: 'PC-SECRET-07',
+    hostname: 'VADE-PC-SECRET',
+    clubKey: 'TEST-club-key-token',
+    key: 'TEST-club-key-token-2',
+    token: 'TEST-admin-token',
+    adminToken: 'TEST-admin-token-2',
+    authorization: 'Bearer TEST-bearer-token',
+    password: 'TEST-password-token',
+    wifiPassword: 'TEST-wifi-token',
+    agentPort: '7420',
+  };
+
+  /** Adds every private field to every object in the document (top level, sections, array items, localized maps). */
+  function inject(v: unknown): unknown {
+    if (Array.isArray(v)) return [...v.map(inject), { ...PRIVATE }];
+    if (v && typeof v === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, x] of Object.entries(v)) out[k] = inject(x);
+      return { ...out, ...PRIVATE, pcs: [{ id: 1, ...PRIVATE }], logs: ['TEST-log-line ' + PRIVATE.ip] };
+    }
+    return v;
+  }
+
+  it('IP / MAC / PC name / club key / token-like fields injected anywhere never pass sanitizeSiteContent', () => {
+    const clean = sanitizeSiteContent(RICH);
+    expect(clean).not.toBeNull();
+    const dirty = sanitizeSiteContent(inject(RICH));
+    // Injected fields change nothing: the output equals the clean document
+    expect(dirty).toEqual(clean);
+
+    const text = JSON.stringify(dirty);
+    for (const value of Object.values(PRIVATE)) expect(text, value).not.toContain(value);
+    for (const leak of ['192.0.2.', '02:00:00:00:00', 'TEST-', 'PC-SECRET', 'Bearer']) expect(text, leak).not.toContain(leak);
+    const keys = new Set<string>();
+    const walk = (v: unknown): void => {
+      if (Array.isArray(v)) v.forEach(walk);
+      else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) (keys.add(k), walk(x));
+    };
+    walk(dirty);
+    for (const key of [...Object.keys(PRIVATE), 'pcs', 'logs']) expect(keys.has(key), key).toBe(false);
+  });
+
+  it('every section of the rich fixture survives (the privacy test really covers all of them)', () => {
+    const clean = sanitizeSiteContent(RICH)!;
+    for (const key of ['hours', 'zones', 'packages', 'liveStream', 'booking', 'games', 'highlights', 'reviews', 'faq', 'socials', 'links', 'promoBar'] as const) {
+      expect(clean[key], key).toBeTruthy();
+    }
+    expect(clean.zones?.[0].rates).toHaveLength(1);
+    expect(clean.reviews?.quotes).toHaveLength(1);
+    expect(clean.links).toHaveLength(1);
   });
 });
 
