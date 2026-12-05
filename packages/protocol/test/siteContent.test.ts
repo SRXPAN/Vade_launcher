@@ -5,7 +5,9 @@ import {
   ALLOWED_CONTENT_KEYS,
   cleanVersionNote,
   defaultSiteContent,
+  deriveMapLayoutUrl,
   deriveSiteContentRollbackUrl,
+  deriveTvConfigUrl,
   deriveSiteContentUrl,
   deriveSiteContentVersionsUrl,
   deriveSiteDefaultContentUrl,
@@ -17,6 +19,7 @@ import {
   SITE_CONTENT_SCHEMA_VERSION,
   validateSiteContentPayload,
 } from '../src/index';
+import { deriveSiteEndpointUrl } from '../src/siteUrl';
 
 describe('siteContent protocol & sanitizer', () => {
   it('exposes expected constants and defaultSiteContent()', () => {
@@ -326,5 +329,31 @@ describe('siteContent protocol & sanitizer', () => {
 
     expect(deriveSiteContentUrl('')).toBeNull();
     expect(deriveSiteDefaultContentUrl('not-a-url')).toBeNull();
+  });
+
+  it('derives tv-config and map-layout from the same site base path as site-content (intended since task 09)', () => {
+    // Everything from the /api segment on is replaced; a URL without /api is the site base (sub-path hosting).
+    const cases: Array<[string, string]> = [
+      ['https://vade-cyberclub.pages.dev/api/club-status', 'https://vade-cyberclub.pages.dev'],
+      ['https://vade-cyberclub.pages.dev/api/club-status/', 'https://vade-cyberclub.pages.dev'],
+      ['https://vade.pl', 'https://vade.pl'],
+      ['https://vade.pl/', 'https://vade.pl'],
+      ['https://host.example/vade/api/club-status?x=1#h', 'https://host.example/vade'],
+      ['https://host.example/vade/api/club-status/', 'https://host.example/vade'],
+      ['https://host.example/vade', 'https://host.example/vade'],
+      ['https://host.example/vade/', 'https://host.example/vade'],
+      ['http://localhost:8788/api/status', 'http://localhost:8788'],
+    ];
+    for (const [siteUrl, base] of cases) {
+      expect(deriveTvConfigUrl(siteUrl), siteUrl).toBe(`${base}/api/tv-config`);
+      expect(deriveMapLayoutUrl(siteUrl), siteUrl).toBe(`${base}/api/map-layout`);
+      expect(deriveSiteContentUrl(siteUrl), siteUrl).toBe(`${base}/api/site-content`);
+      expect(deriveSiteDefaultContentUrl(siteUrl), siteUrl).toBe(`${base}/content.default.json`);
+    }
+    expect(deriveSiteEndpointUrl('https://vade.pl/api/club-status', 'api/tv-config')).toBe('https://vade.pl/api/tv-config');
+    for (const bad of ['', '   ', 'not-a-url', 'ftp://vade.pl/api/club-status', 'javascript:alert(1)']) {
+      expect(deriveTvConfigUrl(bad), bad).toBeNull();
+      expect(deriveMapLayoutUrl(bad), bad).toBeNull();
+    }
   });
 });
