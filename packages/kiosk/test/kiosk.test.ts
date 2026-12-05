@@ -529,4 +529,197 @@ describe('@vade/kiosk config & dual status parsing (R3)', () => {
       height: 2160,
     });
   });
+
+  it('renders all 7 modular scenes without inline style= and switches scenes live without page reload', async () => {
+    const nightSceneNode = makeMockElement('night-scene');
+    const stageEl = {
+      ...makeMockElement('tvSceneStage'),
+      querySelector(sel: string) {
+        if (sel === '.tv-scene--night' && this.innerHTML.includes('tv-scene--night')) return nightSceneNode;
+        if (sel === 'iframe.tv-stream__frame' && this.innerHTML.includes('tv-stream__frame')) return makeMockElement('iframe');
+        return null;
+      },
+    };
+    const rootEl = makeMockElement('tvRoot');
+    const elements: Record<string, unknown> = {
+      tvRoot: rootEl,
+      tvSceneStage: stageEl,
+      tvLogo: makeMockElement('tvLogo'),
+      tvBrand: makeMockElement('tvBrand'),
+      tvTitle: makeMockElement('tvTitle'),
+      tvZones: makeMockElement('tvZones'),
+      tvMap: makeMockElement('tvMap'),
+      tvLegend: makeMockElement('tvLegend'),
+      tvClock: makeMockElement('tvClock'),
+      tvReconnect: makeMockElement('tvReconnect'),
+      tvReconnectText: makeMockElement('tvReconnectText'),
+      tvUpdated: makeMockElement('tvUpdated'),
+      tvRight: makeMockElement('tvRight'),
+      tvBanners: makeMockElement('tvBanners'),
+      tvQrRow: makeMockElement('tvQrRow'),
+    };
+
+    const sseHandlers = new Map<string, Array<(ev: { data: string }) => void>>();
+    let reloaded = false;
+    class SceneEventSource {
+      static CLOSED = 2;
+      readyState = 1;
+      addEventListener(name: string, fn: (ev: { data: string }) => void) {
+        const list = sseHandlers.get(name) ?? [];
+        list.push(fn);
+        sseHandlers.set(name, list);
+      }
+      close() {}
+    }
+
+    const cfgBase = {
+      schemaVersion: 3,
+      updatedAt: 100,
+      lang: 'uk',
+      defaultSlideDurationSec: 8,
+      slides: [
+        { id: 's-day', enabled: true, imageDataUrl: PNG_DATA_URL, mode: 'with_text', title: 'Day Banner' },
+        { id: 's-night', enabled: true, imageDataUrl: '/media/0123456789abcdef01234567.mp4', mode: 'image_only', tags: ['night'] },
+      ],
+      qrCards: [],
+      scenes: [
+        { id: 'main', name: 'Main', type: 'map_promo' },
+        { id: 'map', name: 'Full Map', type: 'map_only' },
+        { id: 'promo', name: 'Full Promo', type: 'promo_full', options: { showClock: true } },
+        { id: 'price', name: 'Prices', type: 'prices', options: { showPackages: true } },
+        { id: 'live', name: 'Stream', type: 'stream', options: { streamUrl: 'https://www.twitch.tv/vade_club', muted: true } },
+        { id: 'notice', name: 'Notice', type: 'announcement', options: { title: 'Tournament!', body: 'Starts at 18:00', severity: 'urgent' } },
+        { id: 'night', name: 'Night', type: 'night', options: { dimOpacity: 0.7, slideTag: 'night' } },
+      ],
+      screens: [{ id: 'tv-1', name: 'Lobby', sceneId: 'main' }],
+    };
+
+    const sandbox: Record<string, unknown> = {
+      console,
+      AbortController,
+      URL,
+      URLSearchParams,
+      Intl,
+      JSON,
+      Math,
+      Date,
+      Set,
+      Map,
+      Array,
+      Object,
+      String,
+      Number,
+      Boolean,
+      RegExp,
+      encodeURIComponent,
+      EventSource: SceneEventSource,
+      setTimeout,
+      clearTimeout,
+      setInterval: () => 1,
+      fetch: async (url: string) => {
+        if (url === '/api/status') {
+          return {
+            ok: true,
+            json: async () => ({
+              updated: '2026-12-05T14:00:00.000Z',
+              pcs: [
+                { id: 1, name: 'PC-1', zone: 'Standard', pos: { x: 1, y: 1 }, state: 'free' },
+                { id: 18, name: 'PC-18', zone: 'Streamer', pos: { x: 2, y: 1 }, state: 'busy' },
+              ],
+            }),
+          };
+        }
+        if (url === '/api/site-content') {
+          return {
+            ok: true,
+            json: async () => ({
+              zones: [
+                {
+                  name: { uk: 'Стандарт' },
+                  rates: [
+                    { days: { uk: 'Пн – Чт' }, price: 7 },
+                    { days: { uk: 'Пт – Нд' }, price: 10 },
+                  ],
+                  specs: ['RTX 5070'],
+                },
+              ],
+              packages: [{ name: { uk: 'Нічний' }, price: 55, bonus: { uk: '+ Monster' } }],
+              liveStream: { active: false, url: '' },
+            }),
+          };
+        }
+        return { ok: true, json: async () => cfgBase };
+      },
+      location: {
+        search: '?screen=tv-1',
+        hostname: '192.168.1.10',
+        reload: () => {
+          reloaded = true;
+        },
+      },
+      navigator: { userAgent: 'KioskSceneTest' },
+      document: {
+        documentElement: makeMockElement('html'),
+        title: '',
+        hidden: false,
+        getElementById: (id: string) => elements[id] ?? null,
+        addEventListener() {},
+      },
+      VADE_KIOSK_CONFIG: { mode: 'lan' },
+    };
+    sandbox.window = sandbox;
+
+    const tvJs = fs.readFileSync(path.join(kioskDistDir, 'tv.js'), 'utf8');
+    vm.runInNewContext(tvJs, sandbox, { filename: 'tv.js' });
+    await new Promise((r) => setTimeout(r, 35));
+
+    // Initial scene is map_promo (#tvRoot visible, #tvSceneStage hidden)
+    expect(rootEl.hidden).toBe(false);
+    expect(stageEl.hidden).toBe(true);
+
+    const pushScene = (sceneId: string) => {
+      const next = { ...cfgBase, screens: [{ id: 'tv-1', name: 'Lobby', sceneId }] };
+      for (const fn of sseHandlers.get('config') ?? []) fn({ data: JSON.stringify(next) });
+    };
+
+    // Switch seamlessly across all 6 new scenes without location.reload()
+    pushScene('map');
+    expect(rootEl.hidden).toBe(true);
+    expect(stageEl.hidden).toBe(false);
+    expect(stageEl.innerHTML).toContain('tv-scene--map-only');
+    expect(stageEl.innerHTML).toContain('tv-maponly-card');
+    expect(stageEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
+
+    pushScene('promo');
+    expect(stageEl.innerHTML).toContain('tv-scene--promo-full');
+    expect(stageEl.innerHTML).toContain('Day Banner');
+    expect(stageEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
+
+    pushScene('price');
+    expect(stageEl.innerHTML).toContain('tv-scene--prices');
+    expect(stageEl.innerHTML).toContain('Зараз діє:');
+    expect(stageEl.innerHTML).toContain('Нічний');
+    expect(stageEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
+
+    pushScene('live');
+    expect(stageEl.innerHTML).toContain('tv-scene--stream');
+    expect(stageEl.innerHTML).toContain('https://player.twitch.tv/?channel=vade_club');
+    expect(stageEl.innerHTML).toContain('parent=192.168.1.10');
+    expect(stageEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
+
+    pushScene('notice');
+    expect(stageEl.innerHTML).toContain('tv-scene--announcement');
+    expect(stageEl.innerHTML).toContain('Tournament!');
+    expect(stageEl.innerHTML).toContain('Starts at 18:00');
+    expect(stageEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
+
+    pushScene('night');
+    expect(stageEl.innerHTML).toContain('tv-scene--night');
+    expect(stageEl.innerHTML).toContain('/media/0123456789abcdef01234567.mp4');
+    expect(stageEl.innerHTML).not.toContain(PNG_DATA_URL);
+    expect(nightSceneNode.styleProps.get('--night-dim')).toBe('0.7');
+    expect(stageEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
+
+    expect(reloaded).toBe(false);
+  });
 });

@@ -1,0 +1,83 @@
+import { esc } from '../i18n';
+import { computeZoneGroups, resolveClubStreamEmbedUrl } from './mediaHelpers';
+import type { KioskRenderState, KioskSceneModule } from './types';
+
+export function createStreamScene(): KioskSceneModule {
+  let renderedEmbedUrl = '';
+
+  const buildHudHtml = (state: KioskRenderState) => {
+    const hasPcs = Boolean(state.status && Array.isArray(state.status.pcs) && state.status.pcs.length);
+    const groups = computeZoneGroups(state.status, state.mapRenderer, state.i18n);
+    const pills = groups
+      .map((g) => {
+        const val = hasPcs ? `${esc(g.free)}/${esc(g.total)}` : `—/${esc(g.total)}`;
+        return `<span class="tv-zpill${g.stream ? ' tv-zpill--stream' : ''}${hasPcs && g.free > 0 ? ' is-avail' : ''}"><b>${esc(g.label)}:</b> <span>${val}</span></span>`;
+      })
+      .join('');
+    return `
+      <div class="tv-stream__hud-left">
+        <span class="tv-stream__live-badge">LIVE</span>
+        <span class="tv-stream__hud-title">${esc(state.scene.name || state.i18n.ui('availability.scenes.liveStreamTitle'))}</span>
+      </div>
+      <div class="tv-stream__hud-zones">${pills}</div>
+      <div class="tv-clock tv-clock--sm">${esc(state.i18n.formatClubTime(state.now))}</div>`;
+  };
+
+  return {
+    type: 'stream',
+
+    render(state: KioskRenderState) {
+      const stage = document.getElementById('tvSceneStage');
+      if (!stage) return;
+
+      const rawUrl = (state.scene.options?.streamUrl || state.siteContent?.liveStream?.url || '').trim();
+      const parentHost = (typeof location !== 'undefined' && location.hostname) ? location.hostname : 'localhost';
+      const muted = state.scene.options?.muted !== false;
+      const embed = resolveClubStreamEmbedUrl(rawUrl, parentHost, muted);
+      const nextUrl = embed ? embed.embedUrl : '';
+
+      // Avoid tearing down a live stream iframe when only status/clock updates
+      if (nextUrl && nextUrl === renderedEmbedUrl && stage.querySelector('iframe.tv-stream__frame')) {
+        const hudEl = stage.querySelector('#tvStreamHud');
+        if (hudEl) hudEl.innerHTML = buildHudHtml(state);
+        return;
+      }
+
+      renderedEmbedUrl = nextUrl;
+      const site = state.siteCfg.site ?? {};
+
+      if (embed) {
+        stage.innerHTML = `
+          <div class="tv-scene tv-scene--stream">
+            <div class="tv-stream__viewport">
+              <iframe
+                class="tv-stream__frame"
+                src="${esc(embed.embedUrl)}"
+                title="${esc(state.scene.name || 'Live Stream')}"
+                allow="autoplay; fullscreen; picture-in-picture"
+                allowfullscreen
+                referrerpolicy="strict-origin-when-cross-origin"
+              ></iframe>
+              <div class="tv-stream__hud" id="tvStreamHud">${buildHudHtml(state)}</div>
+            </div>
+          </div>`;
+      } else {
+        stage.innerHTML = `
+          <div class="tv-scene tv-scene--stream">
+            <div class="tv-stream__empty">
+              <img class="tv-brand__logo" src="${esc(site.logo || 'assets/logo.svg')}" alt="" width="72" height="72">
+              <h2 class="tv-stream__empty-title">${esc(state.i18n.ui('availability.scenes.liveStreamTitle'))}</h2>
+              <p class="tv-stream__empty-desc">${esc(state.i18n.ui('availability.scenes.noActiveStream'))}</p>
+            </div>
+            <div class="tv-stream__hud" id="tvStreamHud">${buildHudHtml(state)}</div>
+          </div>`;
+      }
+    },
+
+    destroy() {
+      renderedEmbedUrl = '';
+      const stage = document.getElementById('tvSceneStage');
+      if (stage) stage.innerHTML = '';
+    },
+  };
+}

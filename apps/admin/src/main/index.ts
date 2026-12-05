@@ -142,6 +142,7 @@ function start(): void {
     getPcs: () => store.pcs,
     getRuntime: (id) => hub.runtime(id),
     getMapLayout: () => store.mapLayout,
+    getSiteContent: () => siteContentStore.get(),
     getLocalIps: () => localIpv4().map((x) => x.ip),
   });
   const backupStore = {
@@ -165,7 +166,10 @@ function start(): void {
       tvStore.reloadFromDisk();
       void tvServer.reconfigure();
     },
-    siteContentReloadFromDisk: () => siteContentStore.reloadFromDisk(),
+    siteContentReloadFromDisk: () => {
+      siteContentStore.reloadFromDisk();
+      tvServer.notifyContent();
+    },
   };
   const autoBackup = new AutoBackupScheduler(backupStore, app.getVersion(), (iso) => {
     store.setLastAutoBackupAt(iso);
@@ -400,11 +404,14 @@ function start(): void {
     role.requireOwner('site.content');
     const saved = siteContentStore.save(content);
     siteContentPublisher.markLocalChanged();
+    tvServer.notifyContent();
     return saved;
   });
-  ipcMain.handle(IPC.siteContentPull, () => {
+  ipcMain.handle(IPC.siteContentPull, async () => {
     role.requireOwner('site.content');
-    return siteContentPublisher.pull();
+    const res = await siteContentPublisher.pull();
+    if (res.ok) tvServer.notifyContent();
+    return res;
   });
   ipcMain.handle(IPC.siteContentPublish, (_e, note?: string) => {
     role.requireOwner('site.content');
@@ -414,9 +421,11 @@ function start(): void {
     role.requireOwner('site.content');
     return siteContentPublisher.listVersions();
   });
-  ipcMain.handle(IPC.siteContentRollback, (_e, id: number) => {
+  ipcMain.handle(IPC.siteContentRollback, async (_e, id: number) => {
     role.requireOwner('site.content');
-    return siteContentPublisher.rollback(Number(id));
+    const res = await siteContentPublisher.rollback(Number(id));
+    if (res.ok) tvServer.notifyContent();
+    return res;
   });
   ipcMain.handle(IPC.siteContentCheckRemote, () => siteContentPublisher.checkRemote());
   ipcMain.handle(IPC.siteContentStatus, () => siteContentPublisher.status());
@@ -739,12 +748,14 @@ function start(): void {
   });
   ipcMain.handle(IPC.tvPublishStatus, () => tvPublisher.status());
   ipcMain.handle(IPC.tvCheckRemote, () => tvPublisher.checkRemote());
-  ipcMain.handle(IPC.tvOpenPreview, async () => {
+  ipcMain.handle(IPC.tvOpenPreview, async (_e, sceneId?: string) => {
     const st = tvServer.status();
     if (!st.running) {
       return { ok: false, error: st.error || 'Локальний TV-сервер вимкнено або не запущений' };
     }
-    const url = st.urls[0] ?? `http://127.0.0.1:${st.port}/`;
+    const base = st.urls[0] ?? `http://127.0.0.1:${st.port}/`;
+    const cleanScene = typeof sceneId === 'string' && /^[a-zA-Z0-9_-]{1,32}$/.test(sceneId.trim()) ? sceneId.trim() : '';
+    const url = cleanScene ? `${base}${base.endsWith('/') ? '' : '/'}?scene=${encodeURIComponent(cleanScene)}` : base;
     await shell.openExternal(url);
     return { ok: true, url };
   });

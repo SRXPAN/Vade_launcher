@@ -1,15 +1,17 @@
 import {
   KIOSK_VERSION,
   resolveKioskConfig,
+  resolvePreviewSceneId,
   resolveScreenId,
   type KioskWindow,
+  type SiteContentPayload,
   type StatusPayload,
   type TvConfigPayload,
-  type TvQrCardPayload,
-  type TvSlidePayload,
+  type TvSceneType,
 } from './config';
-import { createI18n, esc } from './i18n';
+import { createI18n } from './i18n';
 import { createMapRenderer, type MapLabels } from './mapRenderer';
+import { createSceneModules, resolveActiveScene } from './scenes';
 
 (() => {
   'use strict';
@@ -21,20 +23,10 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
 
   const site = siteCfg.site ?? {};
   const screenId = resolveScreenId(location.search);
+  const previewSceneId = resolvePreviewSceneId(location.search);
   const i18n = createI18n(siteCfg, location.search);
   const mapRenderer = createMapRenderer(kioskCfg.layoutUrl, win.VADE_CLUB_MAP);
-
-  const SAFE_RASTER_DATA_RE = /^data:image\/(?:webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/i;
-  const SAFE_LAN_DATA_RE = /^data:image\/(?:webp|jpeg|jpg|png|svg\+xml);base64,[A-Za-z0-9+/=]+$/i;
-  const SAFE_RASTER_LOCAL_RE = /^\/tv-assets\/[a-f0-9]{16}\.(?:webp|jpg|jpeg|png)$/i;
-  const SAFE_LAN_LOCAL_RE = /^\/tv-assets\/[a-f0-9]{16}\.(?:webp|jpg|jpeg|png|svg)$/i;
-  const SAFE_MEDIA_RE = /^\/media\/[a-f0-9]{16,64}\.(?:webp|jpg|png|mp4|webm)$/i;
-  const SAFE_MEDIA_IMG_RE = /^\/media\/[a-f0-9]{16,64}\.(?:webp|jpg|png)$/i;
-  const SAFE_BG_LOCAL_ASSET_RE =
-    /^(?:\/tv-assets\/[a-f0-9]{16}|\/media\/[a-f0-9]{16,64}|(?:\.?\/)?assets\/[a-zA-Z0-9._/-]+)\.(?:webp|jpg|jpeg|png)$/i;
-  const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-  const INVISIBLE_OR_SPACE_RE =
-    /[\s\u0000-\u0020\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+  const sceneModules = createSceneModules();
 
   const theme = siteCfg.theme ?? {};
   const rootStyle = document.documentElement.style;
@@ -43,27 +35,41 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
   if (theme.accent2) rootStyle.setProperty('--accent-2', theme.accent2);
 
   const rootEl = document.getElementById('tvRoot');
-  const logoEl = document.getElementById('tvLogo') as HTMLImageElement | null;
-  const brandEl = document.getElementById('tvBrand');
-  const titleEl = document.getElementById('tvTitle');
-  const zonesEl = document.getElementById('tvZones');
-  const mapEl = document.getElementById('tvMap');
-  const legendEl = document.getElementById('tvLegend');
-  const clockEl = document.getElementById('tvClock');
+  const stageEl = document.getElementById('tvSceneStage');
   const reconnectEl = document.getElementById('tvReconnect');
   const reconnectTextEl = document.getElementById('tvReconnectText');
-  const updatedEl = document.getElementById('tvUpdated');
-  const rightEl = document.getElementById('tvRight');
-  const bannersEl = document.getElementById('tvBanners');
-  const qrRowEl = document.getElementById('tvQrRow');
   const identifyEl = document.getElementById('tvIdentify');
   const identifyIdEl = document.getElementById('tvIdentifyId');
   const identifyMetaEl = document.getElementById('tvIdentifyMeta');
 
   let mapLabels: MapLabels = {};
   let lastData: StatusPayload | null = null;
-  let lastTvConfig: TvConfigPayload | null = null;
+  let lastTvConfig: TvConfigPayload = {
+    schemaVersion: 3,
+    updatedAt: 0,
+    slides: [],
+    qrCards: [],
+    scenes: [{ id: 'map_promo', name: 'Map + Promo', type: 'map_promo' }],
+    screens: [],
+  };
+  let lastSiteContent: SiteContentPayload | null = null;
+  let activeSceneType: TvSceneType | null = null;
   let identifyTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function applyStaticLocaleTexts(): void {
+    document.documentElement.lang = i18n.getLang();
+    if (reconnectTextEl) reconnectTextEl.textContent = i18n.ui('availability.tv.reconnecting');
+    document.title = `${site.fullName || site.name || 'VADE'} — ${i18n.ui('availability.tv.title')}`;
+
+    mapLabels = {
+      entrance: i18n.ui('availability.map.entrance'),
+      admin: i18n.ui('availability.map.admin'),
+      wc: i18n.ui('availability.map.wc'),
+      regular: i18n.ui('availability.map.regular'),
+      stream: i18n.ui('availability.map.stream'),
+      mapAria: i18n.ui('availability.map.label'),
+    };
+  }
 
   function getScreenDimensions(): { width: number; height: number } {
     const scr = (win as unknown as { screen?: { width?: number; height?: number } }).screen;
@@ -83,7 +89,7 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
     if (identifyMetaEl) {
       const configuredName =
         explicitName.trim() ||
-        (Array.isArray(lastTvConfig?.screens)
+        (Array.isArray(lastTvConfig.screens)
           ? lastTvConfig.screens.find((s) => s && s.id === screenId)?.name || ''
           : '');
       const { width, height } = getScreenDimensions();
@@ -98,317 +104,42 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
     }, ms);
   }
 
-  function applyStaticLocaleTexts(): void {
-    document.documentElement.lang = i18n.getLang();
-    if (logoEl && site.logo) logoEl.src = site.logo;
-    if (brandEl) brandEl.textContent = site.name || 'VADE';
-    if (titleEl) titleEl.textContent = i18n.ui('availability.tv.title');
-    if (reconnectTextEl) reconnectTextEl.textContent = i18n.ui('availability.tv.reconnecting');
-    document.title = `${site.fullName || site.name || 'VADE'} — ${i18n.ui('availability.tv.title')}`;
-
-    if (legendEl) {
-      legendEl.innerHTML = [
-        { cls: 'free', label: i18n.ui('availability.state.free') },
-        { cls: 'busy', label: i18n.ui('availability.state.busy') },
-        { cls: 'maint', label: i18n.ui('availability.state.maintenance') },
-        { cls: 'off', label: i18n.ui('availability.state.offline') },
-      ]
-        .map(
-          (item) =>
-            `<span class="tv-key tv-key--${item.cls}"><i aria-hidden="true"></i><span>${esc(item.label)}</span></span>`,
-        )
-        .join('');
-    }
-
-    mapLabels = {
-      entrance: i18n.ui('availability.map.entrance'),
-      admin: i18n.ui('availability.map.admin'),
-      wc: i18n.ui('availability.map.wc'),
-      regular: i18n.ui('availability.map.regular'),
-      stream: i18n.ui('availability.map.stream'),
-      mapAria: i18n.ui('availability.map.label'),
-    };
+  function triggerEnterTransition(el: HTMLElement | null): void {
+    if (!el || !el.classList) return;
+    el.classList.remove('tv-scene-enter');
+    void (el as unknown as { offsetWidth?: number }).offsetWidth;
+    el.classList.add('tv-scene-enter');
   }
 
-  function updateClock(): void {
-    if (clockEl) clockEl.textContent = i18n.formatClubTime(new Date());
-  }
+  function renderCurrentScene(): void {
+    const scene = resolveActiveScene(lastTvConfig, screenId, previewSceneId);
+    const mod = sceneModules[scene.type] || sceneModules.map_promo;
 
-  function parseUpdatedDate(updated: unknown): Date | null {
-    if (typeof updated === 'number' && Number.isFinite(updated) && updated > 0) {
-      return new Date(updated > 1e11 ? updated : updated * 1000);
-    }
-    if (typeof updated === 'string' && updated.trim()) {
-      const ms = Date.parse(updated);
-      if (!Number.isNaN(ms)) return new Date(ms);
-    }
-    return null;
-  }
-
-  function renderZones(data: StatusPayload | null): void {
-    if (!zonesEl) return;
-    if (!data || !Array.isArray(data.pcs) || !data.pcs.length) {
-      zonesEl.innerHTML = [
-        { key: 'Standard', total: 20, stream: false },
-        { key: 'Streamer', total: 2, stream: true },
-      ]
-        .map(
-          (z) =>
-            `<span class="tv-zpill${z.stream ? ' tv-zpill--stream' : ''}"><b>${esc(i18n.zoneTitle(z.key))}:</b> <span>—/${z.total}</span></span>`,
-        )
-        .join('');
-      return;
-    }
-
-    const groups: Array<{ key: string; free: number; total: number }> = [];
-    for (const raw of data.pcs) {
-      const state = mapRenderer.normState(raw.state);
-      const key = raw.zone || '';
-      let group = groups.find((g) => g.key === key);
-      if (!group) {
-        group = { key, free: 0, total: 0 };
-        groups.push(group);
+    if (activeSceneType !== mod.type) {
+      if (activeSceneType) {
+        sceneModules[activeSceneType]?.destroy?.();
       }
-      group.total += 1;
-      if (state === 'free') group.free += 1;
+      activeSceneType = mod.type;
+      const isDefaultLayout = mod.type === 'map_promo';
+      if (rootEl) rootEl.hidden = !isDefaultLayout;
+      if (stageEl) stageEl.hidden = isDefaultLayout;
+      triggerEnterTransition(isDefaultLayout ? rootEl : stageEl);
     }
 
-    zonesEl.innerHTML = groups
-      .map((g) => {
-        const isStream = /stream/i.test(g.key);
-        const label = i18n.zoneTitle(g.key) || i18n.ui('availability.otherZone');
-        return `<span class="tv-zpill${isStream ? ' tv-zpill--stream' : ''}${g.free > 0 ? ' is-avail' : ''}"><b>${esc(label)}:</b> <span>${esc(g.free)}/${esc(g.total)}</span></span>`;
-      })
-      .join('');
-  }
-
-  function renderMap(data: StatusPayload | null): void {
-    if (!mapEl) return;
-    const byNum = data ? mapRenderer.indexPcs(data.pcs) : new Map();
-    mapEl.innerHTML = mapRenderer.renderSvg(byNum, {
-      interactive: false,
-      svgClass: 'tv-map__svg',
-      labels: mapLabels,
+    mod.render({
+      scene,
+      screenId,
+      cfg: lastTvConfig,
+      status: lastData,
+      siteContent: lastSiteContent,
+      now: new Date(),
+      kioskCfg,
+      siteCfg,
+      i18n,
+      mapRenderer,
+      mapLabels,
+      qrApi: QR,
     });
-  }
-
-  function renderUpdated(data: StatusPayload | null): void {
-    if (!updatedEl) return;
-    const updatedDate = data ? parseUpdatedDate(data.updated) : null;
-    if (!updatedDate) {
-      updatedEl.textContent = i18n.ui('availability.tv.loading');
-      return;
-    }
-    updatedEl.textContent = i18n.ui('availability.updated', { time: i18n.formatClubTime(updatedDate) });
-  }
-
-  function renderLeftAll(data: StatusPayload | null): void {
-    renderZones(data);
-    renderMap(data);
-    renderUpdated(data);
-  }
-
-  mapRenderer.onLayoutChange(() => renderMap(lastData));
-
-  let lastConfigSig = '';
-  let slideTimer: ReturnType<typeof setTimeout> | null = null;
-  let activeSlides: TvSlidePayload[] = [];
-  let activeDefaultSec = 8;
-  let currentSlideIdx = 0;
-
-  function safeImgSrc(src: unknown): string {
-    if (typeof src !== 'string') return '';
-    const trimmed = src.trim();
-    if (kioskCfg.mode === 'lan') {
-      return SAFE_LAN_DATA_RE.test(trimmed) || SAFE_LAN_LOCAL_RE.test(trimmed) || SAFE_MEDIA_RE.test(trimmed)
-        ? trimmed
-        : '';
-    }
-    return SAFE_RASTER_DATA_RE.test(trimmed) || SAFE_RASTER_LOCAL_RE.test(trimmed) || SAFE_MEDIA_RE.test(trimmed)
-      ? trimmed
-      : '';
-  }
-
-  // Card backgrounds only accept raster PNG/JPEG/WebP data URIs or local/R2 raster assets (never SVG or video)
-  function safeCardBgSrc(src: unknown): string {
-    if (typeof src !== 'string') return '';
-    const trimmed = src.trim();
-    if (!trimmed || trimmed.includes('..')) return '';
-    return SAFE_RASTER_DATA_RE.test(trimmed) || SAFE_BG_LOCAL_ASSET_RE.test(trimmed) || SAFE_MEDIA_IMG_RE.test(trimmed)
-      ? trimmed
-      : '';
-  }
-
-  function isWifiQrText(v: unknown): boolean {
-    return typeof v === 'string' && /^WIFI:/i.test(v.replace(INVISIBLE_OR_SPACE_RE, ''));
-  }
-
-  function showSlideAt(idx: number): void {
-    if (slideTimer !== null) {
-      clearTimeout(slideTimer);
-      slideTimer = null;
-    }
-    if (!bannersEl || !activeSlides.length) return;
-    currentSlideIdx = ((idx % activeSlides.length) + activeSlides.length) % activeSlides.length;
-
-    const slideNodes = bannersEl.querySelectorAll('.tv-slide');
-    slideNodes.forEach((el, i) => el.classList.toggle('is-active', i === currentSlideIdx));
-    const dotNodes = bannersEl.querySelectorAll('.tv-slide__dot');
-    dotNodes.forEach((el, i) => el.classList.toggle('is-active', i === currentSlideIdx));
-
-    const current = activeSlides[currentSlideIdx];
-    const sec = Math.min(30, Math.max(5, Number(current?.durationSec) || activeDefaultSec));
-    const bar = bannersEl.querySelector('.tv-slide__bar') as HTMLElement | null;
-    if (bar) {
-      bar.style.transition = 'none';
-      bar.style.width = '0%';
-      void bar.offsetWidth;
-      if (activeSlides.length > 1) {
-        bar.style.transition = `width ${sec}s linear`;
-        bar.style.width = '100%';
-      } else {
-        bar.style.width = '100%';
-      }
-    }
-    if (activeSlides.length > 1) {
-      slideTimer = setTimeout(() => showSlideAt(currentSlideIdx + 1), sec * 1000);
-    }
-  }
-
-  function resolveQrSrc(card: TvQrCardPayload): string {
-    if (card.qrSource === 'upload') {
-      return safeImgSrc(card.qrImageDataUrl);
-    }
-    if (card.qrText) {
-      if (QR && typeof QR.toDataUrl === 'function') {
-        try {
-          return QR.toDataUrl(String(card.qrText));
-        } catch {
-          return '';
-        }
-      }
-      if (kioskCfg.mode === 'lan') {
-        return `${kioskCfg.qrUrl}?text=${encodeURIComponent(String(card.qrText))}`;
-      }
-    }
-    return '';
-  }
-
-  function renderTvRight(cfg: TvConfigPayload): void {
-    if (!rootEl || !rightEl || !bannersEl || !qrRowEl) return;
-    if (slideTimer !== null) {
-      clearTimeout(slideTimer);
-      slideTimer = null;
-    }
-
-    const slides = (Array.isArray(cfg.slides) ? cfg.slides : []).filter(
-      (s): s is TvSlidePayload => Boolean(s && s.enabled !== false && safeImgSrc(s.imageDataUrl)),
-    );
-    const rawCards = Array.isArray(cfg.qrCards) ? cfg.qrCards : [];
-    const cardsWithQr: Array<{ card: TvQrCardPayload; qrSrc: string }> = [];
-    for (const c of rawCards) {
-      if (!c || c.enabled === false) continue;
-      const scope = c.scope || 'both';
-      if (kioskCfg.mode === 'lan' ? scope === 'public' : scope === 'lan' || isWifiQrText(c.qrText)) continue;
-      const qrSrc = resolveQrSrc(c);
-      if (!qrSrc) continue;
-      cardsWithQr.push({ card: c, qrSrc });
-      if (cardsWithQr.length >= 4) break;
-    }
-
-    if (!slides.length && !cardsWithQr.length) {
-      rightEl.hidden = true;
-      rootEl.classList.add('tv--map-only');
-      bannersEl.innerHTML = '';
-      qrRowEl.innerHTML = '';
-      return;
-    }
-
-    rootEl.classList.remove('tv--map-only');
-    rightEl.hidden = false;
-
-    activeSlides = slides;
-    activeDefaultSec = Math.min(30, Math.max(5, Number(cfg.defaultSlideDurationSec) || 8));
-
-    if (slides.length) {
-      const slidesHtml = slides
-        .map((s, i) => {
-          const imgSrc = safeImgSrc(s.imageDataUrl);
-          const isVideoSlide = /\.(?:mp4|webm)$/i.test(imgSrc);
-          const withText = s.mode === 'with_text' && (s.title || s.subtitle);
-          return `
-            <div class="tv-slide${i === 0 ? ' is-active' : ''}">
-              ${
-                isVideoSlide
-                  ? `<video class="tv-slide__img" src="${esc(imgSrc)}" autoplay loop muted playsinline></video>`
-                  : `<img class="tv-slide__img" src="${esc(imgSrc)}" alt="${esc(s.title || 'VADE')}">`
-              }
-              ${
-                withText
-                  ? `<div class="tv-slide__scrim">
-                      ${s.title ? `<h2 class="tv-slide__title">${esc(s.title)}</h2>` : ''}
-                      ${s.subtitle ? `<p class="tv-slide__sub">${esc(s.subtitle)}</p>` : ''}
-                    </div>`
-                  : ''
-              }
-            </div>`;
-        })
-        .join('');
-
-      const dotsHtml =
-        slides.length > 1
-          ? `<div class="tv-slide__dots">${slides.map((_, i) => `<span class="tv-slide__dot${i === 0 ? ' is-active' : ''}"></span>`).join('')}</div>`
-          : '';
-
-      bannersEl.innerHTML = `${slidesHtml}${dotsHtml}<div class="tv-slide__bar-track"><div class="tv-slide__bar"></div></div>`;
-      showSlideAt(0);
-    } else {
-      bannersEl.innerHTML = `
-        <div class="tv-promo-fallback">
-          <img src="${esc(site.logo || 'assets/logo.svg')}" alt="">
-          <div class="tv-promo-fallback__name">${esc(site.name || 'VADE')}</div>
-          <div class="tv-promo-fallback__tag">${esc(i18n.t(site.tagline))}</div>
-        </div>`;
-    }
-
-    if (cardsWithQr.length) {
-      qrRowEl.hidden = false;
-      qrRowEl.style.setProperty('--qr-cols', String(cardsWithQr.length));
-      const cardMeta = cardsWithQr.map(({ card, qrSrc }) => {
-        const bgImg = card.bgType === 'image' ? safeCardBgSrc(card.bgImageDataUrl) : '';
-        const rawBg = String(card.bgColor || '').trim();
-        const bgColor = HEX_COLOR_RE.test(rawBg) ? rawBg : '#161b26';
-        const rawAccent = String(card.accentColor || '').trim();
-        const accentColor = HEX_COLOR_RE.test(rawAccent) ? rawAccent : bgColor;
-        return { card, qrSrc, bgImg, bgColor, accentColor };
-      });
-      qrRowEl.innerHTML = cardMeta
-        .map(({ card, qrSrc, bgImg }) => {
-          return `
-            <div class="tv-qr-card${bgImg ? ' tv-qr-card--has-bg' : ''}">
-              <div class="tv-qr-card__box">
-                ${qrSrc ? `<img src="${esc(qrSrc)}" alt="${esc(card.label || 'QR')}">` : ''}
-              </div>
-              <div class="tv-qr-card__text">
-                <div class="tv-qr-card__label">${esc(card.label || '')}</div>
-                ${card.sublabel ? `<div class="tv-qr-card__sub">${esc(card.sublabel)}</div>` : ''}
-              </div>
-            </div>`;
-        })
-        .join('');
-      qrRowEl.querySelectorAll('.tv-qr-card').forEach((node, idx) => {
-        const meta = cardMeta[idx];
-        const el = node as HTMLElement;
-        if (!meta) return;
-        el.style.setProperty('--tv-accent', meta.accentColor);
-        el.style.backgroundColor = meta.bgColor;
-        if (meta.accentColor !== '#161b26') el.style.borderColor = meta.accentColor;
-        if (meta.bgImg) el.style.backgroundImage = `url("${meta.bgImg}")`;
-      });
-    } else {
-      qrRowEl.hidden = true;
-      qrRowEl.innerHTML = '';
-    }
   }
 
   function applyTvConfig(cfg: TvConfigPayload): void {
@@ -416,46 +147,26 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
     lastTvConfig = cfg;
     if (i18n.setLangFromConfig(cfg.lang)) {
       applyStaticLocaleTexts();
-      updateClock();
-      renderLeftAll(lastData);
     }
-    const refSig = (v: unknown): string => {
-      const s = typeof v === 'string' ? v : '';
-      return s.length <= 48 ? s : `${s.length}:${s.slice(0, 24)}:${s.slice(-16)}`;
-    };
-    const sig = JSON.stringify({
-      schemaVersion: cfg.schemaVersion,
-      updatedAt: cfg.updatedAt,
-      lang: cfg.lang,
-      dur: cfg.defaultSlideDurationSec,
-      slides: (cfg.slides || []).map(
-        (s) => `${s.id}:${s.enabled}:${s.mode}:${s.title}:${s.subtitle}:${s.durationSec}:${refSig(s.imageDataUrl)}`,
-      ),
-      cards: (cfg.qrCards || []).map(
-        (c) =>
-          `${c.id}:${c.enabled}:${c.scope || 'both'}:${c.label}:${c.sublabel}:${c.qrSource}:${c.qrText}:${c.bgType}:${c.bgColor}:${c.accentColor || ''}:${refSig(c.qrImageDataUrl)}:${refSig(c.bgImageDataUrl)}`,
-      ),
-    });
-    if (sig === lastConfigSig) return;
-    lastConfigSig = sig;
-    renderTvRight(cfg);
+    renderCurrentScene();
   }
 
   applyStaticLocaleTexts();
-  updateClock();
-  renderLeftAll(null);
+  renderCurrentScene();
+
+  mapRenderer.onLayoutChange(() => renderCurrentScene());
 
   let inflight = false;
 
   async function pollStatus(): Promise<void> {
     if (inflight) return;
     inflight = true;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), Math.max(4000, kioskCfg.pollIntervalMs - 1000));
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), Math.max(4000, kioskCfg.pollIntervalMs - 1000)) : null;
     try {
       const res = await fetch(kioskCfg.statusUrl, {
         cache: 'no-store',
-        signal: controller.signal,
+        ...(controller ? { signal: controller.signal } : {}),
         headers: { Accept: 'application/json' },
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -463,12 +174,12 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
       if (!data || !Array.isArray(data.pcs)) throw new Error('bad payload');
       lastData = data;
       if (reconnectEl) reconnectEl.hidden = true;
-      renderLeftAll(lastData);
+      renderCurrentScene();
     } catch (err) {
       if (siteCfg.debug) console.warn('[VADE TV] status:', err);
       if (reconnectEl) reconnectEl.hidden = false;
     } finally {
-      clearTimeout(timer);
+      if (timer !== null) clearTimeout(timer);
       inflight = false;
     }
   }
@@ -495,6 +206,48 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
     } finally {
       if (timer !== null) clearTimeout(timer);
       configInflight = false;
+    }
+  }
+
+  let contentInflight = false;
+
+  async function pollSiteContent(): Promise<void> {
+    if (contentInflight) return;
+    contentInflight = true;
+    const fetchJson = async (url: string): Promise<SiteContentPayload | null> => {
+      try {
+        const res = await fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } });
+        if (!res.ok) return null;
+        const parsed = (await res.json()) as Record<string, unknown> | null;
+        if (!parsed || typeof parsed !== 'object') return null;
+        return ((parsed.content && typeof parsed.content === 'object' ? parsed.content : parsed) as SiteContentPayload);
+      } catch {
+        return null;
+      }
+    };
+
+    try {
+      let next: SiteContentPayload | null = null;
+      if (kioskCfg.mode === 'site') {
+        const [defaults, overlay] = await Promise.all([
+          fetchJson(kioskCfg.contentDefaultUrl),
+          fetchJson(kioskCfg.contentUrl),
+        ]);
+        if (defaults || overlay) {
+          next = {
+            ...(defaults ?? {}),
+            ...(overlay ?? {}),
+          };
+        }
+      } else {
+        next = await fetchJson(kioskCfg.contentUrl);
+      }
+      if (next) {
+        lastSiteContent = next;
+        renderCurrentScene();
+      }
+    } finally {
+      contentInflight = false;
     }
   }
 
@@ -623,7 +376,7 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
         if (!data || !Array.isArray(data.pcs)) return;
         lastData = data;
         if (reconnectEl) reconnectEl.hidden = true;
-        renderLeftAll(lastData);
+        renderCurrentScene();
       } catch {
         // Ignore malformed SSE payload
       }
@@ -633,6 +386,17 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
         const cfg = JSON.parse((ev as MessageEvent<string>).data) as TvConfigPayload;
         if (reconnectEl) reconnectEl.hidden = true;
         applyTvConfig(cfg);
+      } catch {
+        // Ignore malformed SSE payload
+      }
+    });
+    es.addEventListener('content', (ev) => {
+      try {
+        const content = JSON.parse((ev as MessageEvent<string>).data) as SiteContentPayload;
+        if (content && typeof content === 'object') {
+          lastSiteContent = content;
+          renderCurrentScene();
+        }
       } catch {
         // Ignore malformed SSE payload
       }
@@ -674,6 +438,7 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
 
   void pollStatus();
   void pollTvConfig();
+  void pollSiteContent();
 
   if (kioskCfg.mode === 'lan') {
     connectLanEvents();
@@ -682,10 +447,11 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
     void sendSiteHeartbeat();
     setInterval(() => void pollStatus(), kioskCfg.pollIntervalMs);
     setInterval(() => void pollTvConfig(), kioskCfg.configPollIntervalMs);
+    setInterval(() => void pollSiteContent(), 60_000);
     setInterval(() => void sendSiteHeartbeat(), kioskCfg.heartbeatIntervalMs);
   }
 
-  setInterval(updateClock, 5000);
+  setInterval(renderCurrentScene, 5000);
 
   // Silent daily reload at 06:00 club time
   const bootMs = Date.now();
@@ -714,6 +480,7 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
       void acquireWakeLock();
       void pollStatus();
       void pollTvConfig();
+      void pollSiteContent();
     }
   });
 })();

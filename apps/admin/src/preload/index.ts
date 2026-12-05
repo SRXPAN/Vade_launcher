@@ -99,7 +99,7 @@ const api: VadeApi = {
   getTvPublishStatus: () => ipcRenderer.invoke(IPC.tvPublishStatus),
   onTvPublishStatus: subscribe(IPC.tvPublishUpdate),
   checkTvRemote: () => ipcRenderer.invoke(IPC.tvCheckRemote),
-  openTvPreview: () => ipcRenderer.invoke(IPC.tvOpenPreview),
+  openTvPreview: (sceneId) => ipcRenderer.invoke(IPC.tvOpenPreview, sceneId),
   pickDeployFile: () => ipcRenderer.invoke(IPC.deployPickFile),
   startDeployExec: (req) => ipcRenderer.invoke(IPC.deployExecStart, req),
   startDeployFile: (req) => ipcRenderer.invoke(IPC.deployFileStart, req),

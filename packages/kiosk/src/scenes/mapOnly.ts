@@ -1,0 +1,79 @@
+import { esc } from '../i18n';
+import { computeZoneGroups, parseUpdatedDate } from './mediaHelpers';
+import type { KioskRenderState, KioskSceneModule } from './types';
+
+export function createMapOnlyScene(): KioskSceneModule {
+  return {
+    type: 'map_only',
+
+    render(state: KioskRenderState) {
+      const stage = document.getElementById('tvSceneStage');
+      if (!stage) return;
+
+      const site = state.siteCfg.site ?? {};
+      const hasPcs = Boolean(state.status && Array.isArray(state.status.pcs) && state.status.pcs.length);
+      const groups = computeZoneGroups(state.status, state.mapRenderer, state.i18n);
+      const byNum = state.status ? state.mapRenderer.indexPcs(state.status.pcs) : new Map();
+      const updatedDate = state.status ? parseUpdatedDate(state.status.updated) : null;
+      const updatedText = updatedDate
+        ? state.i18n.ui('availability.updated', { time: state.i18n.formatClubTime(updatedDate) })
+        : state.i18n.ui('availability.tv.loading');
+
+      const zoneCardsHtml = groups
+        .map((g) => {
+          const val = hasPcs ? `${esc(g.free)}` : '—';
+          const tot = `/ ${esc(g.total)}`;
+          const cls = `tv-maponly-card${g.stream ? ' tv-maponly-card--stream' : ''}${hasPcs && g.free > 0 ? ' is-avail' : ''}`;
+          return `
+            <div class="${cls}">
+              <div class="tv-maponly-card__name">${esc(g.label)}</div>
+              <div class="tv-maponly-card__nums"><strong>${val}</strong><span>${tot}</span></div>
+            </div>`;
+        })
+        .join('');
+
+      const svgHtml = state.mapRenderer.renderSvg(byNum, {
+        interactive: false,
+        svgClass: 'tv-map__svg',
+        labels: state.mapLabels,
+      });
+
+      const legendHtml = [
+        { cls: 'free', label: state.i18n.ui('availability.state.free') },
+        { cls: 'busy', label: state.i18n.ui('availability.state.busy') },
+        { cls: 'maint', label: state.i18n.ui('availability.state.maintenance') },
+        { cls: 'off', label: state.i18n.ui('availability.state.offline') },
+      ]
+        .map(
+          (item) =>
+            `<span class="tv-key tv-key--${item.cls}"><i aria-hidden="true"></i><span>${esc(item.label)}</span></span>`,
+        )
+        .join('');
+
+      stage.innerHTML = `
+        <div class="tv-scene tv-scene--map-only">
+          <header class="tv-top">
+            <div class="tv-brand">
+              <img class="tv-brand__logo" src="${esc(site.logo || 'assets/logo.svg')}" alt="" width="54" height="54">
+              <div class="tv-brand__text">
+                <span class="tv-brand__name">${esc(site.name || 'VADE')}</span>
+                <h1 class="tv-brand__title">${esc(state.i18n.ui('availability.tv.title'))}</h1>
+              </div>
+            </div>
+            <div class="tv-maponly-cards">${zoneCardsHtml}</div>
+            <div class="tv-clock" aria-live="off">${esc(state.i18n.formatClubTime(state.now))}</div>
+          </header>
+          <main class="tv-stage tv-stage--full" aria-live="polite">${svgHtml}</main>
+          <footer class="tv-bottom">
+            <div class="tv-legend">${legendHtml}</div>
+            <div class="tv-meta"><span class="tv-updated">${esc(updatedText)}</span></div>
+          </footer>
+        </div>`;
+    },
+
+    destroy() {
+      const stage = document.getElementById('tvSceneStage');
+      if (stage) stage.innerHTML = '';
+    },
+  };
+}

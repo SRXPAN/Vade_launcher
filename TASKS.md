@@ -33,7 +33,7 @@
 | 10 | Вкладка «Контент» | `готово` | `feat/10-site-content-ui` (launcher) | Вкладка «Сайт → Контент», режим Власника, 4 мови `pl/uk/en/ru` з підсвіткою порожніх, `SaveBar`, синхронізація, історія/відкат, «На TV» з датами, імпорт ігор з матриці і превʼю сайту |
 | 11 | Медіатека R2 | `готово` | `feat/11-media-r2` (лаунчер + сайт) | Потрібен R2-бакет `vade-media` та біндинг `MEDIA` (власник) |
 | 12 | Реєстр екранів | `готово` | `feat/12-screens-registry` (лаунчер + сайт) | `?screen=<id>`, LAN hello + `reload`/`identify`, `POST/GET /api/tv-heartbeat`, `screens[]` (`map_promo`), таблиця «Екрани» в `TvView` |
-| 13 | Сцени | `не почато` | — | Сцена `stream` потребує `frame-src` для Twitch/YouTube у `vade/_headers` |
+| 13 | Сцени | `готово` | `feat/13-tv-scenes` (лаунчер + сайт) | `scenes[]`, 7 модулів сцен у кіоску, `frame-src` Twitch/YouTube у `vade/_headers`, `TvView` редактор сцен |
 | 14 | Розклад і дати банерів | `не почато` | — | — |
 | 15 | Візуальні доповнення TV | `не почато` | — | — |
 | 16 | Екстрене оголошення | `не почато` | — | — |
@@ -277,3 +277,19 @@
   - Експортовані `vade/tv.{html,js,css}` та згенеровані `functions/_lib/{tv,map,site-content}-schema.js`.
   - Тести: `tests/tv-heartbeat.test.mjs` (3 тести).
 - **Результат**: `npm run typecheck` — exit 0; `npm run build:admin` — exit 0 (`apps/admin/out`); `npm test` (27/29 у sandbox) + `apps/agent/test/agent.test.ts` і `packages/protocol/test/siteSync.test.ts` (поза sandbox) — **29/29 файлів, 244/244 тестів** зелені; паритет перекладів `uk/pl/en` — 778/778; у `VADE_Cyber_Club` `node --test tests\*.test.mjs` (**55/55**), `check-headers.mjs` і `check-xss-lint.mjs` пройшли.
+
+### 13 — Сцени TV
+
+- **Гілки**: `feat/13-tv-scenes` у `Vade_Launcher` і `VADE_Cyber_Club` (НЕ злито в `main`).
+- **Лаунчер (`Vade_Launcher`)**:
+  - `packages/protocol/src/{types,tv,defaults,site-tv-schema.entry}.ts`: `TvScene`, `TvSceneType` (`map_promo`, `map_only`, `promo_full`, `prices`, `stream`, `announcement`, `night`), `TvSceneOptions`, `TvSlide.tags`, `TvDisplayConfig.scenes`, `screens[].sceneId`, `schemaVersion: 3` (автоматична міграція v1/v2 без `scenes` у одну сцену `map_promo`), санітайзер та валідатор URL Twitch/YouTube (`resolveStreamEmbedUrl`, `sanitizeTvStreamUrl`, помилка `bad_stream_url`).
+  - `packages/kiosk/src/{config,i18n,tv}.{ts,html,css}` + модулі сцен у `packages/kiosk/src/scenes/{types,mediaHelpers,mapPromo,mapOnly,promoFull,prices,stream,announcement,night,index}.ts`: 7 сцен з єдиним інтерфейсом `render(state)`, перемикання без перезавантаження сторінки з CSS-переходом `.tv-scene-enter`, `?scene=<id>` для live-прев'ю, показ активного тарифу «зараз діє» на сцені `prices`, тег `night` і картка годинника `.tv-night__card` із затемненням на сцені `night`, портретний адаптив `1080×1920`.
+  - `apps/admin/src/main/{tvServer,tvStore,index}.ts`, `apps/admin/src/shared/api.ts`, `apps/admin/src/preload/index.ts`: `GET /api/site-content` у `TvServer`, SSE-подія `content` при змінах `SiteContent`, збереження `scenes` і `slide.tags`, параметр `sceneId` у `openTvPreview`.
+  - `apps/admin/src/renderer/{TvScenesPanel.tsx,TvView.tsx,styles.css,i18n/{uk,pl,en}.ts}`: редактор сцен (`TvScenesEditor`) з параметрами кожного типу, вибір сцени в таблиці «Екрани», тег `night` на слайдах, мультисценний 16:9 мініпрев'ю, паритет перекладів `uk/pl/en` — 806/806 ключів.
+  - Тести: `packages/protocol/test/tv.test.ts` (12 тестів), `packages/kiosk/test/kiosk.test.ts` (6 тестів), `apps/admin/test/tv.test.ts` (17 тестів).
+  - Візуальна перевірка: переглянуто 14 скриншотів у headless Chromium (усі 7 сцен у `1920×1080` та `1080×1920`); виявлено й усунено перекриття тексту фонового банера з годинником у сцені `night` через `.tv-night__card`.
+- **Сайт (`VADE_Cyber_Club`)**:
+  - `vade/_headers` і `scripts/check-headers.mjs`: додано `https://player.twitch.tv`, `https://www.youtube.com`, `https://www.youtube-nocookie.com` до `frame-src`.
+  - Експортовані `vade/tv.{html,js,css}` і згенеровані `functions/_lib/{tv,map,site-content}-schema.js`.
+  - Оновлено `tests/api.test.mjs` (`TV-03`: `schemaVersion: 3`, міграція v2→v3, `bad_stream_url`).
+- **Результат**: `npm run typecheck` — exit 0; `npm run build:admin` — exit 0 (`apps/admin/out`); `npm test` (27/29 у sandbox) + `apps/agent/test/agent.test.ts` і `packages/protocol/test/siteSync.test.ts` (поза sandbox) — **29/29 файлів, 247/247 тестів** зелені; паритет перекладів `uk/pl/en` — 806/806; у `VADE_Cyber_Club` `node --test tests\*.test.mjs` (**55/55**), `check-headers.mjs` і `check-xss-lint.mjs` пройшли.

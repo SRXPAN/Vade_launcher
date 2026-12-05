@@ -717,12 +717,40 @@ export interface DeployFileResult {
 /* TV Kiosk Display Config                                            */
 /* ------------------------------------------------------------------ */
 
-export type TvSchemaVersion = 1 | 2;
+export type TvSchemaVersion = 1 | 2 | 3;
 export type TvLang = 'pl' | 'ua' | 'en';
 export type TvSlideMode = 'image_only' | 'with_text';
 export type TvQrSource = 'upload' | 'generate';
 export type TvQrBgType = 'color' | 'image';
 export type TvQrScope = 'lan' | 'public' | 'both';
+export type TvSceneType =
+  | 'map_promo'
+  | 'map_only'
+  | 'promo_full'
+  | 'prices'
+  | 'stream'
+  | 'announcement'
+  | 'night';
+export type TvAnnouncementSeverity = 'info' | 'warn' | 'urgent';
+
+export interface TvSceneOptions {
+  streamUrl?: string;
+  muted?: boolean;
+  title?: string;
+  body?: string;
+  severity?: TvAnnouncementSeverity;
+  dimOpacity?: number;
+  slideTag?: string;
+  showPackages?: boolean;
+  showClock?: boolean;
+}
+
+export interface TvScene {
+  id: string;
+  name: string;
+  type: TvSceneType;
+  options?: TvSceneOptions;
+}
 
 export interface TvSlide {
   id: string;
@@ -734,6 +762,7 @@ export interface TvSlide {
   durationSec?: number;
   startAt?: string | null;
   endAt?: string | null;
+  tags?: string[];
 }
 
 export interface TvQrCard {
@@ -766,6 +795,7 @@ export interface TvDisplayConfig {
   autoPublish?: boolean;
   slides: TvSlide[];
   qrCards: TvQrCard[];
+  scenes: TvScene[];
   screens: TvScreenConfig[];
 }
 

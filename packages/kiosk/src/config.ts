@@ -27,6 +27,8 @@ export interface VadeKioskConfig {
   statusUrl?: string;
   configUrl?: string;
   layoutUrl?: string;
+  contentUrl?: string;
+  contentDefaultUrl?: string;
   eventsUrl?: string;
   helloUrl?: string;
   heartbeatUrl?: string;
@@ -41,6 +43,8 @@ export interface ResolvedKioskConfig {
   statusUrl: string;
   configUrl: string;
   layoutUrl: string;
+  contentUrl: string;
+  contentDefaultUrl: string;
   eventsUrl: string;
   helloUrl: string;
   heartbeatUrl: string;
@@ -48,6 +52,19 @@ export interface ResolvedKioskConfig {
   pollIntervalMs: number;
   configPollIntervalMs: number;
   heartbeatIntervalMs: number;
+}
+
+/** Extracts optional `?scene=<id>` preview override from `location.search`. */
+export function resolvePreviewSceneId(search: string): string | null {
+  if (!search) return null;
+  try {
+    const raw = new URLSearchParams(search).get('scene');
+    if (!raw) return null;
+    const trimmed = raw.trim();
+    return /^[a-zA-Z0-9_-]{1,32}$/.test(trimmed) ? trimmed : null;
+  } catch {
+    return null;
+  }
 }
 
 export type LocalizedValue = string | Record<string, string | undefined>;
@@ -90,6 +107,34 @@ export interface VadeSiteConfig {
   ui?: Record<string, unknown>;
 }
 
+export type TvSceneType =
+  | 'map_promo'
+  | 'map_only'
+  | 'promo_full'
+  | 'prices'
+  | 'stream'
+  | 'announcement'
+  | 'night';
+
+export interface TvSceneOptionsPayload {
+  streamUrl?: string;
+  muted?: boolean;
+  title?: string;
+  body?: string;
+  severity?: 'info' | 'warn' | 'urgent';
+  dimOpacity?: number;
+  slideTag?: string;
+  showPackages?: boolean;
+  showClock?: boolean;
+}
+
+export interface TvScenePayload {
+  id: string;
+  name?: string;
+  type: TvSceneType;
+  options?: TvSceneOptionsPayload;
+}
+
 export interface TvSlidePayload {
   id?: string;
   enabled?: boolean;
@@ -98,6 +143,9 @@ export interface TvSlidePayload {
   title?: string;
   subtitle?: string;
   durationSec?: number;
+  startAt?: string | null;
+  endAt?: string | null;
+  tags?: string[];
 }
 
 export interface TvQrCardPayload {
@@ -128,7 +176,46 @@ export interface TvConfigPayload {
   defaultSlideDurationSec?: number;
   slides?: TvSlidePayload[];
   qrCards?: TvQrCardPayload[];
+  scenes?: TvScenePayload[];
   screens?: TvScreenPayload[];
+}
+
+export interface SiteContentZoneRatePayload {
+  days?: LocalizedValue;
+  hours?: LocalizedValue;
+  price?: number;
+}
+
+export interface SiteContentZonePayload {
+  name?: LocalizedValue;
+  price?: number | '';
+  rates?: SiteContentZoneRatePayload[];
+  unit?: LocalizedValue;
+  featured?: boolean;
+  badge?: LocalizedValue;
+  specs?: LocalizedValue[];
+}
+
+export interface SiteContentPackagePayload {
+  name?: LocalizedValue;
+  price?: number | '';
+  unit?: LocalizedValue;
+  details?: LocalizedValue;
+  hours?: LocalizedValue;
+  bonus?: LocalizedValue;
+}
+
+export interface SiteContentPayload {
+  schemaVersion?: number;
+  zones?: SiteContentZonePayload[];
+  packages?: SiteContentPackagePayload[];
+  liveStream?: {
+    active?: boolean;
+    url?: string;
+    autoOffAt?: number | string | null;
+    text?: LocalizedValue;
+    subtitle?: LocalizedValue;
+  };
 }
 
 export interface StatusPcItem {
@@ -192,6 +279,8 @@ export function resolveKioskConfig(win: KioskWindow = window as KioskWindow): Re
   const statusUrl = nonEmptyUrl(raw.statusUrl, nonEmptyUrl(siteCfg.availability?.endpoint, '/api/status'));
   const configUrl = nonEmptyUrl(raw.configUrl, '/api/tv-config');
   const layoutUrl = nonEmptyUrl(raw.layoutUrl, '/api/map-layout');
+  const contentUrl = nonEmptyUrl(raw.contentUrl, '/api/site-content');
+  const contentDefaultUrl = nonEmptyUrl(raw.contentDefaultUrl, 'content.default.json');
   const eventsUrl = nonEmptyUrl(raw.eventsUrl, '/api/events');
   const helloUrl = nonEmptyUrl(raw.helloUrl, '/api/tv-hello');
   const heartbeatUrl = nonEmptyUrl(raw.heartbeatUrl, '/api/tv-heartbeat');
@@ -206,6 +295,8 @@ export function resolveKioskConfig(win: KioskWindow = window as KioskWindow): Re
     statusUrl,
     configUrl,
     layoutUrl,
+    contentUrl,
+    contentDefaultUrl,
     eventsUrl,
     helloUrl,
     heartbeatUrl,

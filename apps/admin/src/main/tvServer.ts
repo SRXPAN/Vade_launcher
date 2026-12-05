@@ -12,6 +12,7 @@ import {
   type MapLayout,
   type PcRecord,
   type PcRuntime,
+  type SiteContent,
   type TvDisplayConfig,
 } from '@vade/protocol';
 import type {
@@ -35,6 +36,7 @@ export interface TvServerDeps {
   getPcs: () => PcRecord[];
   getRuntime: (id: number) => PcRuntime | undefined;
   getMapLayout: () => MapLayout;
+  getSiteContent?: () => SiteContent;
   getLocalIps: () => string[];
   /** Optional override directory containing built `@vade/kiosk` static assets. */
   kioskDistDir?: string;
@@ -208,6 +210,12 @@ export class TvServer extends EventEmitter<{
   notifyLayout(): void {
     if (!this.running || this.sseClients.size === 0) return;
     this.broadcastSse('layout', this.d.getMapLayout());
+  }
+
+  /** Immediately pushes the updated SiteContent (prices, packages, stream URL) to connected TV displays. */
+  notifyContent(): void {
+    if (!this.running || this.sseClients.size === 0 || !this.d.getSiteContent) return;
+    this.broadcastSse('content', this.d.getSiteContent());
   }
 
   /** Returns a snapshot of recent server log entries (oldest first, capped at `TV_SERVER_MAX_LOGS`). */
@@ -759,6 +767,11 @@ export class TvServer extends EventEmitter<{
       return;
     }
 
+    if (pathname === '/api/site-content') {
+      this.sendJson(res, req.method, this.d.getSiteContent ? this.d.getSiteContent() : {});
+      return;
+    }
+
     if (pathname === '/api/qr') {
       const text = (searchParams.get('text') ?? '').trim();
       if (!text || text.length > 500) {
@@ -1039,6 +1052,9 @@ export class TvServer extends EventEmitter<{
       writeEvent('status', this.buildStatusPayload());
       writeEvent('config', this.d.getServedConfig());
       writeEvent('layout', this.d.getMapLayout());
+      if (this.d.getSiteContent) {
+        writeEvent('content', this.d.getSiteContent());
+      }
     } catch {
       this.removeSseClient(res, true);
       return;

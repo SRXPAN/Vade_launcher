@@ -3,27 +3,41 @@ import { deriveSiteEndpointUrl } from './siteUrl';
 import { sanitizeTimestampIso } from './warsawTime';
 import type {
   PublicTvDisplayConfig,
+  TvAnnouncementSeverity,
   TvDisplayConfig,
   TvLang,
   TvQrBgType,
   TvQrCard,
   TvQrScope,
   TvQrSource,
+  TvScene,
+  TvSceneOptions,
+  TvSceneType,
   TvScreenConfig,
   TvSlide,
   TvSlideMode,
 } from './types';
 
-export const TV_SCHEMA_VERSION = 2 as const;
-export const SUPPORTED_TV_SCHEMA_VERSIONS = [1, 2] as const;
+export const TV_SCHEMA_VERSION = 3 as const;
+export const SUPPORTED_TV_SCHEMA_VERSIONS = [1, 2, 3] as const;
 export const DEFAULT_TV_SCREEN_ID = 'default' as const;
 export const DEFAULT_TV_SCENE_ID = 'map_promo' as const;
 export const TV_SCREEN_ID_RE = /^[a-zA-Z0-9-]{1,32}$/;
+export const TV_SCENE_TYPES: readonly TvSceneType[] = [
+  'map_promo',
+  'map_only',
+  'promo_full',
+  'prices',
+  'stream',
+  'announcement',
+  'night',
+] as const;
 
 export const TV_LIMITS = {
   maxSlides: 8,
   maxQrCards: 4,
   maxScreens: 64,
+  maxScenes: 24,
   minDurationSec: 5,
   maxDurationSec: 30,
   defaultDurationSec: 8,
@@ -127,6 +141,97 @@ function cleanUniqueId(raw: unknown, used: Set<string>, prefix: string): string 
   return id;
 }
 
+const SLIDE_TAG_RE = /^[a-z0-9_-]{1,24}$/;
+const TWITCH_HOSTS = new Set(['twitch.tv', 'www.twitch.tv', 'm.twitch.tv', 'player.twitch.tv']);
+const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'www.youtube-nocookie.com']);
+const TWITCH_CHANNEL_RE = /^[a-zA-Z0-9_]{1,32}$/;
+const YOUTUBE_VIDEO_RE = /^[a-zA-Z0-9_-]{11}$/;
+
+function cleanSlideTag(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const clean = raw.replace(INVISIBLE_FORMAT_RE, '').trim().toLowerCase();
+  return SLIDE_TAG_RE.test(clean) ? clean : '';
+}
+
+function sanitizeSlideTags(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (out.length >= 8) break;
+    const tag = cleanSlideTag(item);
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+/**
+ * Resolves a safe Twitch or YouTube stream link into an embeddable player URL.
+ * Returns null for unsupported hosts, unsafe schemes, or missing channel/video IDs.
+ */
+export function resolveStreamEmbedUrl(
+  rawUrl: unknown,
+  parentHost = 'localhost',
+  muted = true,
+): { provider: 'twitch' | 'youtube'; embedUrl: string; label: string } | null {
+  if (typeof rawUrl !== 'string') return null;
+  const cleaned = rawUrl.replace(INVISIBLE_FORMAT_RE, '').trim();
+  if (!cleaned || cleaned.length > 300) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+  const host = parsed.hostname.toLowerCase();
+
+  if (TWITCH_HOSTS.has(host)) {
+    let channel = '';
+    if (host === 'player.twitch.tv') {
+      channel = (parsed.searchParams.get('channel') ?? '').trim();
+    } else {
+      const segs = parsed.pathname.split('/').filter(Boolean);
+      if (segs.length === 1) channel = segs[0] ?? '';
+    }
+    if (!TWITCH_CHANNEL_RE.test(channel)) return null;
+    const safeParent = /^[a-zA-Z0-9.-]{1,128}$/.test(parentHost) ? parentHost : 'localhost';
+    const embedUrl = `https://player.twitch.tv/?channel=${encodeURIComponent(channel)}&parent=${encodeURIComponent(safeParent)}&muted=${muted ? 'true' : 'false'}&autoplay=true`;
+    return { provider: 'twitch', embedUrl, label: `twitch.tv/${channel}` };
+  }
+
+  if (YOUTUBE_HOSTS.has(host)) {
+    let videoId = '';
+    if (host === 'youtu.be') {
+      videoId = parsed.pathname.split('/').filter(Boolean)[0] ?? '';
+    } else {
+      const segs = parsed.pathname.split('/').filter(Boolean);
+      if (parsed.pathname === '/watch') {
+        videoId = parsed.searchParams.get('v') ?? '';
+      } else if ((segs[0] === 'embed' || segs[0] === 'live') && segs[1]) {
+        videoId = segs[1];
+      }
+    }
+    if (!YOUTUBE_VIDEO_RE.test(videoId)) return null;
+    const embedUrl = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?autoplay=1&mute=${muted ? '1' : '0'}&rel=0&modestbranding=1`;
+    return { provider: 'youtube', embedUrl, label: `youtube.com/watch?v=${videoId}` };
+  }
+
+  return null;
+}
+
+/** Validates and normalizes an HTTPS Twitch/YouTube stream URL for `stream` scenes (`''` if invalid). */
+export function sanitizeTvStreamUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.replace(INVISIBLE_FORMAT_RE, '').trim();
+  if (!cleaned || cleaned.length > 300) return '';
+  if (!resolveStreamEmbedUrl(cleaned)) return '';
+  return new URL(cleaned).toString();
+}
+
 function sanitizeSlides(
   rawSlides: unknown[],
   defaultSlideDurationSec: number,
@@ -148,6 +253,7 @@ function sanitizeSlides(
         : undefined;
     const startAt = sanitizeTimestampIso(s.startAt);
     const endAt = sanitizeTimestampIso(s.endAt);
+    const tags = sanitizeSlideTags(s.tags);
     slides.push({
       id: cleanUniqueId(s.id, slideIds, 'slide'),
       enabled: s.enabled !== false,
@@ -158,6 +264,7 @@ function sanitizeSlides(
       ...(durationSec !== undefined ? { durationSec } : {}),
       ...(startAt !== null ? { startAt } : {}),
       ...(endAt !== null ? { endAt } : {}),
+      ...(tags ? { tags } : {}),
     });
   }
   return slides;
@@ -218,7 +325,74 @@ export function sanitizeTvScreenId(raw: unknown, fallback = DEFAULT_TV_SCREEN_ID
   return TV_SCREEN_ID_RE.test(trimmed) ? trimmed : fallback;
 }
 
-function sanitizeScreens(rawScreens: unknown): TvScreenConfig[] {
+/** Returns the default scene list (legacy migration target: single `map_promo` scene). */
+export function defaultTvScenes(): TvScene[] {
+  return [{ id: DEFAULT_TV_SCENE_ID, name: 'Map + Promo', type: 'map_promo' }];
+}
+
+function sanitizeSceneOptions(type: TvSceneType, rawOpts: unknown): TvSceneOptions | undefined {
+  if (!rawOpts || typeof rawOpts !== 'object' || Array.isArray(rawOpts)) return undefined;
+  const src = rawOpts as Record<string, unknown>;
+  const out: TvSceneOptions = {};
+
+  if (type === 'stream') {
+    const streamUrl = sanitizeTvStreamUrl(src.streamUrl);
+    if (streamUrl) out.streamUrl = streamUrl;
+    if (typeof src.muted === 'boolean') out.muted = src.muted;
+  } else if (type === 'announcement') {
+    const title = typeof src.title === 'string' ? src.title.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 120) : '';
+    const body = typeof src.body === 'string' ? src.body.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 600) : '';
+    const severity: TvAnnouncementSeverity | undefined =
+      src.severity === 'info' || src.severity === 'warn' || src.severity === 'urgent' ? src.severity : undefined;
+    if (title) out.title = title;
+    if (body) out.body = body;
+    if (severity) out.severity = severity;
+  } else if (type === 'night') {
+    if (src.dimOpacity != null && src.dimOpacity !== '') {
+      const dim = Number(src.dimOpacity);
+      if (Number.isFinite(dim)) {
+        out.dimOpacity = Math.round(Math.min(0.9, Math.max(0, dim)) * 100) / 100;
+      }
+    }
+    const slideTag = cleanSlideTag(src.slideTag);
+    if (slideTag) out.slideTag = slideTag;
+  } else if (type === 'prices') {
+    if (typeof src.showPackages === 'boolean') out.showPackages = src.showPackages;
+  } else if (type === 'promo_full') {
+    if (typeof src.showClock === 'boolean') out.showClock = src.showClock;
+  }
+
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** Normalizes `scenes[]` and migrates missing/empty arrays to a single default `map_promo` scene. */
+export function sanitizeScenes(rawScenes: unknown): TvScene[] {
+  if (!Array.isArray(rawScenes) || rawScenes.length === 0) return defaultTvScenes();
+  const usedIds = new Set<string>();
+  const scenes: TvScene[] = [];
+  for (const item of rawScenes) {
+    if (scenes.length >= TV_LIMITS.maxScenes) break;
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const rawType = rec.type;
+    if (typeof rawType !== 'string' || !TV_SCENE_TYPES.includes(rawType as TvSceneType)) continue;
+    const type = rawType as TvSceneType;
+    const id = cleanUniqueId(rec.id, usedIds, type).slice(0, 32);
+    const nameRaw =
+      typeof rec.name === 'string' ? rec.name.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 60) : '';
+    const name = nameRaw || id;
+    const options = sanitizeSceneOptions(type, rec.options);
+    scenes.push({
+      id,
+      name,
+      type,
+      ...(options ? { options } : {}),
+    });
+  }
+  return scenes.length > 0 ? scenes : defaultTvScenes();
+}
+
+function sanitizeScreens(rawScreens: unknown, validSceneIds: Set<string>, fallbackSceneId: string): TvScreenConfig[] {
   if (!Array.isArray(rawScreens)) return [];
   const used = new Set<string>();
   const screens: TvScreenConfig[] = [];
@@ -234,10 +408,12 @@ function sanitizeScreens(rawScreens: unknown): TvScreenConfig[] {
       typeof rec.name === 'string'
         ? rec.name.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 60)
         : '';
+    const rawSceneId = typeof rec.sceneId === 'string' ? rec.sceneId.trim() : '';
+    const sceneId = validSceneIds.has(rawSceneId) ? rawSceneId : fallbackSceneId;
     screens.push({
       id,
       name,
-      sceneId: DEFAULT_TV_SCENE_ID,
+      sceneId,
     });
   }
   return screens;
@@ -252,6 +428,7 @@ export function defaultPublicTvConfig(): PublicTvDisplayConfig {
     defaultSlideDurationSec: TV_LIMITS.defaultDurationSec,
     slides: [],
     qrCards: [],
+    scenes: defaultTvScenes(),
     screens: [],
   };
 }
@@ -264,9 +441,19 @@ export function validatePublicTvPayload(raw: unknown): TvPayloadValidationError 
   const src = raw as Record<string, unknown>;
   if (
     src.schemaVersion !== undefined &&
-    (typeof src.schemaVersion !== 'number' || !SUPPORTED_TV_SCHEMA_VERSIONS.includes(src.schemaVersion as 1 | 2))
+    (typeof src.schemaVersion !== 'number' || !SUPPORTED_TV_SCHEMA_VERSIONS.includes(src.schemaVersion as 1 | 2 | 3))
   ) {
     return { code: 'bad_schema_version', message: 'Unsupported TV schema version', status: 400 };
+  }
+  for (const item of (Array.isArray(src.scenes) ? src.scenes : []).slice(0, TV_LIMITS.maxScenes)) {
+    if (!item || typeof item !== 'object') continue;
+    const opts = (item as Record<string, unknown>).options;
+    if (opts && typeof opts === 'object') {
+      const streamUrl = (opts as Record<string, unknown>).streamUrl;
+      if (typeof streamUrl === 'string' && streamUrl.trim() && !sanitizeTvStreamUrl(streamUrl)) {
+        return { code: 'bad_stream_url', message: 'Unsupported stream URL', status: 400 };
+      }
+    }
   }
   for (const item of (Array.isArray(src.slides) ? src.slides : []).slice(0, 64)) {
     if (!item || typeof item !== 'object') continue;
@@ -305,6 +492,7 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
     autoPublish: true,
     slides: [],
     qrCards: [],
+    scenes: defaultTvScenes(),
     screens: [],
   };
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
@@ -331,7 +519,10 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
     Array.isArray(src.qrCards) ? src.qrCards : base.qrCards,
     { isValidImage: isSafeTvCardImageRef, publicOnly: false },
   );
-  const screens = sanitizeScreens(Array.isArray(src.screens) ? src.screens : (base.screens ?? []));
+  const scenes = sanitizeScenes(Array.isArray(src.scenes) ? src.scenes : (base.scenes ?? []));
+  const validSceneIds = new Set(scenes.map((s) => s.id));
+  const fallbackSceneId = scenes[0]?.id ?? DEFAULT_TV_SCENE_ID;
+  const screens = sanitizeScreens(Array.isArray(src.screens) ? src.screens : (base.screens ?? []), validSceneIds, fallbackSceneId);
 
   return {
     schemaVersion: TV_SCHEMA_VERSION,
@@ -343,6 +534,7 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
     autoPublish,
     slides,
     qrCards,
+    scenes,
     screens,
   };
 }
@@ -373,7 +565,10 @@ export function sanitizePublicTvConfig(raw: unknown, fallbackUpdatedAt?: number)
     Array.isArray(src.qrCards) ? src.qrCards : [],
     { isValidImage: isSafePublicTvCardImageRef, publicOnly: true },
   );
-  const screens = sanitizeScreens(src.screens);
+  const scenes = sanitizeScenes(src.scenes);
+  const validSceneIds = new Set(scenes.map((s) => s.id));
+  const fallbackSceneId = scenes[0]?.id ?? DEFAULT_TV_SCENE_ID;
+  const screens = sanitizeScreens(src.screens, validSceneIds, fallbackSceneId);
 
   return {
     schemaVersion: TV_SCHEMA_VERSION,
@@ -382,6 +577,7 @@ export function sanitizePublicTvConfig(raw: unknown, fallbackUpdatedAt?: number)
     defaultSlideDurationSec,
     slides,
     qrCards,
+    scenes,
     screens,
   };
 }

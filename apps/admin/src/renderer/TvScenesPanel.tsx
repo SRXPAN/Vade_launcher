@@ -1,0 +1,523 @@
+import { Eye, Layers, Plus, Trash2 } from 'lucide-react';
+import {
+  DEFAULT_TV_SCENE_ID,
+  resolveStreamEmbedUrl,
+  sanitizeTvStreamUrl,
+  TV_LIMITS,
+  TV_SCENE_TYPES,
+  type SiteContent,
+  type TvAnnouncementSeverity,
+  type TvDisplayConfig,
+  type TvScene,
+  type TvSceneType,
+  type TvSlide,
+} from '@vade/protocol';
+import { Segmented, Switch } from './ui';
+
+type TrFn = (key: string, vars?: Record<string, string | number>) => string;
+
+const SCENE_TYPE_KEY: Record<TvSceneType, string> = {
+  map_promo: 'tv.sceneType.map_promo',
+  map_only: 'tv.sceneType.map_only',
+  promo_full: 'tv.sceneType.promo_full',
+  prices: 'tv.sceneType.prices',
+  stream: 'tv.sceneType.stream',
+  announcement: 'tv.sceneType.announcement',
+  night: 'tv.sceneType.night',
+};
+
+interface ScenesEditorProps {
+  scenes: TvScene[];
+  tr: TrFn;
+  mutateDraft: (fn: (next: TvDisplayConfig) => void) => void;
+  onSelectPreview: (sceneId: string) => void;
+  nextSceneId: (existing: string[]) => string;
+}
+
+export function TvScenesEditor({
+  scenes,
+  tr,
+  mutateDraft,
+  onSelectPreview,
+  nextSceneId,
+}: ScenesEditorProps) {
+  const canAdd = scenes.length < TV_LIMITS.maxScenes;
+
+  const updateScene = (id: string, fn: (scene: TvScene) => void) => {
+    mutateDraft((d) => {
+      const target = d.scenes.find((s) => s.id === id);
+      if (target) fn(target);
+    });
+  };
+
+  const handleAddScene = () => {
+    if (!canAdd) return;
+    let addedId = '';
+    mutateDraft((d) => {
+      const ids = d.scenes.map((s) => s.id);
+      addedId = nextSceneId(ids);
+      d.scenes.push({
+        id: addedId,
+        name: `${tr('tv.sceneType.promo_full')} ${d.scenes.length + 1}`,
+        type: 'promo_full',
+        options: { showClock: true },
+      });
+    });
+    if (addedId) onSelectPreview(addedId);
+  };
+
+  const handleDeleteScene = (id: string) => {
+    if (scenes.length <= 1) return;
+    mutateDraft((d) => {
+      const next = d.scenes.filter((s) => s.id !== id);
+      d.scenes = next;
+      const fallbackId = next[0]?.id ?? DEFAULT_TV_SCENE_ID;
+      for (const scr of d.screens) {
+        if (scr.sceneId === id) scr.sceneId = fallbackId;
+      }
+    });
+  };
+
+  return (
+    <section className="section">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 4 }}>
+        <h2 style={{ margin: 0 }}>
+          <Layers size={17} /> {tr('tv.scenesTitle')}
+        </h2>
+        <span className="pill">
+          {scenes.length} / {TV_LIMITS.maxScenes}
+        </span>
+        <span className="spacer" />
+        <button type="button" className="btn small primary" disabled={!canAdd} onClick={handleAddScene}>
+          <Plus size={14} /> {tr('tv.scenesAddBtn')}
+        </button>
+      </div>
+      <div className="hint">{tr('tv.scenesDesc')}</div>
+
+      <div className="tv-scenes-list">
+        {scenes.map((sc) => {
+          const opts = sc.options ?? {};
+          const rawStreamUrl = opts.streamUrl ?? '';
+          const badStreamUrl = Boolean(rawStreamUrl.trim() && !sanitizeTvStreamUrl(rawStreamUrl));
+          return (
+            <div key={sc.id} className="tv-scene-card">
+              <div className="tv-scene-card-head">
+                <code className="mono dim" style={{ fontSize: 11.5 }}>
+                  {sc.id}
+                </code>
+                <input
+                  className="input"
+                  style={{ flex: 1, minWidth: 160 }}
+                  maxLength={60}
+                  aria-label={tr('tv.sceneNameLabel')}
+                  value={sc.name}
+                  onChange={(e) => updateScene(sc.id, (s) => void (s.name = e.target.value))}
+                />
+                <select
+                  className="input"
+                  style={{ width: 200 }}
+                  aria-label={tr('tv.sceneTypeLabel')}
+                  value={sc.type}
+                  onChange={(e) => {
+                    const nextType = e.target.value as TvSceneType;
+                    updateScene(sc.id, (s) => {
+                      s.type = nextType;
+                      if (nextType === 'night' && !s.options?.slideTag) {
+                        s.options = { ...(s.options ?? {}), dimOpacity: s.options?.dimOpacity ?? 0.58, slideTag: 'night' };
+                      }
+                    });
+                  }}
+                >
+                  {TV_SCENE_TYPES.map((tKey) => (
+                    <option key={tKey} value={tKey}>
+                      {tr(SCENE_TYPE_KEY[tKey])}
+                    </option>
+                  ))}
+                </select>
+                <button type="button" className="btn small" onClick={() => onSelectPreview(sc.id)}>
+                  <Eye size={13} /> {tr('tv.scenesPreviewBtn')}
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ color: 'var(--err)' }}
+                  disabled={scenes.length <= 1}
+                  title={tr('tv.sceneDeleteBtn')}
+                  onClick={() => handleDeleteScene(sc.id)}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+
+              {sc.type === 'stream' && (
+                <div className="form-grid" style={{ marginTop: 8 }}>
+                  <div className="field">
+                    <label>{tr('tv.sceneOptStreamUrl')}</label>
+                    <input
+                      className="input mono"
+                      maxLength={300}
+                      value={rawStreamUrl}
+                      placeholder={tr('tv.sceneOptStreamUrlPlaceholder')}
+                      onChange={(e) =>
+                        updateScene(sc.id, (s) => {
+                          s.options = { ...(s.options ?? {}), streamUrl: e.target.value };
+                        })
+                      }
+                    />
+                    {badStreamUrl && (
+                      <span className="hint" style={{ color: 'var(--err)', marginTop: 4 }}>
+                        {tr('tv.sceneOptStreamUrlInvalid')}
+                      </span>
+                    )}
+                  </div>
+                  <div className="field" style={{ justifyContent: 'flex-end' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                      <Switch
+                        on={opts.muted !== false}
+                        label={tr('tv.sceneOptStreamMuted')}
+                        onChange={(v) =>
+                          updateScene(sc.id, (s) => {
+                            s.options = { ...(s.options ?? {}), muted: v };
+                          })
+                        }
+                      />
+                      <span>{tr('tv.sceneOptStreamMuted')}</span>
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {sc.type === 'announcement' && (
+                <div className="form-grid" style={{ marginTop: 8 }}>
+                  <div className="field">
+                    <label>{tr('tv.sceneOptTitle')}</label>
+                    <input
+                      className="input"
+                      maxLength={120}
+                      value={opts.title ?? ''}
+                      onChange={(e) =>
+                        updateScene(sc.id, (s) => {
+                          s.options = { ...(s.options ?? {}), title: e.target.value };
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <label>{tr('tv.sceneOptSeverity')}</label>
+                    <div>
+                      <Segmented<TvAnnouncementSeverity>
+                        value={opts.severity ?? 'info'}
+                        options={[
+                          { value: 'info', label: 'INFO' },
+                          { value: 'warn', label: 'WARN' },
+                          { value: 'urgent', label: 'URGENT' },
+                        ]}
+                        onChange={(sev) =>
+                          updateScene(sc.id, (s) => {
+                            s.options = { ...(s.options ?? {}), severity: sev };
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+                  <div className="field" style={{ gridColumn: '1 / -1' }}>
+                    <label>{tr('tv.sceneOptBody')}</label>
+                    <textarea
+                      className="input"
+                      rows={2}
+                      maxLength={600}
+                      value={opts.body ?? ''}
+                      onChange={(e) =>
+                        updateScene(sc.id, (s) => {
+                          s.options = { ...(s.options ?? {}), body: e.target.value };
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              )}
+
+              {sc.type === 'night' && (
+                <div className="form-grid" style={{ marginTop: 8 }}>
+                  <div className="field">
+                    <label>{tr('tv.sceneOptDim', { pct: Math.round((opts.dimOpacity ?? 0.58) * 100) })}</label>
+                    <input
+                      type="range"
+                      min={0.15}
+                      max={0.85}
+                      step={0.05}
+                      value={opts.dimOpacity ?? 0.58}
+                      onChange={(e) =>
+                        updateScene(sc.id, (s) => {
+                          s.options = { ...(s.options ?? {}), dimOpacity: Number(e.target.value) };
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <label>{tr('tv.sceneOptSlideTag')}</label>
+                    <input
+                      className="input mono"
+                      maxLength={24}
+                      placeholder="night"
+                      value={opts.slideTag ?? 'night'}
+                      onChange={(e) =>
+                        updateScene(sc.id, (s) => {
+                          s.options = { ...(s.options ?? {}), slideTag: e.target.value.toLowerCase() };
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              )}
+
+              {sc.type === 'prices' && (
+                <div style={{ marginTop: 8 }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+                    <Switch
+                      on={opts.showPackages !== false}
+                      label={tr('tv.sceneOptShowPackages')}
+                      onChange={(v) =>
+                        updateScene(sc.id, (s) => {
+                          s.options = { ...(s.options ?? {}), showPackages: v };
+                        })
+                      }
+                    />
+                    <span>{tr('tv.sceneOptShowPackages')}</span>
+                  </label>
+                </div>
+              )}
+
+              {sc.type === 'promo_full' && (
+                <div style={{ marginTop: 8 }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+                    <Switch
+                      on={opts.showClock !== false}
+                      label={tr('tv.sceneOptShowClock')}
+                      onChange={(v) =>
+                        updateScene(sc.id, (s) => {
+                          s.options = { ...(s.options ?? {}), showClock: v };
+                        })
+                      }
+                    />
+                    <span>{tr('tv.sceneOptShowClock')}</span>
+                  </label>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+interface SceneMiniPreviewProps {
+  scene: TvScene;
+  slides: TvSlide[];
+  activeSlide?: TvSlide;
+  siteContent: SiteContent | null;
+  tr: TrFn;
+}
+
+function localizedPreview(val: unknown): string {
+  if (typeof val === 'string') return val;
+  if (val && typeof val === 'object') {
+    const rec = val as Record<string, unknown>;
+    return String(rec.uk ?? rec.pl ?? rec.en ?? rec.ru ?? '');
+  }
+  return '';
+}
+
+export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, tr }: SceneMiniPreviewProps) {
+  const opts = scene.options ?? {};
+
+  if (scene.type === 'map_only') {
+    return (
+      <div className="tv-mini-viewport">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <strong style={{ fontSize: 12 }}>{tr('tv.sceneType.map_only')}</strong>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <span className="pill" style={{ color: '#2ef2c4' }}>Standard: 12 / 20</span>
+            <span className="pill" style={{ color: '#e040fb' }}>Stream: 2 / 2</span>
+          </div>
+        </div>
+        <div
+          style={{
+            flex: 1,
+            background: '#131722',
+            borderRadius: 8,
+            border: '1px solid #222a3a',
+            display: 'grid',
+            gridTemplateColumns: 'repeat(8, minmax(0, 1fr))',
+            gap: 6,
+            padding: 12,
+            placeItems: 'center',
+          }}
+        >
+          {Array.from({ length: 16 }, (_, i) => (
+            <div
+              key={i}
+              style={{
+                width: '100%',
+                height: 26,
+                borderRadius: 5,
+                border: `1px solid ${i % 3 === 0 ? '#2ef2c4' : '#ff4d85'}`,
+                background: i % 3 === 0 ? 'rgba(46,242,196,0.16)' : 'rgba(255,77,133,0.14)',
+                display: 'grid',
+                placeItems: 'center',
+                fontSize: 10,
+                fontWeight: 700,
+              }}
+            >
+              {i + 1}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (scene.type === 'promo_full') {
+    return (
+      <div className="tv-mini-viewport" style={{ padding: 0, position: 'relative' }}>
+        {activeSlide ? (
+          <img
+            src={activeSlide.imageDataUrl}
+            alt={activeSlide.title ?? 'Promo'}
+            style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 8 }}
+          />
+        ) : (
+          <div style={{ margin: 'auto', fontSize: 12, color: '#6d778b' }}>{tr('tv.previewNoSlides')}</div>
+        )}
+        {opts.showClock !== false && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 10,
+              left: 10,
+              padding: '4px 10px',
+              borderRadius: 99,
+              background: 'rgba(7,9,14,0.8)',
+              fontSize: 11,
+              fontWeight: 700,
+            }}
+          >
+            VADE · 18:00
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (scene.type === 'prices') {
+    const zones = siteContent?.zones ?? [];
+    return (
+      <div className="tv-mini-viewport">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <strong style={{ fontSize: 12.5 }}>{tr('tv.sceneType.prices')}</strong>
+          <span className="pill" style={{ color: '#2ef2c4', borderColor: 'rgba(46,242,196,0.4)' }}>
+            Pt–Nd
+          </span>
+        </div>
+        <div style={{ flex: 1, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 8 }}>
+          {zones.length > 0 ? (
+            zones.slice(0, 4).map((z, idx) => (
+              <div
+                key={idx}
+                style={{
+                  background: '#131722',
+                  border: '1px solid #222a3a',
+                  borderRadius: 8,
+                  padding: 8,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                }}
+              >
+                <strong style={{ fontSize: 11.5 }}>{localizedPreview(z.name)}</strong>
+                {(z.rates ?? []).slice(0, 2).map((r, rIdx) => (
+                  <div key={rIdx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#a4aab3' }}>
+                    <span>{localizedPreview(r.days)}</span>
+                    <strong style={{ color: '#2ef2c4' }}>{r.price} zł</strong>
+                  </div>
+                ))}
+              </div>
+            ))
+          ) : (
+            <div style={{ margin: 'auto', fontSize: 12, color: '#6d778b' }}>{tr('tv.sceneType.prices')}</div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (scene.type === 'stream') {
+    const raw = (opts.streamUrl || siteContent?.liveStream?.url || '').trim();
+    const resolved = resolveStreamEmbedUrl(raw, 'localhost', opts.muted !== false);
+    return (
+      <div className="tv-mini-viewport" style={{ justifyContent: 'space-between', background: '#05070b' }}>
+        <span className="pill" style={{ alignSelf: 'flex-start', background: '#ef4444', color: '#fff', border: 0 }}>
+          LIVE
+        </span>
+        <div style={{ textAlign: 'center' }}>
+          <div style={{ fontSize: 13, fontWeight: 700 }}>{resolved ? resolved.label : tr('tv.sceneType.stream')}</div>
+          <div style={{ fontSize: 11, color: '#a4aab3', marginTop: 4 }}>{raw || 'SiteContent.liveStream.url'}</div>
+        </div>
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
+          <span className="pill">Standard: 12/20</span>
+          <span className="pill">Stream: 2/2</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (scene.type === 'announcement') {
+    const sev = opts.severity ?? 'info';
+    const borderCol = sev === 'urgent' ? '#ff4d85' : sev === 'warn' ? '#ffb547' : '#2ef2c4';
+    return (
+      <div className="tv-mini-viewport" style={{ display: 'grid', placeItems: 'center' }}>
+        <div
+          style={{
+            width: '82%',
+            padding: 14,
+            borderRadius: 10,
+            border: `1.5px solid ${borderCol}`,
+            background: '#131722',
+          }}
+        >
+          <div style={{ fontSize: 10, fontWeight: 800, color: borderCol }}>{sev.toUpperCase()}</div>
+          <div style={{ fontSize: 15, fontWeight: 800, marginTop: 4 }}>{opts.title || scene.name}</div>
+          <div style={{ fontSize: 11.5, color: '#cbd5e1', marginTop: 4 }}>{opts.body || '—'}</div>
+        </div>
+      </div>
+    );
+  }
+
+  // Night scene
+  const tag = (opts.slideTag || 'night').trim().toLowerCase();
+  const nightSlide = slides.find((s) => s.enabled && s.imageDataUrl && (s.tags ?? []).includes(tag));
+  return (
+    <div className="tv-mini-viewport" style={{ position: 'relative', justifyContent: 'center', alignItems: 'center', background: '#030407' }}>
+      {nightSlide && (
+        <img
+          src={nightSlide.imageDataUrl}
+          alt="Night"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            opacity: Math.max(0.1, 1 - (opts.dimOpacity ?? 0.58)),
+            borderRadius: 8,
+          }}
+        />
+      )}
+      <div style={{ position: 'relative', zIndex: 1, textAlign: 'center' }}>
+        <div style={{ fontSize: 10, letterSpacing: 2, color: '#2ef2c4' }}>NIGHT MODE</div>
+        <div style={{ fontSize: 32, fontWeight: 800 }}>02:30</div>
+      </div>
+    </div>
+  );
+}
