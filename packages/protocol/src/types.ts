@@ -318,6 +318,7 @@ export type AuditAction =
   | 'tv.publish'
   | 'tv.server_toggle'
   | 'tv.server_restart'
+  | 'tv.screen_command'
   | 'site.content_publish'
   | 'site.content_rollback'
   | 'media.upload'
@@ -749,6 +750,12 @@ export interface TvQrCard {
   scope?: TvQrScope;
 }
 
+export interface TvScreenConfig {
+  id: string;
+  name: string;
+  sceneId: string;
+}
+
 export interface TvDisplayConfig {
   schemaVersion?: TvSchemaVersion;
   updatedAt: number;
@@ -759,6 +766,7 @@ export interface TvDisplayConfig {
   autoPublish?: boolean;
   slides: TvSlide[];
   qrCards: TvQrCard[];
+  screens: TvScreenConfig[];
 }
 
 export type PublicTvDisplayConfig = Omit<TvDisplayConfig, 'localServerEnabled' | 'localServerPort' | 'autoPublish'>;

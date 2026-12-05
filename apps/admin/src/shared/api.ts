@@ -289,7 +289,9 @@ export type TvServerLogEvent =
   | 'error'
   | 'retry'
   | 'client_connect'
-  | 'client_disconnect';
+  | 'client_disconnect'
+  | 'screen_hello'
+  | 'screen_command';
 
 export interface TvServerLogEntry {
   id: number;
@@ -309,6 +311,33 @@ export interface TvServerStatus {
   retryAttempt: number;
   nextRetryAt: string | null;
   retryDelaySec: number | null;
+}
+
+export type TvScreenCommand = 'reload' | 'identify';
+
+export interface TvScreenStatus {
+  id: string;
+  name?: string;
+  sceneId: string;
+  source: 'lan' | 'site' | 'both' | 'config';
+  online: boolean;
+  tabCount: number;
+  width: number;
+  height: number;
+  userAgent?: string;
+  kioskVersion?: string;
+  lastSeen: string | null;
+}
+
+export interface TvScreenCommandResult {
+  ok: boolean;
+  delivered: number;
+  error?: string;
+}
+
+export interface TvScreensListResult {
+  screens: TvScreenStatus[];
+  remoteError?: string;
 }
 
 export interface TvPublishResult {
@@ -527,8 +556,11 @@ export interface VadeApi {
   getTvServerStatus(): Promise<TvServerStatus>;
   restartTvServer(): Promise<TvServerStatus>;
   getTvServerLogs(): Promise<TvServerLogEntry[]>;
+  listTvScreens(includeRemote?: boolean): Promise<TvScreensListResult>;
+  sendTvScreenCommand(screenId: string, command: TvScreenCommand, opts?: { durationMs?: number }): Promise<TvScreenCommandResult>;
   onTvServerStatus(cb: (s: TvServerStatus) => void): () => void;
   onTvServerLogs(cb: (logs: TvServerLogEntry[]) => void): () => void;
+  onTvScreens(cb: (screens: TvScreenStatus[]) => void): () => void;
   publishTvConfig(): Promise<TvPublishResult>;
   getTvPublishStatus(): Promise<TvPublishStatus>;
   onTvPublishStatus(cb: (s: TvPublishStatus) => void): () => void;
@@ -626,6 +658,8 @@ export const IPC = {
   tvServerStatus: 'tv:server-status',
   tvServerRestart: 'tv:server-restart',
   tvServerLogs: 'tv:server-logs',
+  tvScreensList: 'tv:screens-list',
+  tvScreenCommand: 'tv:screen-command',
   tvPublish: 'tv:publish',
   tvPublishStatus: 'tv:publish-status',
   tvCheckRemote: 'tv:check-remote',
@@ -654,6 +688,7 @@ export const IPC = {
   auditUpdate: 'audit:update',
   tvServerUpdate: 'tv:server-update',
   tvServerLogsUpdate: 'tv:server-logs-update',
+  tvScreensUpdate: 'tv:screens-update',
   tvPublishUpdate: 'tv:publish-update',
   mapPublishUpdate: 'map:publish-update',
   siteContentStatusUpdate: 'site:content-status-update',

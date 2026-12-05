@@ -305,5 +305,6 @@ export function defaultTvConfig(): TvDisplayConfig {
     autoPublish: true,
     slides: [],
     qrCards: [],
+    screens: [],
   };
 }

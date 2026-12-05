@@ -32,7 +32,7 @@
 | 09 | Модель контенту в лаунчері | `готово` | `feat/09-site-content-model` (launcher + site schema) | Модель `SiteContent`, `SiteContentStore`, `SiteContentPublisher`, IPC, аудит і бекап |
 | 10 | Вкладка «Контент» | `готово` | `feat/10-site-content-ui` (launcher) | Вкладка «Сайт → Контент», режим Власника, 4 мови `pl/uk/en/ru` з підсвіткою порожніх, `SaveBar`, синхронізація, історія/відкат, «На TV» з датами, імпорт ігор з матриці і превʼю сайту |
 | 11 | Медіатека R2 | `готово` | `feat/11-media-r2` (лаунчер + сайт) | Потрібен R2-бакет `vade-media` та біндинг `MEDIA` (власник) |
-| 12 | Реєстр екранів | `не почато` | — | — |
+| 12 | Реєстр екранів | `готово` | `feat/12-screens-registry` (лаунчер + сайт) | `?screen=<id>`, LAN hello + `reload`/`identify`, `POST/GET /api/tv-heartbeat`, `screens[]` (`map_promo`), таблиця «Екрани» в `TvView` |
 | 13 | Сцени | `не почато` | — | Сцена `stream` потребує `frame-src` для Twitch/YouTube у `vade/_headers` |
 | 14 | Розклад і дати банерів | `не почато` | — | — |
 | 15 | Візуальні доповнення TV | `не почато` | — | — |
@@ -262,3 +262,18 @@
   - Тести: `tests/media.test.mjs` (2 тести).
 - **Потрібно від власника**: створити R2-бакет `vade-media` (`npx wrangler r2 bucket create vade-media`) та підключити біндинг `MEDIA` у Cloudflare Pages.
 - **Результат**: `npm run typecheck` — exit 0; `npm run build:admin` — exit 0 (`apps/admin/out`); `npm test` (27/29 у sandbox) + `apps/agent/test/agent.test.ts` і `packages/protocol/test/siteSync.test.ts` (поза sandbox) — 29/29 файлів, 240/240 тестів зелені; паритет перекладів `uk/pl/en` — 749/749; у `VADE_Cyber_Club` `node --test tests/*.test.mjs` (`52/52`), `check-headers.mjs` і `check-xss-lint.mjs` пройшли.
+
+### 12 — Реєстр екранів
+
+- **Гілки**: `feat/12-screens-registry` у `Vade_Launcher` і `VADE_Cyber_Club` (НЕ злито в `main`).
+- **Лаунчер (`Vade_Launcher`)**:
+  - `packages/protocol/src/{types,tv,defaults,site-tv-schema.entry}.ts`: `TvScreenConfig`, `TvDisplayConfig.screens` (`sceneId: 'map_promo'`, макс. 64), `TV_SCREEN_ID_RE` (`/^[a-zA-Z0-9-]{1,32}$/`), `isValidTvScreenId`, `sanitizeTvScreenId` (fallback `'default'`), `deriveTvHeartbeatUrl`, дія аудиту `'tv.screen_command'`.
+  - `packages/kiosk/src/{config,tv}.{ts,html,css}`: читання `?screen=<id>` (`sanitizeScreenId` → `'default'`), LAN `?screen=<id>&w=&h=&v=` + SSE `welcome` → `POST /api/tv-hello` (`screen, width, height, userAgent, kioskVersion`), SSE-команди `reload` і `identify` (оверлей #tvIdentify на 10 с без inline `style=`), сайт-режим `POST /api/tv-heartbeat` раз на 60 с без токена (лише `screen, width, height`).
+  - `apps/admin/src/main/{tvServer,tvScreens,tvStore,index}.ts`, `shared/api.ts`, `preload/index.ts`: реєстр LAN-екранів у `TvServer` (онлайн, `lastSeen`, лічильник вкладок `tabCount`, офлайн-історія), таргетовані `sendScreenCommand('reload' | 'identify')`, `fetchRemoteTvScreens` та `mergeTvScreens`, IPC `tv:screens-list`, `tv:screen-command` і live-подія `tv:screens-update` із кешуванням `lastRemoteTvScreens`.
+  - `apps/admin/src/renderer/{TvView.tsx,HistoryView.tsx,styles.css,i18n/{uk,pl,en}.ts}`: таблиця «Екрани» в `TvView` (ID + копіювання URL, редагована назва, статус/вкладки/джерело, роздільність, остання активність, кнопки «Ідентифікувати» та «Оновити сторінку», додавання/видалення конфіг-екранів), паритет перекладів `uk/pl/en` — 778/778 ключів.
+  - Тести: `packages/protocol/test/tv.test.ts` (11 тестів), `packages/kiosk/test/kiosk.test.ts` (5 тестів), `apps/admin/test/tv.test.ts` (16 тестів).
+- **Сайт (`VADE_Cyber_Club`)**:
+  - `functions/api/tv-heartbeat.js`: `POST /api/tv-heartbeat` без токена (лише `screen`, `width`, `height`, ліміт 512 Б, валідація `isValidTvScreenId`, D1 `tv_screens`, rate-limit 10 req/хв на IP та 25 с між запитами для одного IP+screen, макс. 100 екранів); `GET /api/tv-heartbeat` лише з адмін-токеном (`ADMIN_TOKEN`/`VADE_TOKEN`, `no-store`).
+  - Експортовані `vade/tv.{html,js,css}` та згенеровані `functions/_lib/{tv,map,site-content}-schema.js`.
+  - Тести: `tests/tv-heartbeat.test.mjs` (3 тести).
+- **Результат**: `npm run typecheck` — exit 0; `npm run build:admin` — exit 0 (`apps/admin/out`); `npm test` (27/29 у sandbox) + `apps/agent/test/agent.test.ts` і `packages/protocol/test/siteSync.test.ts` (поза sandbox) — **29/29 файлів, 244/244 тестів** зелені; паритет перекладів `uk/pl/en` — 778/778; у `VADE_Cyber_Club` `node --test tests\*.test.mjs` (**55/55**), `check-headers.mjs` і `check-xss-lint.mjs` пройшли.
