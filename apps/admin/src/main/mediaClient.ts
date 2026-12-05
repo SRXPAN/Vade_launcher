@@ -6,6 +6,7 @@ import {
   deriveMediaFileUrl,
   detectMediaSignature,
   extractMediaKey,
+  isSecureTokenUrl,
   MEDIA_KEY_RE,
   MEDIA_MAX_VIDEO_BYTES,
   type MediaItem,
@@ -14,6 +15,7 @@ import {
 import type { MediaDeleteResult, MediaListResult, MediaUploadResult } from '../shared/api';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
+const INSECURE_URL_ERROR = 'Токен передається лише через https:// (http — тільки для localhost)';
 
 export interface MediaClientDeps {
   dataDir: string;
@@ -148,6 +150,10 @@ export class MediaClient {
       return { ok: false, error: 'URL сайту не вказано або некоректний', ms: Date.now() - started };
     }
 
+    if (!isSecureTokenUrl(apiUrl)) {
+      return { ok: false, code: 'insecure_url', error: INSECURE_URL_ERROR, ms: Date.now() - started };
+    }
+
     const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
     const cKey = this.cacheKey(apiUrl, sha256);
     const cached = this.hashCache[cKey];
@@ -251,6 +257,9 @@ export class MediaClient {
     if (!apiUrl) {
       return { ok: false, items: [], error: 'URL сайту не вказано або некоректний', ms: Date.now() - started };
     }
+    if (!isSecureTokenUrl(apiUrl)) {
+      return { ok: false, items: [], code: 'insecure_url', error: INSECURE_URL_ERROR, ms: Date.now() - started };
+    }
 
     const timeoutMs = this.d.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     try {
@@ -297,6 +306,9 @@ export class MediaClient {
     const apiUrl = deriveMediaApiUrl(site.url);
     if (!apiUrl) {
       return { ok: false, error: 'URL сайту не вказано або некоректний', ms: Date.now() - started };
+    }
+    if (!isSecureTokenUrl(apiUrl)) {
+      return { ok: false, code: 'insecure_url', error: INSECURE_URL_ERROR, ms: Date.now() - started };
     }
 
     const timeoutMs = this.d.timeoutMs ?? DEFAULT_TIMEOUT_MS;

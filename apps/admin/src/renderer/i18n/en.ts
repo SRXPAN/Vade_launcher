@@ -495,6 +495,7 @@ export const en: Record<I18nKey, string> = {
   'tv.publishErrBadResponse': 'Invalid response from the website',
   'tv.publishErrTimeout': 'The website did not respond within {sec} s',
   'tv.publishErrInvalidUrl': 'Website URL is missing or invalid',
+  'site.insecureUrl': 'The token is sent only over https:// — change the site URL (http is allowed only for localhost)',
   'tv.publishErrHttp': 'The website answered with HTTP {status}',
   'tv.publishErrNetwork': 'Cannot reach the website',
   'tv.publishErrNetworkCode': 'Cannot reach the website ({code})',

@@ -330,7 +330,14 @@ export interface TvServerStatus {
  * TV publish / remote check failure codes; the renderer translates them (tv.publishErr*).
  * Params: `timeout` -> { sec }, `http_error` -> { status }, `network` -> { code? } (raw OS code).
  */
-export type TvPublishErrorCode = 'stopped' | 'bad_response' | 'timeout' | 'invalid_url' | 'http_error' | 'network';
+export type TvPublishErrorCode =
+  | 'stopped'
+  | 'bad_response'
+  | 'timeout'
+  | 'invalid_url'
+  | 'insecure_url'
+  | 'http_error'
+  | 'network';
 export type TvPublishErrorParams = Record<string, string | number>;
 
 export interface TvPublishResult {
@@ -365,7 +372,7 @@ export interface TvPublishStatus {
 }
 
 /** Map publish failure codes; the renderer translates them (map.publishErr.*). */
-export type MapPublishErrorCode = 'no_url' | 'map_too_large' | 'payload_too_large' | 'timeout' | 'network' | `http_${number}`;
+export type MapPublishErrorCode = 'no_url' | 'insecure_url' | 'map_too_large' | 'payload_too_large' | 'timeout' | 'network' | `http_${number}`;
 /** Non-blocking notes about a successful publish. */
 export type MapPublishWarning = 'site_status_cap';
 export type MapPublishTrigger = 'auto' | 'manual';
@@ -407,6 +414,7 @@ export interface SiteContentVersion {
 export type SiteContentErrorCode =
   | 'needs_pull'
   | 'no_site_url'
+  | 'insecure_url'
   | 'invalid_content'
   | 'too_large'
   | 'invalid_id'
@@ -492,6 +500,7 @@ export interface MediaUploadResult {
   item?: MediaItem;
   status?: number;
   error?: string;
+  code?: MediaErrorCode;
   ms: number;
 }
 
@@ -500,11 +509,12 @@ export interface MediaListResult {
   items: MediaItem[];
   status?: number;
   error?: string;
+  code?: MediaErrorCode;
   ms: number;
 }
 
 /** Machine-readable media error codes (translated in the renderer). */
-export type MediaErrorCode = 'in_use' | 'usage_unknown';
+export type MediaErrorCode = 'in_use' | 'usage_unknown' | 'insecure_url';
 
 export interface MediaDeleteResult {
   ok: boolean;

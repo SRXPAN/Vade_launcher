@@ -65,6 +65,7 @@ const PUBLISH_ERROR_KEYS: Record<TvPublishErrorCode, I18nKey> = {
   bad_response: 'tv.publishErrBadResponse',
   timeout: 'tv.publishErrTimeout',
   invalid_url: 'tv.publishErrInvalidUrl',
+  insecure_url: 'site.insecureUrl',
   http_error: 'tv.publishErrHttp',
   network: 'tv.publishErrNetwork',
 };

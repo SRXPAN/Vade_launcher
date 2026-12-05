@@ -493,6 +493,7 @@ export const uk = {
   'tv.publishErrBadResponse': 'Некоректна відповідь сайту',
   'tv.publishErrTimeout': 'Сайт не відповів за {sec} с',
   'tv.publishErrInvalidUrl': 'URL сайту не вказано або він некоректний',
+  'site.insecureUrl': 'Токен передається лише через https:// — змініть URL сайту (http дозволено тільки для localhost)',
   'tv.publishErrHttp': 'Сайт відповів помилкою HTTP {status}',
   'tv.publishErrNetwork': 'Немає з’єднання з сайтом',
   'tv.publishErrNetworkCode': 'Немає з’єднання з сайтом ({code})',

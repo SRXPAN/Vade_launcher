@@ -495,6 +495,7 @@ export const pl: Record<I18nKey, string> = {
   'tv.publishErrBadResponse': 'Nieprawidłowa odpowiedź strony',
   'tv.publishErrTimeout': 'Strona nie odpowiedziała w ciągu {sec} s',
   'tv.publishErrInvalidUrl': 'Brak URL strony lub jest nieprawidłowy',
+  'site.insecureUrl': 'Token jest wysyłany tylko przez https:// — zmień adres strony (http tylko dla localhost)',
   'tv.publishErrHttp': 'Strona odpowiedziała błędem HTTP {status}',
   'tv.publishErrNetwork': 'Brak połączenia ze stroną',
   'tv.publishErrNetworkCode': 'Brak połączenia ze stroną ({code})',

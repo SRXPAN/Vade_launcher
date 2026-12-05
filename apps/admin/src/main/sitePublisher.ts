@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import {
   buildSitePayload,
+  isSecureTokenUrl,
   sitePayloadSignature,
   type PcRecord,
   type PcRuntime,
@@ -183,6 +184,9 @@ export class SitePublisher extends EventEmitter<{ status: [SiteStatus] }> {
     try {
       const u = new URL(url);
       if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('URL має починатися з https://');
+      if (!isSecureTokenUrl(u)) {
+        return { ok: false, error: 'insecure_url: токен передається лише через https:// (http — тільки для localhost)', ms: Date.now() - started };
+      }
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         'User-Agent': this.d.userAgent,

@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { deriveTvConfigUrl, toPublicTvConfig, type SiteSettings, type TvDisplayConfig } from '@vade/protocol';
+import { deriveTvConfigUrl, isSecureTokenUrl, toPublicTvConfig, type SiteSettings, type TvDisplayConfig } from '@vade/protocol';
 import type {
   MediaUploadResult,
   TvPublishErrorCode,
@@ -24,8 +24,10 @@ const PUBLIC_RASTER_DATA_URI_RE = /^data:image\/(webp|jpeg|jpg|png);base64,([A-Z
 const RETRYABLE_4XX = new Set([401, 403, 408, 429]);
 
 /** Whether a failed publish should be retried automatically (network/timeout, 5xx, 401/403/408/429). */
-export function isRetryablePublishFailure(result: Pick<TvPublishResult, 'ok' | 'status'>): boolean {
+export function isRetryablePublishFailure(result: Pick<TvPublishResult, 'ok' | 'status' | 'errorCode'>): boolean {
   if (result.ok) return false;
+  // A wrong config (plain-http URL) never fixes itself: wait for the next save.
+  if (result.errorCode === 'insecure_url' || result.errorCode === 'invalid_url') return false;
   if (result.status === undefined) return true;
   return result.status >= 500 || RETRYABLE_4XX.has(result.status);
 }
@@ -515,6 +517,10 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
         activeSource,
         hydratedCfg.updatedAt,
       );
+    }
+
+    if (!isSecureTokenUrl(url)) {
+      return this.finish({ ok: false, errorCode: 'insecure_url', ms: Date.now() - started }, activeSource, hydratedCfg.updatedAt);
     }
 
     const publicCfg = toPublicTvConfig(hydratedCfg);

@@ -67,7 +67,7 @@ export function MediaView({ settings, onOpenSiteTab }: Props) {
       } else {
         setItems([]);
         setListStatus(res.status);
-        setListError(res.error || t('media.loadFailed'));
+        setListError(res.code === 'insecure_url' ? t('site.insecureUrl') : res.error || t('media.loadFailed'));
       }
     } catch (e) {
       setListError(errorText(e));
@@ -92,6 +92,7 @@ export function MediaView({ settings, onOpenSiteTab }: Props) {
   const mediaErrorText = (res: { code?: string; error?: string }): string => {
     if (res.code === 'in_use') return t('media.errInUse');
     if (res.code === 'usage_unknown') return t('media.errUsageUnknown');
+    if (res.code === 'insecure_url') return t('site.insecureUrl');
     return res.error || t('media.deleteFailed');
   };
 
@@ -129,8 +130,8 @@ export function MediaView({ settings, onOpenSiteTab }: Props) {
             if (res.ok) {
               if (res.deduplicated) deduped++;
               else uploaded++;
-            } else if (res.error) {
-              toast('error', res.error);
+            } else if (res.error || res.code) {
+              toast('error', mediaErrorText(res));
             }
           }
           if (uploaded > 0 || deduped > 0) {
