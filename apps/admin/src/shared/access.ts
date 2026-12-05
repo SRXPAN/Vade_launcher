@@ -13,7 +13,8 @@ export type ProtectedFeature =
   | 'agent.update'
   | 'backup'
   | 'power.occupied'
-  | 'tv.edit';
+  | 'tv.edit'
+  | 'site.content';
 
 const OWNER_OCCUPIED_ACTIONS = new Set<PcAction>([
   'shutdown',

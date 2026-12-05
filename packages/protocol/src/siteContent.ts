@@ -1,0 +1,756 @@
+import { deriveSiteEndpointUrl } from './siteUrl';
+
+export const SITE_CONTENT_SCHEMA_VERSION = 1 as const;
+export const SUPPORTED_SITE_CONTENT_SCHEMA_VERSIONS = [1] as const;
+export const MAX_SITE_CONTENT_BYTES = 64 * 1024;
+export const MAX_SITE_CONTENT_VERSIONS = 30;
+
+export const ALLOWED_CONTENT_KEYS = [
+  'hours',
+  'zones',
+  'packages',
+  'liveStream',
+  'booking',
+  'games',
+  'highlights',
+  'reviews',
+  'faq',
+  'socials',
+  'links',
+  'promoBar',
+] as const;
+
+export type SiteContentLang = 'pl' | 'en' | 'uk' | 'ru';
+export type LocalizedText = string | Partial<Record<SiteContentLang, string>>;
+
+export interface SiteContentHourException {
+  date: string;
+  hours: string;
+  note?: LocalizedText;
+}
+
+export interface SiteContentHours {
+  mon?: string;
+  tue?: string;
+  wed?: string;
+  thu?: string;
+  fri?: string;
+  sat?: string;
+  sun?: string;
+  exceptions: SiteContentHourException[];
+}
+
+export interface SiteContentZoneRate {
+  days: LocalizedText;
+  hours?: LocalizedText;
+  price: number;
+}
+
+export interface SiteContentZone {
+  name: LocalizedText;
+  price?: number | '';
+  rates?: SiteContentZoneRate[];
+  unit?: LocalizedText;
+  featured?: boolean;
+  badge?: LocalizedText;
+  specs?: LocalizedText[];
+}
+
+export interface SiteContentPackage {
+  name: LocalizedText;
+  price: number | '';
+  unit?: LocalizedText;
+  details?: LocalizedText;
+  hours?: LocalizedText;
+  bonus?: LocalizedText;
+}
+
+export interface SiteContentLiveStream {
+  active: boolean;
+  url: string;
+  autoOffAt: number | string | null;
+  text?: LocalizedText;
+  subtitle?: LocalizedText;
+}
+
+export interface SiteContentBooking {
+  url: string;
+  title?: LocalizedText;
+  subtitle?: LocalizedText;
+}
+
+export interface SiteContentReviewQuote {
+  author: string;
+  text: LocalizedText;
+  stars?: number;
+  lang?: SiteContentLang;
+  translated?: LocalizedText;
+}
+
+export interface SiteContentReviews {
+  rating?: number;
+  count?: number;
+  showRatingFrom?: number;
+  url: string;
+  writeUrl: string;
+  quotes: SiteContentReviewQuote[];
+}
+
+export interface SiteContentFaqItem {
+  q: LocalizedText;
+  a: LocalizedText;
+}
+
+export type SiteContentSocialNetwork =
+  | 'instagram'
+  | 'tiktok'
+  | 'telegram'
+  | 'discord'
+  | 'youtube'
+  | 'facebook'
+  | 'whatsapp'
+  | 'viber'
+  | 'x';
+
+export interface SiteContentSocial {
+  network: SiteContentSocialNetwork;
+  url: string;
+}
+
+export type SiteContentLinkType = 'link' | 'social' | 'phone';
+
+export interface SiteContentLink {
+  id?: string;
+  type?: SiteContentLinkType;
+  icon?: string;
+  color?: string;
+  url: string;
+  title?: LocalizedText;
+  subtitle?: LocalizedText;
+}
+
+export interface SiteContentPromoBar {
+  enabled: boolean;
+  text: LocalizedText;
+  url: string;
+  startAt: number | string | null;
+  endAt: number | string | null;
+}
+
+export interface SiteContent {
+  schemaVersion: 1;
+  hours?: SiteContentHours;
+  zones?: SiteContentZone[];
+  packages?: SiteContentPackage[];
+  liveStream?: SiteContentLiveStream;
+  booking?: SiteContentBooking;
+  games?: LocalizedText[];
+  highlights?: LocalizedText[];
+  reviews?: SiteContentReviews;
+  faq?: SiteContentFaqItem[];
+  socials?: SiteContentSocial[];
+  links?: SiteContentLink[];
+  promoBar?: SiteContentPromoBar;
+}
+
+export interface SiteContentValidationError {
+  code: string;
+  message: string;
+  status: number;
+}
+
+const ALLOWED_LANGS: readonly SiteContentLang[] = ['pl', 'en', 'uk', 'ru'];
+const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+const ALLOWED_NETWORKS = new Set<string>([
+  'instagram',
+  'tiktok',
+  'telegram',
+  'discord',
+  'youtube',
+  'facebook',
+  'whatsapp',
+  'viber',
+  'x',
+]);
+const ALLOWED_ICONS = new Set<string>([
+  ...ALLOWED_NETWORKS,
+  'phone',
+  'utensils',
+  'trophy',
+  'handshake',
+  'map-pin',
+  'gamepad-2',
+  'monitor',
+  'link',
+]);
+const ALLOWED_LINK_TYPES = new Set<string>(['link', 'social', 'phone']);
+const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const CSS_VAR_COLOR_RE = /^var\(--accent(?:-2)?\)$/;
+const CTRL_RE = /[\u0000-\u001f\u007f]/g;
+const INVISIBLE_FORMAT_RE = /[\u0000-\u001f\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+const STRICT_TEL_RE = /^tel:\+?[0-9]{5,20}$/;
+const WARSAW_TIMEZONE = 'Europe/Warsaw';
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+function cleanStr(v: unknown, maxLen: number): string {
+  if (typeof v !== 'string') return '';
+  return v.replace(CTRL_RE, '').trim().slice(0, maxLen);
+}
+
+function sanitizeLocalized(v: unknown, maxLen: number): LocalizedText {
+  if (typeof v === 'string') return cleanStr(v, maxLen);
+  if (!isPlainObject(v)) return '';
+  const out: Partial<Record<SiteContentLang, string>> = {};
+  for (const [rawKey, rawVal] of Object.entries(v)) {
+    const key = rawKey === 'ua' ? 'uk' : rawKey;
+    if (!ALLOWED_LANGS.includes(key as SiteContentLang) || typeof rawVal !== 'string') continue;
+    out[key as SiteContentLang] = cleanStr(rawVal, maxLen);
+  }
+  return Object.keys(out).length ? out : '';
+}
+
+function hasText(v: unknown): boolean {
+  if (typeof v === 'string') return v.length > 0;
+  if (isPlainObject(v)) return Object.values(v).some((s) => typeof s === 'string' && s.length > 0);
+  return false;
+}
+
+/** Приймає лише валідні https:// URL без пробілів і керуючих символів. */
+export function sanitizeHttpsUrl(v: unknown): string {
+  if (typeof v !== 'string') return '';
+  const cleaned = v.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 500);
+  if (!cleaned || /\s/.test(cleaned)) return '';
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== 'https:' || !parsed.hostname) return '';
+    return cleaned;
+  } catch {
+    return '';
+  }
+}
+
+function sanitizeBookingUrl(v: unknown): string {
+  if (typeof v !== 'string') return '';
+  const cleaned = v.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 500);
+  if (!cleaned) return '';
+  if (STRICT_TEL_RE.test(cleaned)) return cleaned;
+  return sanitizeHttpsUrl(cleaned);
+}
+
+function sanitizeDayHours(v: unknown): string | null {
+  const s = cleanStr(v, 32).toLowerCase();
+  if (s === 'closed' || s === '24h') return s;
+  const m = s.match(/^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  const [, h1s, m1s, h2s, m2s] = m;
+  const h1 = Number(h1s);
+  const m1 = Number(m1s);
+  const h2 = Number(h2s);
+  const m2 = Number(m2s);
+  const validPair = (h: number, min: number) => h >= 0 && h <= 24 && min >= 0 && min <= 59 && (h < 24 || min === 0);
+  if (!validPair(h1, m1) || !validPair(h2, m2)) return null;
+  return `${String(h1).padStart(2, '0')}:${String(m1).padStart(2, '0')}-${String(h2).padStart(2, '0')}:${String(m2).padStart(2, '0')}`;
+}
+
+function sanitizeDateYmd(v: unknown): string | null {
+  const s = cleanStr(v, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const parsed = new Date(`${s}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== s) return null;
+  return s;
+}
+
+function zonedWallTimeToMs(
+  y: number,
+  m: number,
+  d: number,
+  hh: number,
+  mm: number,
+  ss: number,
+  timeZone = WARSAW_TIMEZONE,
+): number {
+  const utcGuess = Date.UTC(y, m - 1, d, hh, mm, ss);
+  try {
+    const fmtParts = (ms: number) => {
+      const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hourCycle: 'h23',
+      }).formatToParts(new Date(ms));
+      const get = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)?.value);
+      return Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
+    };
+    const candidate = utcGuess - (fmtParts(utcGuess) - utcGuess);
+    return utcGuess - (fmtParts(candidate) - candidate);
+  } catch {
+    return utcGuess;
+  }
+}
+
+function sanitizeTimestamp(v: unknown): number | string | null {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'number') {
+    return Number.isFinite(v) && v > 0 ? Math.floor(v) : null;
+  }
+  if (typeof v === 'string') {
+    const s = cleanStr(v, 64);
+    if (!s) return null;
+    if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+      const ms = Date.parse(s);
+      return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+    }
+    const naive = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?)?$/);
+    if (naive) {
+      const y = Number(naive[1]);
+      const m = Number(naive[2]);
+      const d = Number(naive[3]);
+      const hh = Number(naive[4] ?? '0');
+      const mm = Number(naive[5] ?? '0');
+      const ss = Number(naive[6] ?? '0');
+      const msPart = Number((naive[7] ?? '0').padEnd(3, '0'));
+      const calCheck = new Date(Date.UTC(y, m - 1, d));
+      if (
+        m >= 1 &&
+        m <= 12 &&
+        d >= 1 &&
+        d <= 31 &&
+        calCheck.getUTCFullYear() === y &&
+        calCheck.getUTCMonth() === m - 1 &&
+        calCheck.getUTCDate() === d &&
+        hh <= 23 &&
+        mm <= 59 &&
+        ss <= 59
+      ) {
+        return new Date(zonedWallTimeToMs(y, m, d, hh, mm, ss, WARSAW_TIMEZONE) + msPart).toISOString();
+      }
+      return null;
+    }
+    const ms = Date.parse(s);
+    if (!Number.isNaN(ms)) return new Date(ms).toISOString();
+  }
+  return null;
+}
+
+function sanitizePrice(v: unknown): number | '' {
+  if (v === '') return '';
+  if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100000) {
+    return Math.round(v * 100) / 100;
+  }
+  return '';
+}
+
+function sanitizeHours(raw: unknown): SiteContentHours | null {
+  if (!isPlainObject(raw)) return null;
+  const out: SiteContentHours = { exceptions: [] };
+  for (const day of DAYS) {
+    const cleanDay = sanitizeDayHours(raw[day]);
+    if (cleanDay) out[day] = cleanDay;
+  }
+  const exceptions: SiteContentHourException[] = [];
+  if (Array.isArray(raw.exceptions)) {
+    const seenDates = new Set<string>();
+    for (const item of raw.exceptions) {
+      if (exceptions.length >= 31) break;
+      if (!isPlainObject(item)) continue;
+      const date = sanitizeDateYmd(item.date);
+      const hours = sanitizeDayHours(item.hours);
+      if (!date || !hours || seenDates.has(date)) continue;
+      seenDates.add(date);
+      const note = sanitizeLocalized(item.note, 120);
+      exceptions.push({
+        date,
+        hours,
+        ...(hasText(note) ? { note } : {}),
+      });
+    }
+  }
+  out.exceptions = exceptions;
+  return out;
+}
+
+function sanitizeZones(raw: unknown): SiteContentZone[] {
+  if (!Array.isArray(raw)) return [];
+  const zones: SiteContentZone[] = [];
+  for (const item of raw) {
+    if (zones.length >= 16) break;
+    if (!isPlainObject(item)) continue;
+    const name = sanitizeLocalized(item.name, 80);
+    if (!hasText(name)) continue;
+
+    const zone: SiteContentZone = { name };
+    if (item.price !== undefined) {
+      zone.price = sanitizePrice(item.price);
+    }
+    if (Array.isArray(item.rates)) {
+      const rates: SiteContentZoneRate[] = [];
+      for (const r of item.rates) {
+        if (rates.length >= 14) break;
+        if (!isPlainObject(r)) continue;
+        const price = sanitizePrice(r.price);
+        if (price === '') continue;
+        const days = sanitizeLocalized(r.days, 60);
+        const hours = sanitizeLocalized(r.hours, 80);
+        if (!hasText(days)) continue;
+        rates.push({
+          days,
+          ...(hasText(hours) ? { hours } : {}),
+          price,
+        });
+      }
+      if (rates.length) zone.rates = rates;
+    }
+    const unit = sanitizeLocalized(item.unit, 20);
+    if (hasText(unit)) zone.unit = unit;
+    if (item.featured === true) zone.featured = true;
+    const badge = sanitizeLocalized(item.badge, 40);
+    if (hasText(badge)) zone.badge = badge;
+    if (Array.isArray(item.specs)) {
+      const specs = item.specs
+        .slice(0, 12)
+        .map((s) => sanitizeLocalized(s, 100))
+        .filter(hasText);
+      if (specs.length) zone.specs = specs;
+    }
+    zones.push(zone);
+  }
+  return zones;
+}
+
+function sanitizePackages(raw: unknown): SiteContentPackage[] {
+  if (!Array.isArray(raw)) return [];
+  const packs: SiteContentPackage[] = [];
+  for (const item of raw) {
+    if (packs.length >= 16) break;
+    if (!isPlainObject(item)) continue;
+    const name = sanitizeLocalized(item.name, 80);
+    if (!hasText(name)) continue;
+    const price = sanitizePrice(item.price);
+    const unit = sanitizeLocalized(item.unit, 20);
+    const details = sanitizeLocalized(item.details, 120);
+    const hours = sanitizeLocalized(item.hours, 80);
+    const bonus = sanitizeLocalized(item.bonus, 120);
+    packs.push({
+      name,
+      price,
+      ...(hasText(unit) ? { unit } : {}),
+      ...(hasText(details) ? { details } : {}),
+      ...(hasText(hours) ? { hours } : {}),
+      ...(hasText(bonus) ? { bonus } : {}),
+    });
+  }
+  return packs;
+}
+
+function sanitizeLiveStream(raw: unknown): SiteContentLiveStream | null {
+  if (!isPlainObject(raw)) return null;
+  const url = sanitizeHttpsUrl(raw.url);
+  const active = raw.active === true && Boolean(url);
+  const autoOffAt = sanitizeTimestamp(raw.autoOffAt);
+  const text = sanitizeLocalized(raw.text, 100);
+  const subtitle = sanitizeLocalized(raw.subtitle, 120);
+  return {
+    active,
+    url,
+    autoOffAt,
+    ...(hasText(text) ? { text } : {}),
+    ...(hasText(subtitle) ? { subtitle } : {}),
+  };
+}
+
+function sanitizeBooking(raw: unknown): SiteContentBooking | null {
+  if (!isPlainObject(raw)) return null;
+  const url = sanitizeBookingUrl(raw.url);
+  const title = sanitizeLocalized(raw.title, 80);
+  const subtitle = sanitizeLocalized(raw.subtitle, 120);
+  return {
+    url,
+    ...(hasText(title) ? { title } : {}),
+    ...(hasText(subtitle) ? { subtitle } : {}),
+  };
+}
+
+function sanitizeStringList(raw: unknown, maxItems: number, maxLen: number): LocalizedText[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LocalizedText[] = [];
+  for (const item of raw) {
+    if (out.length >= maxItems) break;
+    const val = sanitizeLocalized(item, maxLen);
+    if (hasText(val)) out.push(val);
+  }
+  return out;
+}
+
+function sanitizeReviews(raw: unknown): SiteContentReviews | null {
+  if (!isPlainObject(raw)) return null;
+  const out: SiteContentReviews = {
+    url: sanitizeHttpsUrl(raw.url),
+    writeUrl: sanitizeHttpsUrl(raw.writeUrl),
+    quotes: [],
+  };
+  if (typeof raw.rating === 'number' && Number.isFinite(raw.rating) && raw.rating >= 1 && raw.rating <= 5) {
+    out.rating = Math.round(raw.rating * 10) / 10;
+  }
+  if (typeof raw.count === 'number' && Number.isFinite(raw.count) && raw.count >= 0) {
+    out.count = Math.min(1_000_000, Math.floor(raw.count));
+  }
+  if (typeof raw.showRatingFrom === 'number' && Number.isFinite(raw.showRatingFrom) && raw.showRatingFrom >= 0) {
+    out.showRatingFrom = Math.min(100_000, Math.floor(raw.showRatingFrom));
+  }
+  const quotes: SiteContentReviewQuote[] = [];
+  if (Array.isArray(raw.quotes)) {
+    for (const q of raw.quotes) {
+      if (quotes.length >= 20) break;
+      if (!isPlainObject(q)) continue;
+      const author = cleanStr(q.author, 80);
+      const text = sanitizeLocalized(q.text, 800);
+      if (!author || !hasText(text)) continue;
+      const item: SiteContentReviewQuote = { author, text };
+      if (typeof q.stars === 'number' && Number.isFinite(q.stars)) {
+        item.stars = Math.min(5, Math.max(1, Math.round(q.stars)));
+      }
+      const qLangRaw = cleanStr(q.lang, 10).toLowerCase();
+      const qLang = qLangRaw === 'ua' ? 'uk' : qLangRaw;
+      if (qLang && ALLOWED_LANGS.includes(qLang as SiteContentLang)) {
+        item.lang = qLang as SiteContentLang;
+      }
+      const translated = sanitizeLocalized(q.translated, 100);
+      if (hasText(translated)) item.translated = translated;
+      quotes.push(item);
+    }
+  }
+  out.quotes = quotes;
+  return out;
+}
+
+function sanitizeFaq(raw: unknown): SiteContentFaqItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SiteContentFaqItem[] = [];
+  for (const item of raw) {
+    if (out.length >= 30) break;
+    if (!isPlainObject(item)) continue;
+    const q = sanitizeLocalized(item.q, 200);
+    if (!hasText(q)) continue;
+    const a = sanitizeLocalized(item.a, 1000);
+    out.push({ q, a });
+  }
+  return out;
+}
+
+function sanitizeSocials(raw: unknown): SiteContentSocial[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SiteContentSocial[] = [];
+  for (const item of raw) {
+    if (out.length >= 16) break;
+    if (!isPlainObject(item)) continue;
+    const network = cleanStr(item.network, 32).toLowerCase();
+    const url = sanitizeHttpsUrl(item.url);
+    if (!ALLOWED_NETWORKS.has(network) || !url) continue;
+    out.push({ network: network as SiteContentSocialNetwork, url });
+  }
+  return out;
+}
+
+function sanitizeLinks(raw: unknown): SiteContentLink[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SiteContentLink[] = [];
+  for (const item of raw) {
+    if (out.length >= 30) break;
+    if (!isPlainObject(item)) continue;
+    const id = cleanStr(item.id, 48).replace(/[^a-zA-Z0-9_-]/g, '');
+    const type = typeof item.type === 'string' && ALLOWED_LINK_TYPES.has(item.type) ? (item.type as SiteContentLinkType) : undefined;
+    const icon = typeof item.icon === 'string' ? cleanStr(item.icon, 32).toLowerCase() : '';
+    const colorRaw = cleanStr(item.color, 32);
+    const color = HEX_COLOR_RE.test(colorRaw) || CSS_VAR_COLOR_RE.test(colorRaw) ? colorRaw : '';
+    const cleanedTel = typeof item.url === 'string' ? item.url.replace(INVISIBLE_FORMAT_RE, '').trim() : '';
+    const url =
+      type === 'phone' && STRICT_TEL_RE.test(cleanedTel)
+        ? cleanedTel
+        : sanitizeHttpsUrl(item.url);
+    const title = sanitizeLocalized(item.title, 80);
+    const subtitle = sanitizeLocalized(item.subtitle, 140);
+    if (!hasText(title) && !url && type !== 'phone') continue;
+    out.push({
+      ...(id ? { id } : {}),
+      ...(type ? { type } : {}),
+      ...(ALLOWED_ICONS.has(icon) ? { icon } : {}),
+      ...(color ? { color } : {}),
+      url,
+      ...(hasText(title) ? { title } : {}),
+      ...(hasText(subtitle) ? { subtitle } : {}),
+    });
+  }
+  return out;
+}
+
+function sanitizePromoBar(raw: unknown): SiteContentPromoBar | null {
+  if (!isPlainObject(raw)) return null;
+  const text = sanitizeLocalized(raw.text, 200);
+  const url = sanitizeHttpsUrl(raw.url);
+  const startAt = sanitizeTimestamp(raw.startAt);
+  const endAt = sanitizeTimestamp(raw.endAt);
+  return {
+    enabled: raw.enabled === true && hasText(text),
+    text,
+    url,
+    startAt,
+    endAt,
+  };
+}
+
+/** Returns an empty default site content document (schemaVersion 1). */
+export function defaultSiteContent(): SiteContent {
+  return {
+    schemaVersion: SITE_CONTENT_SCHEMA_VERSION,
+    hours: { exceptions: [] },
+    zones: [],
+    packages: [],
+    liveStream: { active: false, url: '', autoOffAt: null },
+    booking: { url: '' },
+    games: [],
+    highlights: [],
+    reviews: { url: '', writeUrl: '', quotes: [] },
+    faq: [],
+    socials: [],
+    links: [],
+    promoBar: { enabled: false, text: '', url: '', startAt: null, endAt: null },
+  };
+}
+
+/** Trims and strips control characters from a site content version note (max 140 chars). */
+export function cleanVersionNote(rawNote: unknown): string {
+  return cleanStr(rawNote, 140);
+}
+
+/** Валідує базову структуру та schemaVersion вхідного payload до санітизації. */
+export function validateSiteContentPayload(raw: unknown): SiteContentValidationError | null {
+  if (!isPlainObject(raw)) {
+    return { code: 'bad_payload', message: 'Invalid payload', status: 400 };
+  }
+  if (
+    raw.schemaVersion !== undefined &&
+    (typeof raw.schemaVersion !== 'number' ||
+      !(SUPPORTED_SITE_CONTENT_SCHEMA_VERSIONS as readonly number[]).includes(raw.schemaVersion))
+  ) {
+    return { code: 'bad_schema_version', message: 'Unsupported site content schema version', status: 400 };
+  }
+  return null;
+}
+
+/** Санітизує документ контенту сайту за білим списком ключів, типами, довжинами й https-URL. */
+export function sanitizeSiteContent(raw: unknown): SiteContent | null {
+  if (validateSiteContentPayload(raw)) return null;
+  const src = raw as Record<string, unknown>;
+
+  const out: SiteContent = { schemaVersion: SITE_CONTENT_SCHEMA_VERSION };
+
+  if (src.hours !== undefined) {
+    const clean = sanitizeHours(src.hours);
+    if (clean) out.hours = clean;
+  }
+  if (src.zones !== undefined) {
+    out.zones = sanitizeZones(src.zones);
+  }
+  if (src.packages !== undefined) {
+    out.packages = sanitizePackages(src.packages);
+  }
+  if (src.liveStream !== undefined) {
+    const clean = sanitizeLiveStream(src.liveStream);
+    if (clean) out.liveStream = clean;
+  }
+  if (src.booking !== undefined) {
+    const clean = sanitizeBooking(src.booking);
+    if (clean) out.booking = clean;
+  }
+  if (src.games !== undefined) {
+    out.games = sanitizeStringList(src.games, 30, 60);
+  }
+  if (src.highlights !== undefined) {
+    out.highlights = sanitizeStringList(src.highlights, 12, 80);
+  }
+  if (src.reviews !== undefined) {
+    const clean = sanitizeReviews(src.reviews);
+    if (clean) out.reviews = clean;
+  }
+  if (src.faq !== undefined) {
+    out.faq = sanitizeFaq(src.faq);
+  }
+  if (src.socials !== undefined) {
+    out.socials = sanitizeSocials(src.socials);
+  }
+  if (src.links !== undefined) {
+    out.links = sanitizeLinks(src.links);
+  }
+  if (src.promoBar !== undefined) {
+    const clean = sanitizePromoBar(src.promoBar);
+    if (clean) out.promoBar = clean;
+  }
+
+  return out;
+}
+
+function mergeContentValue(base: unknown, patch: unknown): unknown {
+  if (Array.isArray(patch)) return patch;
+  if (isPlainObject(patch)) {
+    const out: Record<string, unknown> = isPlainObject(base) ? { ...base } : {};
+    for (const [key, val] of Object.entries(patch)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+      if (val !== undefined) {
+        const prev = Object.prototype.hasOwnProperty.call(out, key) ? out[key] : undefined;
+        out[key] = mergeContentValue(prev, val);
+      }
+    }
+    return out;
+  }
+  return patch;
+}
+
+/**
+ * Merges a base content document with an overlay (or `{ content: ... }`),
+ * recursively merging plain objects and replacing arrays/primitives, then sanitizes the result.
+ */
+export function mergeSiteContent(base: unknown, overlay: unknown): SiteContent {
+  const merged: Record<string, unknown> = { schemaVersion: SITE_CONTENT_SCHEMA_VERSION };
+
+  const applyLayer = (layer: unknown) => {
+    if (!isPlainObject(layer)) return;
+    for (const key of ALLOWED_CONTENT_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(layer, key) && layer[key] !== undefined) {
+        merged[key] = mergeContentValue(merged[key], layer[key]);
+      }
+    }
+  };
+
+  applyLayer(base);
+  const overlaySource = isPlainObject(overlay) && isPlainObject(overlay.content) ? overlay.content : overlay;
+  applyLayer(overlaySource);
+
+  return sanitizeSiteContent(merged) ?? defaultSiteContent();
+}
+
+/** Derives `/api/site-content` from the configured club status webhook URL. */
+export function deriveSiteContentUrl(siteStatusUrl: string): string | null {
+  return deriveSiteEndpointUrl(siteStatusUrl, '/api/site-content');
+}
+
+/** Derives `/api/site-content/versions` from the configured club status webhook URL. */
+export function deriveSiteContentVersionsUrl(siteStatusUrl: string): string | null {
+  return deriveSiteEndpointUrl(siteStatusUrl, '/api/site-content/versions');
+}
+
+/** Derives `/api/site-content/rollback` from the configured club status webhook URL. */
+export function deriveSiteContentRollbackUrl(siteStatusUrl: string): string | null {
+  return deriveSiteEndpointUrl(siteStatusUrl, '/api/site-content/rollback');
+}
+
+/** Derives `/content.default.json` from the configured club status webhook URL. */
+export function deriveSiteDefaultContentUrl(siteStatusUrl: string): string | null {
+  return deriveSiteEndpointUrl(siteStatusUrl, '/content.default.json');
+}

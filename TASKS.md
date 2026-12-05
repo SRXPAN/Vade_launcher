@@ -29,7 +29,7 @@
 | 06 | Один кіоск і одна схема | `готово` | `feat/06-unified-kiosk-schema` (launcher + site) | Пакет `packages/kiosk`, `tvServer.ts` без `renderKioskHtml()`, `kiosk:export`, `schemas:generate` (`tv-schema.js`, `map-schema.js`), `schemaVersion: 2` (Р2 і Р3 закрито) |
 | 07 | `/api/site-content` | `не почато` | — | Залежить від рішення щодо `security/hardening` (Р1) |
 | 08 | Нові блоки сайту | `не почато` | — | Р10 |
-| 09 | Модель контенту в лаунчері | `не почато` | — | — |
+| 09 | Модель контенту в лаунчері | `готово` | `feat/09-site-content-model` (launcher + site schema) | Модель `SiteContent`, `SiteContentStore`, `SiteContentPublisher`, IPC, аудит і бекап |
 | 10 | Вкладка «Контент» | `не почато` | — | — |
 | 11 | Медіатека R2 | `не почато` | — | Потрібен R2-бакет (власник) |
 | 12 | Реєстр екранів | `не почато` | — | — |
@@ -215,3 +215,11 @@
 - **Зміни**: єдиний кіоск `packages/kiosk` (HTML/CSS/TS без фреймворку, збирається esbuild у `dist/`) для LAN (SSE `/api/events` + Wi-Fi/LAN QR) і сайту (опитування 30 с + без `'unsafe-inline'`/`style=`), заміна `renderKioskHtml()` у `tvServer.ts`, `npm run kiosk:export -- <шлях до vade/>`, генератор `functions/_lib/{tv,map}-schema.js` із `packages/protocol`, `schemaVersion: 2` у `TvDisplayConfig` (сайт приймає 1 і 2), скріншоти «до»/«після» 1920×1080 у Playwright.
 - **Гілки**: `feat/06-unified-kiosk-schema` (від `feat/05-tv-server-reliable` у launcher; від `feat/03-map-publish` у site).
 - **Результат**: `npm run build:kiosk`, `npm run build:admin`, `npm run typecheck` (0 помилок по `protocol`, `kiosk`, `agent`, `admin`), `npm test` (`25/25` файлів, `210/210` тестів із урахуванням `agent.test.ts` і `siteSync.test.ts` поза пісочницею), у `VADE_Cyber_Club`: `node --test tests/*.test.mjs` (`49/49` passed), `check-headers`, `check-xss-lint` (27 файлів чисто), `wrangler pages dev` smoke-check (`/tv`, `/tv.js`, `/tv.css`, `/api/tv-config` `schemaVersion: 2`, `/api/map-layout`). Скріншоти Playwright 1920×1080 («до» vs «після») підтвердили піксельну відповідність верстки (`#tvRoot` 1920×1080, `.tv-top`, `#tvMap`, `.tv-bottom`, `#tvRight`, `#tvBanners`, `#tvQrRow` — 0 розбіжностей, 0 помилок консолі на сайті). Виправлено знахідки рецензента: збереження `schemaVersion: 2` у `TvStore.mapConfigImages()`, порядок шляхів `resolveKioskDistDir()` і синхронізація `out/kiosk` у `dev.mjs`/`build.mjs`, чистий tree-shaking `tv-schema.js` без `BROWSER_IDS`/`DEFAULT_POST_SESSION_CLEAN`, відсіювання порожніх QR-карток, автоперепідключення SSE при `EventSource.CLOSED`, таймаут/`inflight` у `pollTvConfig()` та тести `packages/kiosk/test/kiosk.test.ts`. Коміти: `1e9c90f` (launcher, плюс оновлення `TASKS.md`), `893f418` (site, містить також зміни Завдання 07).
+
+### 09 — Модель і публікатор контенту в лаунчері
+
+- **Файли (launcher)**: `packages/protocol/src/{types,siteContent,site-content-schema.entry,index}.ts`, `scripts/generate-site-schemas.mjs`, `apps/admin/src/main/{siteContentStore,siteContentPublisher,backup,index}.ts`, `apps/admin/src/shared/{access,api}.ts`, `apps/admin/src/preload/index.ts`, `apps/admin/src/renderer/HistoryView.tsx`, `apps/admin/src/renderer/i18n/{uk,pl,en}.ts`.
+- **Файли (site)**: `functions/_lib/site-content-schema.js` (згенерований), `functions/_lib/site-content.js` (імпортує згенеровану схему без дублювання).
+- **Тести**: `packages/protocol/test/{siteContent,siteSync}.test.ts`, `apps/admin/test/siteContent.test.ts`.
+- **Гілка**: `feat/09-site-content-model` (від `feat/06-unified-kiosk-schema` у launcher).
+- **Результат**: `npm run typecheck` — exit 0 (`protocol`, `kiosk`, `agent`, `admin`); `npm test` — 27/27 файлів, 229/229 тестів зелені (25/27 у sandbox + `agent.test.ts` та `siteSync.test.ts` поза sandbox); у `VADE_Cyber_Club` `node --test tests/*.test.mjs` (50/50), `check-headers.mjs` і `check-xss-lint.mjs` пройшли. Виконано незалежне рев'ю і виправлено всі знайдені зауваження.

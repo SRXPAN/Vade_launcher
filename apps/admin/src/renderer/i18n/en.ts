@@ -430,6 +430,8 @@ export const en: Record<I18nKey, string> = {
   'audit.action.tv.publish': 'Published TV display to website',
   'audit.action.tv.server_toggle': 'Toggled local TV server',
   'audit.action.tv.server_restart': 'Restarted local TV server',
+  'audit.action.site.content_publish': 'Published website content',
+  'audit.action.site.content_rollback': 'Rolled back website content',
   'tv.title': 'Hall TV Display',
   'tv.subtitle': 'Live 2D PC map (60%) + 16:9 promo banners & QR cards (40%)',
   'tv.unlockHint': 'Editing banners, QR cards, and publishing requires Owner mode (PIN).',

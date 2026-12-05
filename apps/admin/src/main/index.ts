@@ -1,7 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { BrowserWindow, ipcMain, Menu, nativeTheme, shell, Tray } from 'electron';
-import { deriveTvConfigUrl, sanitizeMapLayout, type AppSettings, type AuditAction, type DiagNotifyArgs, type PcRecord, type RestartLauncherApp, type ThemeMode, type TvDisplayConfig } from '@vade/protocol';
+import {
+  deriveTvConfigUrl,
+  sanitizeMapLayout,
+  type AppSettings,
+  type AuditAction,
+  type DiagNotifyArgs,
+  type PcRecord,
+  type RestartLauncherApp,
+  type SiteContent,
+  type ThemeMode,
+  type TvDisplayConfig,
+} from '@vade/protocol';
 import { app, dialog } from 'electron';
 import { requiresOwnerForAction, RoleController } from '../shared/access';
 import {
@@ -28,6 +39,8 @@ import { MaintenanceQueue } from './maintenanceQueue';
 import { localIpv4, scanNetwork } from './scanner';
 import { MapPublisher } from './mapPublisher';
 import { WolScheduler } from './scheduler';
+import { SiteContentPublisher } from './siteContentPublisher';
+import { SiteContentStore } from './siteContentStore';
 import { SitePublisher } from './sitePublisher';
 import { AdminStore } from './store';
 import { TvPublisher } from './tvPublisher';
@@ -108,6 +121,7 @@ function start(): void {
     audit.record({ role: st.role, operatorName: st.operatorName, action, targets, details });
   };
   const tvStore = new TvStore(store.dir);
+  const siteContentStore = new SiteContentStore(store.dir);
   const hub = new AgentHub(store);
   const tvServer = new TvServer({
     getConfig: () => tvStore.getHydratedConfig(),
@@ -139,6 +153,7 @@ function start(): void {
       tvStore.reloadFromDisk();
       void tvServer.reconfigure();
     },
+    siteContentReloadFromDisk: () => siteContentStore.reloadFromDisk(),
   };
   const autoBackup = new AutoBackupScheduler(backupStore, app.getVersion(), (iso) => {
     store.setLastAutoBackupAt(iso);
@@ -192,6 +207,18 @@ function start(): void {
     getMapLayout: () => store.mapLayout,
     userAgent: `VadeAdmin/${app.getVersion()}`,
   });
+  const siteContentPublisher = new SiteContentPublisher({
+    getSiteSettings: () => store.settings.site,
+    getContent: () => siteContentStore.get(),
+    saveContent: (content) => siteContentStore.save(content),
+    userAgent: `VadeLauncher/${app.getVersion()}`,
+    onPublish: (res, note) => {
+      if (res.ok) recordAudit('site.content_publish', [], note || res.url);
+    },
+    onRollback: (res, id) => {
+      if (res.ok) recordAudit('site.content_rollback', [], `v${id}`);
+    },
+  });
   const icon = appIcon(32);
 
   hub.on('runtimes', (r) => {
@@ -213,6 +240,9 @@ function start(): void {
   });
   tvPublisher.on('status', (s) => win?.webContents.send(IPC.tvPublishUpdate, s));
   mapPublisher.on('status', (st) => win?.webContents.send(IPC.mapPublishUpdate, st));
+  siteContentPublisher.on('status', (s) => {
+    if (win && !win.isDestroyed()) win.webContents.send(IPC.siteContentStatusUpdate, s);
+  });
   queue.on('status', (s) => win?.webContents.send(IPC.queueUpdate, s));
   updater.on('status', (s) => win?.webContents.send(IPC.agentUpdateUpdate, s));
   deploy.on('status', (s) => win?.webContents.send(IPC.deployUpdate, s));
@@ -343,6 +373,28 @@ function start(): void {
     return res;
   });
   ipcMain.handle(IPC.mapPublishStatus, () => mapPublisher.status());
+  ipcMain.handle(IPC.siteContentGet, () => siteContentStore.get());
+  ipcMain.handle(IPC.siteContentSave, (_e, content: SiteContent) => {
+    role.requireOwner('site.content');
+    return siteContentStore.save(content);
+  });
+  ipcMain.handle(IPC.siteContentPull, () => {
+    role.requireOwner('site.content');
+    return siteContentPublisher.pull();
+  });
+  ipcMain.handle(IPC.siteContentPublish, (_e, note?: string) => {
+    role.requireOwner('site.content');
+    return siteContentPublisher.publish(note);
+  });
+  ipcMain.handle(IPC.siteContentVersions, () => {
+    role.requireOwner('site.content');
+    return siteContentPublisher.listVersions();
+  });
+  ipcMain.handle(IPC.siteContentRollback, (_e, id: number) => {
+    role.requireOwner('site.content');
+    return siteContentPublisher.rollback(Number(id));
+  });
+  ipcMain.handle(IPC.siteContentStatus, () => siteContentPublisher.status());
   ipcMain.handle(IPC.mapExport, async (_e, layout: unknown) => {
     if (!win) return { ok: false };
     try {
