@@ -23,6 +23,7 @@ import {
   parseNameList,
   publicPcStatus,
   sanitizePublicMapLayout,
+  PUBLIC_MAP_LIMITS,
   sanitizePublicTvConfig,
   sanitizeQrText,
   SEED_PCS,
@@ -417,6 +418,7 @@ describe('generated site schema bundles', () => {
         MAP_LIMITS: typeof MAP_LIMITS;
         LANDMARK_KINDS: typeof LANDMARK_KINDS;
         MAX_MAP_LAYOUT_BYTES: typeof MAX_MAP_LAYOUT_BYTES;
+        PUBLIC_MAP_LIMITS: typeof PUBLIC_MAP_LIMITS;
         sanitizePublicMapLayout: typeof sanitizePublicMapLayout;
       };
 
@@ -468,13 +470,23 @@ describe('generated site schema bundles', () => {
       expect(siteMap.MAP_LIMITS).toEqual(MAP_LIMITS);
       expect(siteMap.LANDMARK_KINDS).toEqual(LANDMARK_KINDS);
       expect(siteMap.MAX_MAP_LAYOUT_BYTES).toBe(MAX_MAP_LAYOUT_BYTES);
+      expect(siteMap.PUBLIC_MAP_LIMITS).toEqual(PUBLIC_MAP_LIMITS);
 
       const mapInputs: unknown[] = [
         null,
         [],
         { version: 2, cols: 10, rows: 8 },
-        { cols: 12, rows: 10, pcs: [{ id: 1, x: 2, y: 3, ip: '10.0.0.1' }] },
+        { cols: 12, rows: 10, pcs: [{ id: 1, x: 2, y: 3, ip: '192.0.2.1' }] },
         defaultMapLayout(),
+        {
+          version: 1,
+          cols: 100,
+          rows: 100,
+          pcs: [{ id: 100000, x: 1, y: 1 }, { id: 2, x: 90, y: 90 }],
+          landmarks: [{ kind: 'server', x: 2, y: 2 }],
+          labels: [{ text: 'Wi-Fi', x: 1, y: 1 }, { text: '‮Salt', x: 2, y: 2, zone: ' ' }],
+          zones: [{ name: '', x: 0, y: 0, w: 2, h: 2, color: '#ABCDEF' }],
+        },
       ];
       for (const mapInput of mapInputs) {
         expect(siteMap.sanitizePublicMapLayout(mapInput)).toEqual(sanitizePublicMapLayout(mapInput));

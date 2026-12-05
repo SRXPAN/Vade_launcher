@@ -130,11 +130,23 @@ export const MAP_LIMITS = {
   maxZoneNameLength: 40,
 } as const;
 
-/** Limits of the public website map (/api/map-layout); used only when publishing. Keep in sync with the club website. */
+/**
+ * Limits of the public website map (/api/map-layout); used only when publishing and by the website sanitizer
+ * (`sanitizePublicMapLayout`, generated into the site's functions/_lib/map-schema.js). Keep in sync with the club website.
+ */
 export const PUBLIC_MAP_LIMITS = {
+  minCols: 6,
   maxCols: 64,
+  minRows: 4,
   maxRows: 64,
   maxPcs: 500,
+  maxPcId: 99_999,
+  maxWalls: 2000,
+  maxLandmarks: 200,
+  maxLabels: 200,
+  maxZones: 50,
+  maxLabelLength: 40,
+  maxZoneNameLength: 40,
 } as const;
 
 /** The website shows live status for at most this many PCs. */
@@ -382,75 +394,146 @@ export type PublicMapResult = { ok: true; layout: PublicMapLayout } | { ok: fals
 /** Control, zero-width and bidi characters removed from public map texts. Keep in sync with the club website. */
 const PUBLIC_TEXT_STRIP_RE = /[\u0000-\u001f\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 const PUBLIC_TEXT_MAX = 40;
-const PUBLIC_PC_ID_MAX = 99_999;
 
 /** Strips control / zero-width / bidi characters, trims and caps a public map text at 40 characters. */
 export function cleanPublicMapText(v: unknown): string {
   return typeof v === 'string' ? v.replace(PUBLIC_TEXT_STRIP_RE, '').trim().slice(0, PUBLIC_TEXT_MAX) : '';
 }
 
-const looksLikeWifi = (...texts: unknown[]): boolean => texts.some((t) => looksLikeWifiLabel(t) || isWifiQrText(t));
+const looksLikeWifi = (v: unknown): boolean => looksLikeWifiLabel(v) || isWifiQrText(v);
+
+const PUBLIC_LANDMARK_KINDS: ReadonlySet<string> = new Set(LANDMARK_KINDS.filter((k) => k !== 'server'));
+const ROTATIONS: ReadonlySet<unknown> = new Set([0, 90, 180, 270]);
 
 /**
- * Builds the public map for the club website. Rules (the website applies the same ones):
- *  - pcs keep only { id, x, y }; ids outside 1..99999 are dropped;
- *  - walls / landmarks / labels / zones carry no `id`; 'server' landmarks are dropped;
- *  - texts lose control / zero-width / bidi characters, are trimmed and capped at 40 characters;
- *    a label that mentions Wi-Fi or a password is dropped, such a zone keeps its box with an empty name;
- *  - colours are #rrggbb only.
+ * Builds the public map for the club website from the local layout. The output is exactly what
+ * `sanitizePublicMapLayout` (the website's sanitizer) returns for it, so the site stores it unchanged.
  * A grid larger than PUBLIC_MAP_LIMITS is shrunk when the content fits into it; otherwise the result is
  * `{ ok: false, code: 'map_too_large' }` and nothing should be published (content is never clamped away).
  */
 export function toPublicMapLayout(input: unknown): PublicMapResult {
   const src = sanitizeMapLayout(input);
-
-  const pcs: MapPcSlot[] = src.pcs
-    .filter((p) => Number.isInteger(p.id) && p.id >= 1 && p.id <= PUBLIC_PC_ID_MAX)
-    .map(({ id, x, y }) => ({ id, x, y }));
-  const walls: MapWall[] = src.walls.map(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2 }));
-  const landmarks: PublicMapLandmark[] = src.landmarks
-    .filter((m) => m.kind !== 'server')
-    .map(({ kind, x, y, rot }) => ({ kind, x, y, rot }));
-
-  const labels: PublicMapLabel[] = [];
-  for (const l of src.labels) {
-    const text = cleanPublicMapText(l.text);
-    const zone = cleanPublicMapText(l.zone);
-    if (!text || looksLikeWifi(l.text, text, l.zone, zone)) continue;
-    labels.push(zone ? { text, x: l.x, y: l.y, zone } : { text, x: l.x, y: l.y });
-  }
-
-  const zones: PublicMapZoneBox[] = src.zones.map((z) => {
-    const name = cleanPublicMapText(z.name);
-    return {
-      name: looksLikeWifi(z.name, name) ? '' : name,
-      x: z.x,
-      y: z.y,
-      w: z.w,
-      h: z.h,
-      color: HEX_COLOR.test(z.color) ? z.color.toLowerCase() : ZONE_COLORS[0].value,
-    };
-  });
+  const pcs = src.pcs.filter((p) => p.id >= 1 && p.id <= PUBLIC_MAP_LIMITS.maxPcId);
+  if (pcs.length > PUBLIC_MAP_LIMITS.maxPcs) return { ok: false, code: 'map_too_large' };
 
   let { cols, rows } = src;
   if (cols > PUBLIC_MAP_LIMITS.maxCols || rows > PUBLIC_MAP_LIMITS.maxRows) {
-    const need = minGridSize({ pcs, walls, landmarks, labels, zones });
+    const need = minGridSize({
+      pcs,
+      walls: src.walls,
+      landmarks: src.landmarks.filter((m) => PUBLIC_LANDMARK_KINDS.has(m.kind)),
+      labels: src.labels.filter((l) => cleanPublicMapText(l.text) && !looksLikeWifi(l.text) && !looksLikeWifi(l.zone)),
+      zones: src.zones,
+    });
     if (need.cols > PUBLIC_MAP_LIMITS.maxCols || need.rows > PUBLIC_MAP_LIMITS.maxRows) return { ok: false, code: 'map_too_large' };
     cols = Math.min(cols, PUBLIC_MAP_LIMITS.maxCols);
     rows = Math.min(rows, PUBLIC_MAP_LIMITS.maxRows);
   }
-  if (pcs.length > PUBLIC_MAP_LIMITS.maxPcs) return { ok: false, code: 'map_too_large' };
 
-  return { ok: true, layout: { version: 1, cols, rows, pcs, walls, landmarks, labels, zones } };
+  const layout = sanitizePublicMapLayout({ ...src, cols, rows });
+  return layout ? { ok: true, layout } : { ok: false, code: 'map_too_large' };
 }
 
-/** Validates and normalises a public MapLayout payload; returns null for non-objects or unsupported versions. */
+/**
+ * The club website's map sanitizer (POST and GET of /api/map-layout), generated into the site's
+ * functions/_lib/map-schema.js. Rules:
+ *  - the grid is clamped to PUBLIC_MAP_LIMITS (6..64 × 4..64); everything is clamped into the grid;
+ *  - pcs keep only { id, x, y }; ids must be integers 1..99999; duplicates and two pcs in one cell are dropped;
+ *  - walls / landmarks / labels / zones carry no `id`; 'server' landmarks are dropped;
+ *  - texts lose control / zero-width / bidi characters, are trimmed and capped at 40 characters;
+ *    a label whose raw text or zone mentions Wi-Fi / a password is dropped; such a zone keeps its box with an
+ *    empty name; a blank zone name stays empty (the site does not caption it);
+ *  - colours are #rrggbb (lower case), anything else becomes the default blue.
+ * Returns null for non-objects, arrays and versions other than 1. Idempotent; never mutates the input.
+ */
 export function sanitizePublicMapLayout(input: unknown): PublicMapLayout | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-  const version = (input as Record<string, unknown>).version;
-  if (version !== undefined && version !== 1) return null;
-  const result = toPublicMapLayout(input);
-  return result.ok ? result.layout : null;
+  const src = input as Record<string, unknown>;
+  if (src.version !== undefined && src.version !== 1) return null;
+  const L = PUBLIC_MAP_LIMITS;
+  const arr = (v: unknown): Record<string, unknown>[] =>
+    Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x)) : [];
+
+  const cols = Math.round(clamp(num(src.cols) ?? 24, L.minCols, L.maxCols));
+  const rows = Math.round(clamp(num(src.rows) ?? 14, L.minRows, L.maxRows));
+
+  const pcs: MapPcSlot[] = [];
+  const pcIds = new Set<number>();
+  const cells = new Set<string>();
+  for (const p of arr(src.pcs)) {
+    const id = num(p.id);
+    const x = num(p.x);
+    const y = num(p.y);
+    if (id === null || x === null || y === null || !Number.isInteger(id) || id < 1 || id > L.maxPcId || pcIds.has(id)) continue;
+    const cx = Math.round(clamp(x, 0, cols - 1));
+    const cy = Math.round(clamp(y, 0, rows - 1));
+    const cellKey = `${cx},${cy}`;
+    if (cells.has(cellKey)) continue;
+    pcIds.add(id);
+    cells.add(cellKey);
+    pcs.push({ id, x: cx, y: cy });
+    if (pcs.length >= L.maxPcs) break;
+  }
+
+  const walls: MapWall[] = [];
+  const wallKeys = new Set<string>();
+  for (const s of arr(src.walls)) {
+    const c = [num(s.x1), num(s.y1), num(s.x2), num(s.y2)];
+    if (c.some((v) => v === null)) continue;
+    let [x1, y1, x2, y2] = c.map((v, i) => Math.round(clamp(v!, 0, i % 2 ? rows : cols)));
+    if (x1 !== x2 && y1 !== y2) continue;
+    if (x1 === x2 && y1 === y2) continue;
+    if (x1 > x2 || y1 > y2) [x1, y1, x2, y2] = [x2, y2, x1, y1];
+    const key = `${x1},${y1},${x2},${y2}`;
+    if (wallKeys.has(key)) continue;
+    wallKeys.add(key);
+    walls.push({ x1, y1, x2, y2 });
+    if (walls.length >= L.maxWalls) break;
+  }
+
+  const landmarks: PublicMapLandmark[] = [];
+  for (const m of arr(src.landmarks)) {
+    const kind = typeof m.kind === 'string' ? m.kind : '';
+    const x = num(m.x);
+    const y = num(m.y);
+    if (!PUBLIC_LANDMARK_KINDS.has(kind) || x === null || y === null) continue;
+    const rot = (ROTATIONS.has(m.rot) ? m.rot : 0) as Rotation;
+    landmarks.push({ kind: kind as LandmarkKind, x: half(clamp(x, 0.5, cols - 0.5)), y: half(clamp(y, 0.5, rows - 0.5)), rot });
+    if (landmarks.length >= L.maxLandmarks) break;
+  }
+
+  const labels: PublicMapLabel[] = [];
+  for (const t of arr(src.labels)) {
+    if (looksLikeWifi(t.text) || looksLikeWifi(t.zone)) continue;
+    const text = cleanPublicMapText(t.text);
+    const x = num(t.x);
+    const y = num(t.y);
+    if (!text || x === null || y === null) continue;
+    const label: PublicMapLabel = { text, x: half(clamp(x, 0, cols)), y: half(clamp(y, 0, rows)) };
+    const zone = cleanPublicMapText(t.zone);
+    if (zone) label.zone = zone;
+    labels.push(label);
+    if (labels.length >= L.maxLabels) break;
+  }
+
+  const zones: PublicMapZoneBox[] = [];
+  for (const z of arr(src.zones)) {
+    const x = num(z.x);
+    const y = num(z.y);
+    const w = num(z.w);
+    const h = num(z.h);
+    if (x === null || y === null || w === null || h === null) continue;
+    const zx = Math.round(clamp(x, 0, cols - 1));
+    const zy = Math.round(clamp(y, 0, rows - 1));
+    const zw = Math.round(clamp(w, 1, cols - zx));
+    const zh = Math.round(clamp(h, 1, rows - zy));
+    const name = looksLikeWifi(z.name) ? '' : cleanPublicMapText(z.name);
+    const color = typeof z.color === 'string' && HEX_COLOR.test(z.color.trim()) ? z.color.trim().toLowerCase() : ZONE_COLORS[0].value;
+    zones.push({ name, x: zx, y: zy, w: zw, h: zh, color });
+    if (zones.length >= L.maxZones) break;
+  }
+
+  return { version: 1, cols, rows, pcs, walls, landmarks, labels, zones };
 }
 
 /** Derives the club website map layout endpoint (/api/map-layout) from the configured site webhook URL. */
