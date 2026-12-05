@@ -163,6 +163,16 @@ export class TvStore {
     return this.getHydratedConfig();
   }
 
+  /** `updatedAt` of the stored config; cheap (no image hydration). */
+  getUpdatedAt(): number {
+    return this.storedConfig.updatedAt ?? 0;
+  }
+
+  /** Whether auto-publish to the website is enabled; cheap (no image hydration). */
+  isAutoPublish(): boolean {
+    return this.storedConfig.autoPublish !== false;
+  }
+
   /** Returns the config with `@asset:<file>` references hydrated back into `data:image/...;base64,...`. */
   getHydratedConfig(): TvDisplayConfig {
     return this.mapConfigImages(this.storedConfig, (ref) => {

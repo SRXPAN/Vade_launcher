@@ -23,9 +23,93 @@ export function isRetryablePublishFailure(result: Pick<TvPublishResult, 'ok' | '
 
 type TimerKind = 'debounce' | 'retry';
 
+/** `<site>/api/tv-config?meta=1`: the site answers with just `{ "updatedAt": <number|null> }`. */
+export function tvConfigMetaUrl(tvConfigUrl: string): string {
+  const u = new URL(tvConfigUrl);
+  u.searchParams.set('meta', '1');
+  return u.toString();
+}
+
+async function discardBody(res: Response): Promise<void> {
+  try {
+    await res.body?.cancel();
+  } catch {
+    // already consumed or closed
+  }
+}
+
+/** Reads at most `maxBytes` of the body; the rest is dropped and `truncated` is set. */
+async function readBodyCapped(res: Response, maxBytes: number): Promise<{ text: string; truncated: boolean }> {
+  if (!res.body) return { text: '', truncated: false };
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let truncated = false;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (total + value.byteLength > maxBytes) {
+        chunks.push(value.subarray(0, maxBytes - total));
+        total = maxBytes;
+        truncated = true;
+        break;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } finally {
+    if (truncated) await reader.cancel().catch(() => undefined);
+    else reader.releaseLock();
+  }
+  return { text: Buffer.concat(chunks).toString('utf8'), truncated };
+}
+
+/** Old sites (before `?meta=1`) answer with the full config, which starts with `{"updatedAt":<n>,`. */
+const LEADING_UPDATED_AT_RE = /^\s*\{\s*"updatedAt"\s*:\s*(\d{1,16})\s*[,}]/;
+
+/**
+ * Extracts the remote `updatedAt` from a `/api/tv-config` answer: a number, `null` when the site has
+ * no config yet, or `'bad'` for anything else. Only the numeric `updatedAt` is used, so both the
+ * new meta answer and an old site's full config work. An answer over the size cap is a bad response,
+ * except an old site's full config whose leading `updatedAt` can be read from the first bytes.
+ */
+export function parseRemoteUpdatedAt(text: string, truncated: boolean): number | null | 'bad' {
+  if (truncated) {
+    const m = LEADING_UPDATED_AT_RE.exec(text);
+    return m ? Number(m[1]) : 'bad';
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return 'bad';
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data) || !('updatedAt' in data)) return 'bad';
+  const raw = (data as { updatedAt: unknown }).updatedAt;
+  if (raw === null) return null;
+  if ((typeof raw !== 'number' && typeof raw !== 'string') || raw === '') return 'bad';
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 'bad';
+}
+
+/** Max bytes read from `GET /api/tv-config?meta=1`; a bigger answer is a bad response. */
+export const REMOTE_META_MAX_BYTES = 64 * 1024;
+/** Right after a successful publish the site is treated as up to date without a request (avoids stale caches). */
+export const FRESH_AFTER_PUBLISH_MS = 30_000;
+
+/** Cheap local state used for status/scheduling decisions (no image hydration). */
+export interface TvLocalMeta {
+  updatedAt: number;
+  autoPublish: boolean;
+}
+
 export interface TvPublisherDeps {
   getSiteSettings: () => SiteSettings;
+  /** Full config with images; read only when actually publishing. */
   getHydratedConfig: () => TvDisplayConfig;
+  /** Cheap `updatedAt`/`autoPublish` lookup; falls back to `getHydratedConfig()` when omitted. */
+  getLocalMeta?: () => TvLocalMeta;
   userAgent: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
@@ -57,6 +141,8 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
   private remoteInFlight: Promise<TvRemoteStatus> | null = null;
   private publishEpoch = 0;
   private stopped = false;
+  private lastOkAtMs: number | null = null;
+  private lastOkUpdatedAt: number | null = null;
 
   constructor(private readonly d: TvPublisherDeps) {
     super();
@@ -88,11 +174,11 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
     this.retryAttempt = 0;
     this.nextRetryAt = null;
 
-    const cfg = this.d.getHydratedConfig();
-    this.remote.localUpdatedAt = cfg.updatedAt;
+    const meta = this.localMeta();
+    this.remote.localUpdatedAt = meta.updatedAt;
     const url = deriveTvConfigUrl(this.d.getSiteSettings().url);
 
-    if (cfg.autoPublish === false || !url) {
+    if (!meta.autoPublish || !url) {
       this.pending = false;
       if (hadState) this.emit('status', this.status());
       return;
@@ -197,6 +283,16 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
       const url = deriveTvConfigUrl(site.url);
       const nowIso = new Date().toISOString();
 
+      // Just published this exact config: trust it instead of possibly reading a stale cached copy.
+      if (
+        url &&
+        this.lastOkAtMs !== null &&
+        Date.now() - this.lastOkAtMs < FRESH_AFTER_PUBLISH_MS &&
+        this.lastOkUpdatedAt === localUpdatedAt
+      ) {
+        return { ...this.remote };
+      }
+
       if (!url) {
         if (this.stopped || this.publishEpoch !== epochBefore) return { ...this.remote };
         this.remote = {
@@ -212,7 +308,7 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
 
       const timeoutMs = this.d.timeoutMs ?? DEFAULT_TIMEOUT_MS;
       try {
-        const res = await (this.d.fetchImpl ?? fetch)(url, {
+        const res = await (this.d.fetchImpl ?? fetch)(tvConfigMetaUrl(url), {
           method: 'GET',
           cache: 'no-store',
           headers: {
@@ -224,12 +320,12 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
         });
 
         if (this.stopped || this.publishEpoch !== epochBefore) {
-          await res.arrayBuffer().catch(() => undefined);
+          await discardBody(res);
           return { ...this.remote };
         }
 
         if (!res.ok) {
-          await res.arrayBuffer().catch(() => undefined);
+          await discardBody(res);
           this.remote = {
             state: 'unreachable',
             checkedAt: nowIso,
@@ -242,15 +338,11 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
           return { ...this.remote };
         }
 
-        const data = (await res.json()) as Record<string, unknown> | null;
+        const body = await readBodyCapped(res, REMOTE_META_MAX_BYTES);
         if (this.stopped || this.publishEpoch !== epochBefore) return { ...this.remote };
 
-        const rawUpdatedAt =
-          data && typeof data === 'object' && !Array.isArray(data) && data.updatedAt != null && data.updatedAt !== ''
-            ? Number(data.updatedAt)
-            : Number.NaN;
-
-        if (!Number.isFinite(rawUpdatedAt) || rawUpdatedAt < 0) {
+        const parsed = parseRemoteUpdatedAt(body.text, body.truncated);
+        if (parsed === 'bad') {
           this.remote = {
             state: 'unreachable',
             checkedAt: nowIso,
@@ -263,7 +355,8 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
           return { ...this.remote };
         }
 
-        const remoteUpdatedAt = Math.floor(rawUpdatedAt);
+        // `null`: the site has no TV config stored yet.
+        const remoteUpdatedAt = parsed;
         const latestLocalUpdatedAt = this.safeLocalUpdatedAt();
         const state: TvRemoteSyncState = remoteUpdatedAt === latestLocalUpdatedAt ? 'synced' : 'outdated';
         this.remote = {
@@ -276,7 +369,7 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
         this.emit('status', this.status());
         // The site holds an older config than this PC: republish if auto-publish would have done it anyway.
         // A newer remote (e.g. published from another PC) is left alone.
-        if (remoteUpdatedAt < latestLocalUpdatedAt) this.maybeAutoRepublish(latestLocalUpdatedAt);
+        if ((remoteUpdatedAt ?? -1) < latestLocalUpdatedAt) this.maybeAutoRepublish(latestLocalUpdatedAt);
         return { ...this.remote };
       } catch (e) {
         if (this.stopped || this.publishEpoch !== epochBefore) return { ...this.remote };
@@ -326,7 +419,7 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
   private canAutoPublish(): boolean {
     if (this.stopped) return false;
     try {
-      if (this.d.getHydratedConfig().autoPublish === false) return false;
+      if (!this.localMeta().autoPublish) return false;
     } catch {
       return false;
     }
@@ -391,7 +484,7 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
         body,
         signal: AbortSignal.timeout(timeoutMs),
       });
-      await res.arrayBuffer().catch(() => undefined);
+      await discardBody(res);
 
       return this.finish(
         {
@@ -435,6 +528,8 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
       this.retryAttempt = 0;
       this.nextRetryAt = null;
       this.blockedUpdatedAt = null;
+      this.lastOkAtMs = Date.now();
+      this.lastOkUpdatedAt = publishedUpdatedAt;
       const latestLocalUpdatedAt = this.safeLocalUpdatedAt();
       this.remote = {
         state: latestLocalUpdatedAt === publishedUpdatedAt ? 'synced' : 'outdated',
@@ -466,9 +561,15 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
     return result;
   }
 
+  private localMeta(): TvLocalMeta {
+    if (this.d.getLocalMeta) return this.d.getLocalMeta();
+    const cfg = this.d.getHydratedConfig();
+    return { updatedAt: cfg.updatedAt ?? 0, autoPublish: cfg.autoPublish !== false };
+  }
+
   private safeLocalUpdatedAt(): number {
     try {
-      return this.d.getHydratedConfig().updatedAt ?? 0;
+      return this.localMeta().updatedAt ?? 0;
     } catch {
       return 0;
     }

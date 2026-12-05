@@ -179,6 +179,7 @@ function start(): void {
   const tvPublisher = new TvPublisher({
     getSiteSettings: () => store.settings.site,
     getHydratedConfig: () => tvStore.getHydratedConfig(),
+    getLocalMeta: () => ({ updatedAt: tvStore.getUpdatedAt(), autoPublish: tvStore.isAutoPublish() }),
     userAgent: `VadeLauncher/${app.getVersion()}`,
     onPublish: (res, source) => {
       const summary = res.ok
@@ -566,7 +567,7 @@ function start(): void {
           tvPublisher.cancelPending();
           tvPublisher.resetRemote();
         } else {
-          if (tvStore.getHydratedConfig().autoPublish === false) {
+          if (!tvStore.isAutoPublish()) {
             tvPublisher.cancelPending();
           } else {
             tvPublisher.schedulePublish();

@@ -14,7 +14,7 @@ import {
 } from '@vade/protocol';
 import { buildBackupEntries, validateAndImportBackupZip, writeBackupZip, type BackupStoreLike } from '../src/main/backup';
 import { AdminStore } from '../src/main/store';
-import { TvPublisher } from '../src/main/tvPublisher';
+import { FRESH_AFTER_PUBLISH_MS, parseRemoteUpdatedAt, REMOTE_META_MAX_BYTES, TvPublisher } from '../src/main/tvPublisher';
 import { resolveKioskDistDir, TV_SERVER_MAX_LOGS, TV_SERVER_RETRY_DELAYS_MS, TvServer } from '../src/main/tvServer';
 import type { TvServerLogEntry, TvServerStatus } from '../src/shared/api';
 import { TvStore } from '../src/main/tvStore';
@@ -1650,6 +1650,142 @@ describe('TvPublisher retry policy (review fix 04)', () => {
     expect(posts).toBe(4);
     expect(gets).toBe(1);
     expect(publisher.status().pending).toBe(false);
+  });
+});
+
+describe('TvPublisher remote check via ?meta=1 (review fix 04)', () => {
+  function setup(respond: (url: string) => Response | Promise<Response>) {
+    const store = new TvStore(tmp);
+    store.save({
+      ...defaultTvConfig(),
+      autoPublish: false,
+      slides: [{ id: 's1', enabled: true, imageDataUrl: PNG_DATA_URL, mode: 'image_only' }],
+    });
+    const getHydratedConfig = vi.fn(() => store.getHydratedConfig());
+    const urls: string[] = [];
+    const publisher = new TvPublisher({
+      getSiteSettings: () => TEST_SITE,
+      getHydratedConfig,
+      getLocalMeta: () => ({ updatedAt: store.getUpdatedAt(), autoPublish: store.isAutoPublish() }),
+      userAgent: 'VadeAdmin/test',
+      fetchImpl: async (input, init) => {
+        if (init?.method === 'POST') return new Response('{"ok":true}', { status: 200 });
+        urls.push(String(input));
+        return respond(String(input));
+      },
+    });
+    return { store, publisher, getHydratedConfig, urls };
+  }
+
+  it('TvStore.getUpdatedAt/isAutoPublish match the stored config without hydrating images', () => {
+    const store = new TvStore(tmp);
+    const saved = store.save({ ...defaultTvConfig(), autoPublish: false });
+    expect(store.getUpdatedAt()).toBe(saved.updatedAt);
+    expect(store.isAutoPublish()).toBe(false);
+    expect(new TvStore(tmp).getUpdatedAt()).toBe(saved.updatedAt);
+  });
+
+  it('asks for ?meta=1 and never hydrates the config (no images loaded) while checking', async () => {
+    const { store, publisher, getHydratedConfig, urls } = setup(
+      () => new Response(JSON.stringify({ updatedAt: store.getUpdatedAt() }), { status: 200 }),
+    );
+    const st = await publisher.checkRemote();
+    expect(st.state).toBe('synced');
+    expect(urls).toHaveLength(1);
+    const u = new URL(urls[0]);
+    expect(u.pathname).toBe('/api/tv-config');
+    expect(u.searchParams.get('meta')).toBe('1');
+    expect(getHydratedConfig).not.toHaveBeenCalled();
+
+    // outdated + periodic polling + status() also stay hydration-free
+    store.save({ ...store.getHydratedConfig(), lang: 'en', autoPublish: true });
+    getHydratedConfig.mockClear();
+    vi.useFakeTimers();
+    publisher.notifyLocalChange();
+    publisher.startRemotePolling();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(urls).toHaveLength(2);
+    publisher.status();
+    expect(getHydratedConfig).not.toHaveBeenCalled();
+    publisher.stop();
+  });
+
+  it('works with an old site that returns the full config (only the numeric updatedAt is used)', async () => {
+    let body = '';
+    // an old site ignores ?meta=1 and answers with the full config
+    const { store, publisher, urls } = setup(() => new Response(body, { status: 200 }));
+    const local = store.getUpdatedAt();
+    const fullConfig = (updatedAt: number, padKb: number) =>
+      JSON.stringify({
+        updatedAt,
+        lang: 'pl',
+        defaultSlideDurationSec: 8,
+        slides: [{ id: 'x', enabled: true, mode: 'image_only', imageDataUrl: `data:image/png;base64,${'A'.repeat(padKb * 1024)}` }],
+        qrCards: [],
+      });
+
+    body = fullConfig(local, 1);
+    expect((await publisher.checkRemote()).state).toBe('synced');
+    body = fullConfig(local - 5, 1);
+    const outdated = await publisher.checkRemote();
+    expect(outdated.state).toBe('outdated');
+    expect(outdated.remoteUpdatedAt).toBe(local - 5);
+
+    // Old site with large images (> 64 KB): the leading updatedAt is still read
+    body = fullConfig(local, 300);
+    const big = await publisher.checkRemote();
+    expect(big.state).toBe('synced');
+    expect(big.remoteUpdatedAt).toBe(local);
+
+    // String updatedAt is accepted as a number; new site with an empty D1 -> null -> outdated
+    body = JSON.stringify({ updatedAt: String(local) });
+    expect((await publisher.checkRemote()).state).toBe('synced');
+    body = JSON.stringify({ updatedAt: null });
+    const empty = await publisher.checkRemote();
+    expect(empty.state).toBe('outdated');
+    expect(empty.remoteUpdatedAt).toBeNull();
+    expect(urls.every((u) => u.endsWith('/api/tv-config?meta=1'))).toBe(true);
+  });
+
+  it('a response over 64 KB that is not an old full config is a bad response, not a crash', async () => {
+    const huge = JSON.stringify({ lang: 'pl', pad: 'x'.repeat(REMOTE_META_MAX_BYTES + 10), updatedAt: 1 });
+    const { publisher } = setup(() => new Response(huge, { status: 200 }));
+    const st = await publisher.checkRemote();
+    expect(st.state).toBe('unreachable');
+    expect(st.remoteUpdatedAt).toBeNull();
+
+    expect(parseRemoteUpdatedAt('{"updatedAt":5}', false)).toBe(5);
+    expect(parseRemoteUpdatedAt('{"updatedAt":null}', false)).toBeNull();
+    expect(parseRemoteUpdatedAt('{"nope":1}', false)).toBe('bad');
+    expect(parseRemoteUpdatedAt('[1]', false)).toBe('bad');
+    expect(parseRemoteUpdatedAt('not json', false)).toBe('bad');
+    expect(parseRemoteUpdatedAt('{"updatedAt":-1}', false)).toBe('bad');
+    expect(parseRemoteUpdatedAt('{"updatedAt":{"x":1}}', false)).toBe('bad');
+    expect(parseRemoteUpdatedAt('{"lang":"pl","updatedAt":5', true)).toBe('bad');
+    expect(parseRemoteUpdatedAt('{"updatedAt":5,"lang":"p', true)).toBe(5);
+  });
+
+  it('treats the site as up to date for 30 s after a successful publish without asking it', async () => {
+    vi.useFakeTimers();
+    const { store, publisher, urls } = setup(() => new Response(JSON.stringify({ updatedAt: 1 }), { status: 200 }));
+    expect((await publisher.publish('manual')).ok).toBe(true);
+    const st = await publisher.checkRemote();
+    expect(urls).toHaveLength(0);
+    expect(st.state).toBe('synced');
+    expect(st.remoteUpdatedAt).toBe(store.getUpdatedAt());
+
+    await vi.advanceTimersByTimeAsync(FRESH_AFTER_PUBLISH_MS);
+    expect((await publisher.checkRemote()).state).toBe('outdated');
+    expect(urls).toHaveLength(1);
+
+    // A local change inside the window is checked right away
+    await publisher.publish('manual');
+    await vi.advanceTimersByTimeAsync(10);
+    store.save({ ...store.getHydratedConfig(), lang: 'en' });
+    publisher.notifyLocalChange();
+    await publisher.checkRemote();
+    expect(urls).toHaveLength(2);
+    publisher.stop();
   });
 });
 
