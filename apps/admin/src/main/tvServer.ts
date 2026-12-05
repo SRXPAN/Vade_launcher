@@ -10,10 +10,30 @@ import {
   type PcRuntime,
   type TvDisplayConfig,
 } from '@vade/protocol';
-import type { TvServerLogEntry, TvServerLogEvent, TvServerLogLevel, TvServerStatus } from '../shared/api';
+import {
+  TV_SERVER_MAX_LOGS,
+  type TvServerErrorCode,
+  type TvServerLogEntry,
+  type TvServerLogEvent,
+  type TvServerLogLevel,
+  type TvServerParams,
+  type TvServerStatus,
+} from '../shared/api';
 
 export const TV_SERVER_RETRY_DELAYS_MS = [5_000, 30_000, 120_000] as const;
-export const TV_SERVER_MAX_LOGS = 200;
+export { TV_SERVER_MAX_LOGS };
+
+/** Maps a raw OS listen error code to the status error code shown (translated) in the UI. */
+export function tvServerErrorCode(osCode: string | undefined): TvServerErrorCode {
+  if (osCode === 'EADDRINUSE') return 'port_in_use';
+  if (osCode === 'EACCES') return 'port_forbidden';
+  return 'unknown';
+}
+
+/** Keeps only short identifier-like OS codes (e.g. EADDRINUSE) so no free text reaches logs. */
+function osErrorCode(code: unknown): string {
+  return typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,31}$/.test(code) ? code : 'UNKNOWN';
+}
 
 export interface TvServerDeps {
   getConfig: () => TvDisplayConfig;
@@ -62,7 +82,7 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
   private running = false;
   private stopped = false;
   private boundPort = 0;
-  private lastError: string | null = null;
+  private lastError: { code: TvServerErrorCode; params: TvServerParams } | null = null;
   private retryAttempt = 0;
   private nextRetryAt: string | null = null;
   private retryDelaySec: number | null = null;
@@ -100,7 +120,7 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
       if (this.stopped) return this.status();
       this.clearRetryTimer(true);
       this.lastError = null;
-      this.appendLog('info', 'restart', 'Перезапуск TV-сервера');
+      this.appendLog('info', 'restart', {});
       await this.stopInner(false, false, false);
       await this.startInner();
       return this.status();
@@ -164,7 +184,7 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
 
   /** Returns a snapshot of recent server log entries (oldest first, capped at `TV_SERVER_MAX_LOGS`). */
   logs(): TvServerLogEntry[] {
-    return this.logEntries.map((entry) => ({ ...entry }));
+    return this.logEntries.map((entry) => ({ ...entry, params: { ...entry.params } }));
   }
 
   /** Returns current server runtime status, retry state, and reachable LAN URLs. */
@@ -178,7 +198,8 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
       port,
       urls: this.running ? ips.map((ip) => `http://${ip}:${port}`) : [],
       clients: this.sseClients.size,
-      error: this.lastError,
+      error: this.lastError?.code ?? null,
+      errorParams: this.lastError ? { ...this.lastError.params } : null,
       retryAttempt: this.retryAttempt,
       nextRetryAt: this.nextRetryAt,
       retryDelaySec: this.retryDelaySec,
@@ -225,7 +246,7 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
     this.retryDelaySec = Math.max(1, Math.ceil(delayMs / 1000));
     this.nextRetryAt = new Date(Date.now() + delayMs).toISOString();
 
-    this.appendLog('warn', 'retry', `Повтор запуску #${this.retryAttempt} через ${this.retryDelaySec} с`);
+    this.appendLog('warn', 'retry_scheduled', { attempt: this.retryAttempt, sec: this.retryDelaySec });
 
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
@@ -243,13 +264,13 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
     this.retryTimer.unref?.();
   }
 
-  private appendLog(level: TvServerLogLevel, event: TvServerLogEvent, message: string): void {
+  private appendLog(level: TvServerLogLevel, event: TvServerLogEvent, params: TvServerParams): void {
     const entry: TvServerLogEntry = {
       id: this.nextLogId++,
       ts: new Date().toISOString(),
       level,
       event,
-      message,
+      params,
     };
     this.logEntries.push(entry);
     if (this.logEntries.length > TV_SERVER_MAX_LOGS) {
@@ -293,14 +314,14 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
           return;
         }
         const wasActive = settled && this.server === srv;
-        const msg = err.code === 'EADDRINUSE' ? `Порт ${desiredPort} вже зайнятий` : err.message;
+        const params = { port: desiredPort, code: osErrorCode(err.code) };
         if (this.server === srv) this.server = null;
         this.stopTimers();
         this.closeAllSse(false);
         this.running = false;
         this.boundPort = 0;
-        this.lastError = msg;
-        this.appendLog('error', 'error', msg);
+        this.lastError = { code: tvServerErrorCode(err.code), params };
+        this.appendLog('error', 'listen_error', params);
 
         if (wasActive) {
           this.emitStatus();
@@ -353,7 +374,7 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
         this.lastError = null;
         this.clearRetryTimer(true);
         this.startPingTimer();
-        this.appendLog('info', 'start', `TV-сервер запущено на порту ${this.boundPort}`);
+        this.appendLog('info', 'start', { port: this.boundPort });
         this.emitStatus();
         settle();
       });
@@ -385,7 +406,7 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
     if (logStop) {
       this.lastError = null;
       if (wasRunning || srv || hadRetry) {
-        this.appendLog('info', 'stop', 'TV-сервер зупинено');
+        this.appendLog('info', 'stop', {});
       }
     }
 
@@ -439,7 +460,7 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
     const info = this.sseClients.get(res);
     if (!info) return false;
     this.sseClients.delete(res);
-    this.appendLog('info', 'client_disconnect', `Відключився TV-клієнт (${info.remote})`);
+    this.appendLog('info', 'client_disconnected', { remote: info.remote });
     if (emitStatusAfter) {
       this.emitStatus();
     }
@@ -691,7 +712,7 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
 
     const remote = (req.socket?.remoteAddress ?? 'unknown').replace(/^::ffff:/, '');
     this.sseClients.set(res, { remote });
-    this.appendLog('info', 'client_connect', `Підключився TV-клієнт (${remote})`);
+    this.appendLog('info', 'client_connected', { remote });
     this.emitStatus();
 
     const writeEvent = (event: string, data: unknown) => {

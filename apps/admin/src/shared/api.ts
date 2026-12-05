@@ -278,24 +278,37 @@ export interface BackupStatus {
   lastError: string | null;
 }
 
-export type TvServerLogLevel = 'info' | 'warn' | 'error';
+/** Ring-buffer size of the local TV server log. */
+export const TV_SERVER_MAX_LOGS = 200;
 
-export type TvServerLogEvent =
-  | 'start'
-  | 'stop'
-  | 'restart'
-  | 'error'
-  | 'retry'
-  | 'client_connect'
-  | 'client_disconnect';
+export const TV_SERVER_LOG_LEVELS = ['info', 'warn', 'error'] as const;
+export type TvServerLogLevel = (typeof TV_SERVER_LOG_LEVELS)[number];
+
+/** TV server log events; the renderer translates them as `tv.log.<event>`. */
+export const TV_SERVER_LOG_EVENTS = [
+  'start',
+  'stop',
+  'restart',
+  'listen_error',
+  'retry_scheduled',
+  'client_connected',
+  'client_disconnected',
+] as const;
+export type TvServerLogEvent = (typeof TV_SERVER_LOG_EVENTS)[number];
+
+/** Untranslated values for a log line or error: numbers and short codes (port, attempt, seconds, client address, OS code). */
+export type TvServerParams = Record<string, string | number>;
 
 export interface TvServerLogEntry {
   id: number;
   ts: string;
   level: TvServerLogLevel;
   event: TvServerLogEvent;
-  message: string;
+  params: TvServerParams;
 }
+
+/** Why the local TV server is not running: `EADDRINUSE` -> port_in_use, `EACCES` -> port_forbidden. */
+export type TvServerErrorCode = 'port_in_use' | 'port_forbidden' | 'unknown';
 
 export interface TvServerStatus {
   enabled: boolean;
@@ -303,7 +316,9 @@ export interface TvServerStatus {
   port: number;
   urls: string[];
   clients: number;
-  error: string | null;
+  error: TvServerErrorCode | null;
+  /** `{ port, code }` for `error` (code = raw OS error code). */
+  errorParams: TvServerParams | null;
   retryAttempt: number;
   nextRetryAt: string | null;
   retryDelaySec: number | null;

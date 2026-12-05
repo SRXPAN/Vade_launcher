@@ -642,7 +642,8 @@ function start(): void {
   ipcMain.handle(IPC.tvOpenPreview, async () => {
     const st = tvServer.status();
     if (!st.running) {
-      return { ok: false, error: st.error || 'Локальний TV-сервер вимкнено або не запущений' };
+      // error is a code; the renderer shows the translated server status
+      return { ok: false, error: st.error ?? 'not_running' };
     }
     const url = st.urls[0] ?? `http://127.0.0.1:${st.port}/`;
     await shell.openExternal(url);

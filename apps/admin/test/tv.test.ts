@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   defaultMapLayout,
   defaultSettings,
+  type AppLanguage,
   defaultTvConfig,
   type PcRecord,
   type PcRuntime,
@@ -15,8 +16,21 @@ import {
 import { buildBackupEntries, validateAndImportBackupZip, writeBackupZip, type BackupStoreLike } from '../src/main/backup';
 import { AdminStore } from '../src/main/store';
 import { FRESH_AFTER_PUBLISH_MS, parseRemoteUpdatedAt, REMOTE_META_MAX_BYTES, TvPublisher } from '../src/main/tvPublisher';
-import { resolveKioskDistDir, TV_SERVER_MAX_LOGS, TV_SERVER_RETRY_DELAYS_MS, TvServer } from '../src/main/tvServer';
-import type { TvServerLogEntry, TvServerStatus } from '../src/shared/api';
+import {
+  resolveKioskDistDir,
+  TV_SERVER_MAX_LOGS,
+  TV_SERVER_RETRY_DELAYS_MS,
+  TvServer,
+  tvServerErrorCode,
+} from '../src/main/tvServer';
+import {
+  TV_SERVER_LOG_EVENTS,
+  TV_SERVER_LOG_LEVELS,
+  type TvServerLogEntry,
+  type TvServerStatus,
+} from '../src/shared/api';
+import { DICTIONARIES, translate } from '../src/renderer/i18n';
+import { tvLogLevelText, tvLogText, tvServerErrorText, type TvTranslate } from '../src/renderer/tvText';
 import { TvStore } from '../src/main/tvStore';
 import { writeZipFile } from '../src/main/zip';
 
@@ -517,7 +531,11 @@ describe('TvServer', () => {
       });
       await conflictingServer.start();
       expect(conflictingServer.status().running).toBe(false);
-      expect(conflictingServer.status().error).toBeTruthy();
+      expect(conflictingServer.status().error).toBe('port_in_use');
+      expect(conflictingServer.status().errorParams).toEqual({ port: st.port, code: 'EADDRINUSE' });
+      const listenErr = conflictingServer.logs().find((l) => l.event === 'listen_error');
+      expect(listenErr?.level).toBe('error');
+      expect(listenErr?.params).toEqual({ port: st.port, code: 'EADDRINUSE' });
       await conflictingServer.stop();
 
       // Reconfigure disables server cleanly
@@ -725,8 +743,8 @@ describe('TvServer', () => {
     try {
       // 1. Failing start logs error + retry
       await server.start();
-      expect(server.logs().some((e) => e.event === 'error' && e.level === 'error')).toBe(true);
-      expect(server.logs().some((e) => e.event === 'retry' && e.level === 'warn')).toBe(true);
+      expect(server.logs().some((e) => e.event === 'listen_error' && e.level === 'error')).toBe(true);
+      expect(server.logs().some((e) => e.event === 'retry_scheduled' && e.level === 'warn')).toBe(true);
 
       // 2. Reconfigure to ephemeral free port -> logs start
       useBlockedPort = false;
@@ -751,8 +769,8 @@ describe('TvServer', () => {
       });
       await new Promise((r) => setTimeout(r, 40));
       expect(server.status().clients).toBe(0);
-      expect(server.logs().filter((e) => e.event === 'client_connect')).toHaveLength(1);
-      expect(server.logs().filter((e) => e.event === 'client_disconnect')).toHaveLength(1);
+      expect(server.logs().filter((e) => e.event === 'client_connected')).toHaveLength(1);
+      expect(server.logs().filter((e) => e.event === 'client_disconnected')).toHaveLength(1);
 
       // 4. Overflow past 200 entries via real restarts -> strict cap of 200 & monotonic IDs
       for (let i = 0; i < 105; i++) {
@@ -839,8 +857,8 @@ describe('TvServer', () => {
       await new Promise((r) => setTimeout(r, 30));
 
       expect(server.status().clients).toBe(0);
-      expect(server.logs().filter((e) => e.event === 'client_connect')).toHaveLength(1);
-      expect(server.logs().filter((e) => e.event === 'client_disconnect')).toHaveLength(1);
+      expect(server.logs().filter((e) => e.event === 'client_connected')).toHaveLength(1);
+      expect(server.logs().filter((e) => e.event === 'client_disconnected')).toHaveLength(1);
 
       // 3. Reconfigure to disabled during an active retry timer clears retry state and error
       useFreePort = false;
@@ -1365,6 +1383,131 @@ describe('TvPublisher', () => {
     expect(audited).toHaveLength(auditsBeforeStop);
     const afterStopCheck = await publisher.checkRemote();
     expect(afterStopCheck.state).toBe('unknown');
+  });
+});
+
+describe('TV server log as event codes + params (review fix 05)', () => {
+  const t = (lang: AppLanguage): TvTranslate => (key, params) => translate(lang, key, params);
+
+  it('log entries carry event/params, never ready-made (Ukrainian) text', async () => {
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), localServerEnabled: true });
+    const server = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: 0,
+      retryDelaysMs: [50],
+    });
+    try {
+      await server.start();
+      const port = server.status().port;
+      await server.restart();
+      await new Promise<void>((resolve, reject) => {
+        const req = http.get(`http://127.0.0.1:${server.status().port}/api/events`, async (res) => {
+          await readSseEvent(res, (e) => e === 'status').catch(reject);
+          req.destroy();
+          resolve();
+        });
+        req.on('error', reject);
+      });
+      await new Promise((r) => setTimeout(r, 40));
+      await server.stop();
+
+      const logs = server.logs();
+      for (const entry of logs) {
+        expect(Object.keys(entry).sort()).toEqual(['event', 'id', 'level', 'params', 'ts']);
+        expect((TV_SERVER_LOG_EVENTS as readonly string[]).includes(entry.event)).toBe(true);
+        for (const v of Object.values(entry.params)) expect(['string', 'number']).toContain(typeof v);
+      }
+      expect(JSON.stringify(logs)).not.toMatch(/[А-Яа-яІіЇїЄєҐґ]/);
+      expect(logs.map((l) => l.event)).toEqual([
+        'start',
+        'restart',
+        'start',
+        'client_connected',
+        'client_disconnected',
+        'stop',
+      ]);
+      expect(logs[0].params).toEqual({ port });
+      expect(logs[3].params.remote).toBe('127.0.0.1');
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('maps listen errors to status codes: EADDRINUSE -> port_in_use, EACCES -> port_forbidden, else unknown', async () => {
+    expect(tvServerErrorCode('EADDRINUSE')).toBe('port_in_use');
+    expect(tvServerErrorCode('EACCES')).toBe('port_forbidden');
+    expect(tvServerErrorCode('EADDRNOTAVAIL')).toBe('unknown');
+    expect(tvServerErrorCode(undefined)).toBe('unknown');
+
+    const blocker = http.createServer((_req, res) => res.end('busy'));
+    await new Promise<void>((resolve) => blocker.listen(0, '0.0.0.0', () => resolve()));
+    const addr = blocker.address();
+    const blockedPort = addr && typeof addr === 'object' ? addr.port : 0;
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), localServerEnabled: true });
+    const server = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: blockedPort,
+      retryDelaysMs: [60_000],
+    });
+    try {
+      await server.start();
+      const st = server.status();
+      expect(st.error).toBe('port_in_use');
+      expect(st.errorParams).toEqual({ port: blockedPort, code: 'EADDRINUSE' });
+      const retry = server.logs().find((l) => l.event === 'retry_scheduled');
+      expect(retry).toMatchObject({ level: 'warn', params: { attempt: 1, sec: 60 } });
+
+      expect(tvServerErrorText(t('en'), st)).toBe(`Port ${blockedPort} is already used by another program`);
+      expect(tvServerErrorText(t('pl'), { error: 'port_forbidden', errorParams: { port: 80, code: 'EACCES' } })).toBe(
+        'Brak uprawnień do otwarcia portu 80',
+      );
+      expect(tvServerErrorText(t('uk'), { error: 'unknown', errorParams: { port: 7425, code: 'EINVAL' } })).toContain('EINVAL');
+      expect(tvServerErrorText(t('en'), { error: null, errorParams: null })).toBeNull();
+    } finally {
+      await server.stop();
+      await new Promise<void>((resolve) => blocker.close(() => resolve()));
+    }
+  });
+
+  it('renders known events/levels translated and unknown ones as their code without crashing', () => {
+    for (const lang of ['uk', 'pl', 'en'] as AppLanguage[]) {
+      const text = tvLogText(t(lang), { event: 'start', params: { port: 7425 } });
+      expect(text).toContain('7425');
+      expect(text).not.toContain('tv.log');
+      expect(tvLogLevelText(t(lang), 'warn')).not.toContain('tv.log');
+    }
+    expect(tvLogText(t('en'), { event: 'retry_scheduled', params: { attempt: 2, sec: 30 } })).toBe('Start retry #2 in 30 s');
+
+    const unknown = { event: 'disk_on_fire', params: { x: 1 } } as unknown as TvServerLogEntry;
+    expect(tvLogText(t('uk'), unknown)).toBe('disk_on_fire');
+    expect(tvLogText(t('uk'), { event: 'toString', params: {} } as unknown as TvServerLogEntry)).toBe('toString');
+    expect(tvLogText(t('uk'), { event: 'start', params: undefined } as unknown as TvServerLogEntry)).toBeTypeOf('string');
+    expect(tvLogLevelText(t('uk'), 'debug')).toBe('debug');
+  });
+
+  it('has tv.log.* keys for every event and level in uk, pl and en', () => {
+    for (const lang of ['uk', 'pl', 'en'] as AppLanguage[]) {
+      const dict = DICTIONARIES[lang] as Record<string, string>;
+      for (const ev of TV_SERVER_LOG_EVENTS) expect(dict[`tv.log.${ev}`], `${lang} tv.log.${ev}`).toBeTruthy();
+      for (const lv of TV_SERVER_LOG_LEVELS) expect(dict[`tv.log.level.${lv}`], `${lang} tv.log.level.${lv}`).toBeTruthy();
+      for (const k of ['tv.serverErrPortInUse', 'tv.serverErrPortForbidden', 'tv.serverErrUnknown']) {
+        expect(dict[k], `${lang} ${k}`).toBeTruthy();
+      }
+    }
   });
 });
 
