@@ -5,6 +5,7 @@ import {
   deriveSiteContentUrl,
   deriveSiteContentVersionsUrl,
   deriveSiteDefaultContentUrl,
+  isSecureTokenUrl,
   MAX_SITE_CONTENT_BYTES,
   mergeSiteContent,
   sanitizeSiteContent,
@@ -323,6 +324,14 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
       return res;
     }
 
+    if (!isSecureTokenUrl(apiUrl)) {
+      const res: SiteContentPublishResult = { ok: false, code: 'insecure_url', error: 'Токен передається лише через https:// (http — тільки для localhost)', ms: Date.now() - started };
+      this.lastResult = res;
+      this.lastError = res.error ?? null;
+      this.d.onPublish?.(res, cleanNote);
+      return res;
+    }
+
     const clean = sanitizeSiteContent(this.d.getContent());
     if (!clean) {
       const res: SiteContentPublishResult = {
@@ -443,6 +452,9 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
         ms: Date.now() - started,
       };
     }
+    if (!isSecureTokenUrl(apiUrl)) {
+      return { ok: false, code: 'insecure_url', versions: [], error: 'Токен передається лише через https:// (http — тільки для localhost)', ms: Date.now() - started };
+    }
 
     const timeoutMs = this.d.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     try {
@@ -537,6 +549,12 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
         error: 'URL сайту не вказано або некоректний',
         ms: Date.now() - started,
       };
+      this.lastError = res.error ?? null;
+      this.d.onRollback?.(res, id);
+      return res;
+    }
+    if (!isSecureTokenUrl(apiUrl)) {
+      const res: SiteContentRollbackResult = { ok: false, code: 'insecure_url', error: 'Токен передається лише через https:// (http — тільки для localhost)', ms: Date.now() - started };
       this.lastError = res.error ?? null;
       this.d.onRollback?.(res, id);
       return res;

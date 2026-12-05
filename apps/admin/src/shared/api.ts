@@ -18,6 +18,7 @@ import type {
   JobMode,
   LogLine,
   MapLayout,
+  MediaItem,
   PcRecord,
   PcRuntime,
   RestartLauncherApp,
@@ -294,6 +295,9 @@ export const TV_SERVER_LOG_EVENTS = [
   'retry_scheduled',
   'client_connected',
   'client_disconnected',
+  'screen_hello',
+  'screen_command',
+  'screen_command_undelivered',
 ] as const;
 export type TvServerLogEvent = (typeof TV_SERVER_LOG_EVENTS)[number];
 
@@ -329,8 +333,43 @@ export interface TvServerStatus {
  * TV publish / remote check failure codes; the renderer translates them (tv.publishErr*).
  * Params: `timeout` -> { sec }, `http_error` -> { status }, `network` -> { code? } (raw OS code).
  */
-export type TvPublishErrorCode = 'stopped' | 'bad_response' | 'timeout' | 'invalid_url' | 'http_error' | 'network';
+export type TvPublishErrorCode =
+  | 'stopped'
+  | 'bad_response'
+  | 'timeout'
+  | 'invalid_url'
+  | 'insecure_url'
+  | 'http_error'
+  | 'network';
 export type TvPublishErrorParams = Record<string, string | number>;
+export type TvScreenCommand = 'reload' | 'identify';
+
+export interface TvScreenStatus {
+  id: string;
+  name?: string;
+  sceneId: string;
+  source: 'lan' | 'site' | 'both' | 'config';
+  online: boolean;
+  tabCount: number;
+  width: number;
+  height: number;
+  userAgent?: string;
+  kioskVersion?: string;
+  lastSeen: string | null;
+}
+
+export interface TvScreenCommandResult {
+  ok: boolean;
+  delivered: number;
+  /** `invalid_screen_id`: refused without sending anything. */
+  code?: 'invalid_screen_id';
+  error?: string;
+}
+
+export interface TvScreensListResult {
+  screens: TvScreenStatus[];
+  remoteError?: string;
+}
 
 export interface TvPublishResult {
   ok: boolean;
@@ -364,7 +403,7 @@ export interface TvPublishStatus {
 }
 
 /** Map publish failure codes; the renderer translates them (map.publishErr.*). */
-export type MapPublishErrorCode = 'no_url' | 'map_too_large' | 'payload_too_large' | 'timeout' | 'network' | `http_${number}`;
+export type MapPublishErrorCode = 'no_url' | 'insecure_url' | 'map_too_large' | 'payload_too_large' | 'timeout' | 'network' | `http_${number}`;
 /** Non-blocking notes about a successful publish. */
 export type MapPublishWarning = 'site_status_cap';
 export type MapPublishTrigger = 'auto' | 'manual';
@@ -406,6 +445,7 @@ export interface SiteContentVersion {
 export type SiteContentErrorCode =
   | 'needs_pull'
   | 'no_site_url'
+  | 'insecure_url'
   | 'invalid_content'
   | 'too_large'
   | 'invalid_id'
@@ -485,6 +525,47 @@ export interface SiteContentStatus {
   lastError: string | null;
 }
 
+export interface MediaUploadResult {
+  ok: boolean;
+  deduplicated?: boolean;
+  item?: MediaItem;
+  status?: number;
+  error?: string;
+  code?: MediaErrorCode;
+  ms: number;
+}
+
+export interface MediaListResult {
+  ok: boolean;
+  items: MediaItem[];
+  /** More files exist on the site than were listed (page cap reached). */
+  truncated?: boolean;
+  status?: number;
+  error?: string;
+  code?: MediaErrorCode;
+  ms: number;
+}
+
+/** Machine-readable media error codes (translated in the renderer). */
+export type MediaErrorCode = 'in_use' | 'usage_unknown' | 'insecure_url';
+
+export interface MediaDeleteResult {
+  ok: boolean;
+  deleted?: string;
+  status?: number;
+  error?: string;
+  code?: MediaErrorCode;
+  ms: number;
+}
+
+/** Keys of R2 files in use (local + published configs + hash cache of current TV images). */
+export type MediaUsageKeysResult = { ok: true; keys: string[] } | { ok: false; code: 'usage_unknown' };
+
+export interface MediaPickUploadSummary {
+  canceled: boolean;
+  results: MediaUploadResult[];
+}
+
 export interface VadeApi {
   getAppInfo(): Promise<AppInfo>;
   getSettings(): Promise<AppSettings>;
@@ -524,6 +605,10 @@ export interface VadeApi {
   siteContentSetLive(content: SiteContent, opts: SiteContentLiveOptions): Promise<SiteContentLiveResult>;
   siteContentStatus(): Promise<SiteContentStatus>;
   onSiteContentStatus(cb: (s: SiteContentStatus) => void): () => void;
+  mediaList(): Promise<MediaListResult>;
+  mediaUploadPick(): Promise<MediaPickUploadSummary>;
+  mediaDelete(key: string): Promise<MediaDeleteResult>;
+  mediaUsedKeys(): Promise<MediaUsageKeysResult>;
   getRuntimes(): Promise<PcRuntime[]>;
   runAction(action: PcAction, pcIds: number[], opts?: ActionOptions): Promise<ActionResult[]>;
   getLogs(pcId: number): Promise<UiLogLine[]>;
@@ -567,8 +652,11 @@ export interface VadeApi {
   getTvServerStatus(): Promise<TvServerStatus>;
   restartTvServer(): Promise<TvServerStatus>;
   getTvServerLogs(): Promise<TvServerLogEntry[]>;
+  listTvScreens(includeRemote?: boolean): Promise<TvScreensListResult>;
+  sendTvScreenCommand(screenId: string, command: TvScreenCommand, opts?: { durationMs?: number }): Promise<TvScreenCommandResult>;
   onTvServerStatus(cb: (s: TvServerStatus) => void): () => void;
   onTvServerLogs(cb: (logs: TvServerLogEntry[]) => void): () => void;
+  onTvScreens(cb: (screens: TvScreenStatus[]) => void): () => void;
   publishTvConfig(): Promise<TvPublishResult>;
   getTvPublishStatus(): Promise<TvPublishStatus>;
   onTvPublishStatus(cb: (s: TvPublishStatus) => void): () => void;
@@ -625,6 +713,10 @@ export const IPC = {
   siteContentCheckRemote: 'site:content-check-remote',
   siteContentSetLive: 'site:content-set-live',
   siteContentStatus: 'site:content-status',
+  mediaList: 'media:list',
+  mediaUploadPick: 'media:upload-pick',
+  mediaDelete: 'media:delete',
+  mediaUsedKeys: 'media:used-keys',
   runtimesGet: 'rt:get',
   actionRun: 'action:run',
   logsGet: 'logs:get',
@@ -664,6 +756,8 @@ export const IPC = {
   tvServerStatus: 'tv:server-status',
   tvServerRestart: 'tv:server-restart',
   tvServerLogs: 'tv:server-logs',
+  tvScreensList: 'tv:screens-list',
+  tvScreenCommand: 'tv:screen-command',
   tvPublish: 'tv:publish',
   tvPublishStatus: 'tv:publish-status',
   tvCheckRemote: 'tv:check-remote',
@@ -692,6 +786,7 @@ export const IPC = {
   auditUpdate: 'audit:update',
   tvServerUpdate: 'tv:server-update',
   tvServerLogsUpdate: 'tv:server-logs-update',
+  tvScreensUpdate: 'tv:screens-update',
   tvPublishUpdate: 'tv:publish-update',
   mapPublishUpdate: 'map:publish-update',
   siteContentStatusUpdate: 'site:content-status-update',

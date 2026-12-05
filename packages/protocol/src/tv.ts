@@ -1,13 +1,30 @@
+import { isSafeMediaImageUrl, isSafeMediaUrl } from './media';
 import { deriveSiteEndpointUrl } from './siteUrl';
 import { sanitizeTimestampIso } from './warsawTime';
-import type { PublicTvDisplayConfig, TvDisplayConfig, TvLang, TvQrBgType, TvQrCard, TvQrScope, TvQrSource, TvSlide, TvSlideMode } from './types';
+import type {
+  PublicTvDisplayConfig,
+  PublicTvScreenConfig,
+  TvDisplayConfig,
+  TvLang,
+  TvQrBgType,
+  TvQrCard,
+  TvQrScope,
+  TvQrSource,
+  TvScreenConfig,
+  TvSlide,
+  TvSlideMode,
+} from './types';
 
 export const TV_SCHEMA_VERSION = 2 as const;
 export const SUPPORTED_TV_SCHEMA_VERSIONS = [1, 2] as const;
+export const DEFAULT_TV_SCREEN_ID = 'default' as const;
+export const DEFAULT_TV_SCENE_ID = 'map_promo' as const;
+export const TV_SCREEN_ID_RE = /^[a-zA-Z0-9-]{1,32}$/;
 
 export const TV_LIMITS = {
   maxSlides: 8,
   maxQrCards: 4,
+  maxScreens: 64,
   minDurationSec: 5,
   maxDurationSec: 30,
   defaultDurationSec: 8,
@@ -71,14 +88,22 @@ function matchesSafeImageRef(v: unknown, dataRe: RegExp, localRe: RegExp): v is 
   return dataRe.test(trimmed) || localRe.test(trimmed);
 }
 
-/** Checks whether a TV banner or QR image reference is a safe base64 data URI or local /tv-assets/ path. */
+/** Checks whether a TV banner or QR image reference is a safe base64 data URI, local /tv-assets/, or /media/ path. */
 export function isSafeTvImageRef(v: unknown): v is string {
-  return matchesSafeImageRef(v, SAFE_DATA_IMAGE_RE, SAFE_LOCAL_ASSET_RE);
+  return matchesSafeImageRef(v, SAFE_DATA_IMAGE_RE, SAFE_LOCAL_ASSET_RE) || isSafeMediaUrl(v);
 }
 
-/** Checks whether a public TV image reference is a safe raster (no SVG) base64 data URI or /tv-assets/ path. */
+/** Checks whether a public TV slide media reference is a safe raster base64, /tv-assets/ path, or /media/ URL. */
 export function isSafePublicTvImageRef(v: unknown): v is string {
-  return matchesSafeImageRef(v, SAFE_PUBLIC_DATA_IMAGE_RE, SAFE_PUBLIC_LOCAL_ASSET_RE);
+  return matchesSafeImageRef(v, SAFE_PUBLIC_DATA_IMAGE_RE, SAFE_PUBLIC_LOCAL_ASSET_RE) || isSafeMediaUrl(v);
+}
+
+function isSafeTvCardImageRef(v: unknown): v is string {
+  return matchesSafeImageRef(v, SAFE_DATA_IMAGE_RE, SAFE_LOCAL_ASSET_RE) || isSafeMediaImageUrl(v);
+}
+
+function isSafePublicTvCardImageRef(v: unknown): v is string {
+  return matchesSafeImageRef(v, SAFE_PUBLIC_DATA_IMAGE_RE, SAFE_PUBLIC_LOCAL_ASSET_RE) || isSafeMediaImageUrl(v);
 }
 
 /** Rejects dangerous URI schemes (including space/zero-width obfuscated ones) and non-HTTP(S) protocol URLs in QR payloads. */
@@ -209,6 +234,44 @@ function sanitizeQrCards(
   return qrCards;
 }
 
+/** Returns true when `raw` is a valid kiosk screen ID (`[a-zA-Z0-9-]{1,32}`). */
+export function isValidTvScreenId(raw: unknown): boolean {
+  if (typeof raw !== 'string') return false;
+  return TV_SCREEN_ID_RE.test(raw.trim());
+}
+
+/** Sanitizes a kiosk screen ID or falls back to `'default'` when invalid/empty. */
+export function sanitizeTvScreenId(raw: unknown, fallback = DEFAULT_TV_SCREEN_ID): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  return TV_SCREEN_ID_RE.test(trimmed) ? trimmed : fallback;
+}
+
+function sanitizeScreens(rawScreens: unknown): TvScreenConfig[] {
+  if (!Array.isArray(rawScreens)) return [];
+  const used = new Set<string>();
+  const screens: TvScreenConfig[] = [];
+  for (const item of rawScreens) {
+    if (screens.length >= TV_LIMITS.maxScreens) break;
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    if (!isValidTvScreenId(rec.id)) continue;
+    const id = (rec.id as string).trim();
+    if (used.has(id)) continue;
+    used.add(id);
+    const name =
+      typeof rec.name === 'string'
+        ? rec.name.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 60)
+        : '';
+    screens.push({
+      id,
+      name,
+      sceneId: DEFAULT_TV_SCENE_ID,
+    });
+  }
+  return screens;
+}
+
 /** Returns default empty public TV display config with current schemaVersion. */
 export function defaultPublicTvConfig(): PublicTvDisplayConfig {
   return {
@@ -218,6 +281,7 @@ export function defaultPublicTvConfig(): PublicTvDisplayConfig {
     defaultSlideDurationSec: TV_LIMITS.defaultDurationSec,
     slides: [],
     qrCards: [],
+    screens: [],
   };
 }
 
@@ -244,7 +308,7 @@ export function validatePublicTvPayload(raw: unknown): TvPayloadValidationError 
     if (!item || typeof item !== 'object') continue;
     const c = item as Record<string, unknown>;
     for (const field of [c.qrImageDataUrl, c.bgImageDataUrl]) {
-      if (typeof field === 'string' && field.trim() && !isSafePublicTvImageRef(field)) {
+      if (typeof field === 'string' && field.trim() && !isSafePublicTvCardImageRef(field)) {
         return { code: 'bad_image', message: 'Unsupported image format', status: 400 };
       }
     }
@@ -270,6 +334,7 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
     autoPublish: true,
     slides: [],
     qrCards: [],
+    screens: [],
   };
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
 
@@ -293,8 +358,9 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
   );
   const qrCards = sanitizeQrCards(
     Array.isArray(src.qrCards) ? src.qrCards : base.qrCards,
-    { isValidImage: isSafeTvImageRef, publicOnly: false },
+    { isValidImage: isSafeTvCardImageRef, publicOnly: false },
   );
+  const screens = sanitizeScreens(Array.isArray(src.screens) ? src.screens : (base.screens ?? []));
 
   return {
     schemaVersion: TV_SCHEMA_VERSION,
@@ -306,6 +372,7 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
     autoPublish,
     slides,
     qrCards,
+    screens,
   };
 }
 
@@ -339,8 +406,10 @@ export function sanitizePublicTvConfig(raw: unknown, fallbackUpdatedAt?: number)
     }));
   const qrCards = sanitizeQrCards(
     Array.isArray(src.qrCards) ? src.qrCards : [],
-    { isValidImage: isSafePublicTvImageRef, publicOnly: true },
+    { isValidImage: isSafePublicTvCardImageRef, publicOnly: true },
   );
+  // Public payload: screen ids (the site's heartbeat allow-list) and scenes only — names stay in the LAN.
+  const screens: PublicTvScreenConfig[] = sanitizeScreens(src.screens).map(({ id, sceneId }) => ({ id, sceneId }));
 
   return {
     schemaVersion: TV_SCHEMA_VERSION,
@@ -349,6 +418,7 @@ export function sanitizePublicTvConfig(raw: unknown, fallbackUpdatedAt?: number)
     defaultSlideDurationSec,
     slides,
     qrCards,
+    screens,
   };
 }
 
@@ -365,4 +435,9 @@ export function toPublicTvConfig(cfg: TvDisplayConfig): PublicTvDisplayConfig {
 /** Derives the club website TV config endpoint (/api/tv-config) from the configured site webhook URL. */
 export function deriveTvConfigUrl(siteStatusUrl: string): string | null {
   return deriveSiteEndpointUrl(siteStatusUrl, '/api/tv-config');
+}
+
+/** Derives the club website TV screen heartbeat endpoint (/api/tv-heartbeat) from `site.url`. */
+export function deriveTvHeartbeatUrl(siteStatusUrl: string): string | null {
+  return deriveSiteEndpointUrl(siteStatusUrl, '/api/tv-heartbeat');
 }

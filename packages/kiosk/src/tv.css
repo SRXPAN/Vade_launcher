@@ -724,6 +724,54 @@ body {
   white-space: nowrap;
 }
 
+/* ---------- Screen Identify Overlay ---------- */
+
+.tv-identify[hidden] {
+  display: none;
+}
+
+.tv-identify {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  background: rgba(7, 9, 14, 0.9);
+  backdrop-filter: blur(10px);
+}
+
+.tv-identify__card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(12px, 2vh, 28px);
+  padding: clamp(32px, 6vh, 72px) clamp(40px, 7vw, 110px);
+  border-radius: clamp(20px, 2.6vh, 36px);
+  border: 2px solid var(--accent);
+  background: rgba(16, 21, 33, 0.96);
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.72), 0 0 64px rgba(103, 217, 255, 0.25);
+  text-align: center;
+}
+
+.tv-identify__label {
+  font: 800 clamp(14px, 2vh, 26px) / 1 var(--font-body);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.tv-identify__id {
+  font: 800 clamp(44px, 10vh, 140px) / 1.04 var(--font-display);
+  letter-spacing: 0.03em;
+  color: #ffffff;
+  word-break: break-word;
+}
+
+.tv-identify__meta {
+  font: 600 clamp(16px, 2.4vh, 32px) / 1.25 var(--font-body);
+  color: rgba(238, 241, 246, 0.8);
+}
+
 .tv-qr-card__sub {
   margin-top: clamp(2px, 0.35vh, 6px);
   font: 600 clamp(10px, 1.25vh, 20px) / 1.2 var(--font-body);
@@ -731,4 +779,52 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ---------- Screen Identify Overlay ---------- */
+
+.tv-identify[hidden] {
+  display: none;
+}
+
+.tv-identify {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  background: rgba(7, 9, 14, 0.9);
+  backdrop-filter: blur(10px);
+}
+
+.tv-identify__card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(12px, 2vh, 28px);
+  padding: clamp(32px, 6vh, 72px) clamp(40px, 7vw, 110px);
+  border-radius: clamp(20px, 2.6vh, 36px);
+  border: 2px solid var(--accent);
+  background: rgba(16, 21, 33, 0.96);
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.72), 0 0 64px rgba(103, 217, 255, 0.25);
+  text-align: center;
+}
+
+.tv-identify__label {
+  font: 800 clamp(14px, 2vh, 26px) / 1 var(--font-body);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.tv-identify__id {
+  font: 800 clamp(44px, 10vh, 140px) / 1.04 var(--font-display);
+  letter-spacing: 0.03em;
+  color: #ffffff;
+  word-break: break-word;
+}
+
+.tv-identify__meta {
+  font: 600 clamp(16px, 2.4vh, 32px) / 1.25 var(--font-body);
+  color: rgba(238, 241, 246, 0.8);
 }

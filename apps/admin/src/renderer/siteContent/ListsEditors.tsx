@@ -1,4 +1,4 @@
-import { CalendarCheck, Gamepad2, HelpCircle, Link2, LoaderCircle, MessageSquareQuote, Plus, Share2 } from 'lucide-react';
+import { CalendarCheck, Gamepad2, HelpCircle, Images, Link2, LoaderCircle, MessageSquareQuote, Plus, Share2 } from 'lucide-react';
 import { useState } from 'react';
 import type {
   AppSettings,
@@ -247,6 +247,87 @@ export function BookingGamesEditor({ draft, mutate, readOnly, settings, pcs, run
           })
         }
       />
+
+      <section className="section">
+        <div className="sc-section-head">
+          <div>
+            <h2>
+              <Images size={17} /> {t('siteContent.galleryTitle')}
+            </h2>
+            <div className="hint">{t('siteContent.galleryHint')}</div>
+          </div>
+          <button
+            type="button"
+            className="btn small primary"
+            disabled={readOnly || (draft.gallery?.length ?? 0) >= 30}
+            onClick={() =>
+              mutate((d) => {
+                d.gallery = [
+                  ...(d.gallery ?? []),
+                  { src: '', icon: 'gamepad-2', caption: { pl: '', uk: '', en: '', ru: '' } },
+                ];
+              })
+            }
+          >
+            <Plus size={14} /> {t('siteContent.addGalleryItem')}
+          </button>
+        </div>
+
+        {(draft.gallery?.length ?? 0) === 0 ? (
+          <div className="dim">{t('siteContent.emptyList')}</div>
+        ) : (
+          <div className="sc-stack-sm">
+            {(draft.gallery ?? []).map((item, idx) => (
+              <div key={idx} className="sc-list-card">
+                <ListItemToolbar
+                  title={`#${idx + 1} · ${item.src || '—'}`}
+                  index={idx}
+                  total={draft.gallery?.length ?? 0}
+                  disabled={readOnly}
+                  onMove={(delta) =>
+                    mutate((d) => {
+                      d.gallery = moveListItem(d.gallery ?? [], idx, idx + delta);
+                    })
+                  }
+                  onRemove={() =>
+                    mutate((d) => {
+                      d.gallery = (d.gallery ?? []).filter((_, i) => i !== idx);
+                    })
+                  }
+                />
+                <div className="field">
+                  <label>{t('siteContent.gallerySrcLabel')}</label>
+                  <input
+                    className="input mono"
+                    value={item.src}
+                    disabled={readOnly}
+                    placeholder="/media/... або https://..."
+                    onChange={(e) =>
+                      mutate((d) => {
+                        if (!d.gallery?.[idx]) return;
+                        const val = e.target.value;
+                        d.gallery[idx].src = val;
+                        d.gallery[idx].isVideo = /\.(?:mp4|webm)$/i.test(val.trim());
+                      })
+                    }
+                  />
+                </div>
+                <LocalizedInputs
+                  label={t('siteContent.galleryCaptionLabel')}
+                  value={item.caption}
+                  disabled={readOnly}
+                  maxLength={140}
+                  onChange={(val) =>
+                    mutate((d) => {
+                      if (d.gallery?.[idx]) d.gallery[idx].caption = val;
+                    })
+                  }
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

@@ -1,10 +1,16 @@
+import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import {
+  DEFAULT_TV_SCENE_ID,
+  DEFAULT_TV_SCREEN_ID,
+  extractMediaKey,
   publicPcStatus,
   qrToSvg,
+  isValidTvScreenId,
+  sanitizeTvScreenId,
   type MapLayout,
   type PcRecord,
   type PcRuntime,
@@ -12,6 +18,9 @@ import {
 } from '@vade/protocol';
 import {
   TV_SERVER_MAX_LOGS,
+  type TvScreenCommand,
+  type TvScreenCommandResult,
+  type TvScreenStatus,
   type TvServerErrorCode,
   type TvServerLogEntry,
   type TvServerLogEvent,
@@ -39,6 +48,8 @@ export interface TvServerDeps {
   getConfig: () => TvDisplayConfig;
   getServedConfig: () => TvDisplayConfig;
   resolveAsset: (name: string) => { filePath: string; contentType: string } | null;
+  /** Verified local copy of an R2 `/media/<key>` file (see MediaClient.resolveCachedMedia). */
+  resolveRemoteMedia?: (key: string) => Promise<{ filePath: string; contentType: string; size: number } | null>;
   getPcs: () => PcRecord[];
   getRuntime: (id: number) => PcRuntime | undefined;
   getMapLayout: () => MapLayout;
@@ -72,12 +83,45 @@ export interface TvStatusResponse {
 const SSE_PING_MS = 25_000;
 const STATUS_DEBOUNCE_MS = 250;
 const ASSET_PATH_PREFIX = '/tv-assets/';
+const MAX_HELLO_BYTES = 4_096;
+const MAX_SEEN_SCREENS = 100;
+
+interface SseClientInfo {
+  clientId: string;
+  remote: string;
+  screen: string;
+  width: number;
+  height: number;
+  userAgent: string;
+  kioskVersion: string;
+  connectedAt: string;
+  lastSeen: string;
+}
+
+interface SeenScreenInfo {
+  id: string;
+  width: number;
+  height: number;
+  userAgent: string;
+  kioskVersion: string;
+  lastSeen: string;
+}
+
+function clampDim(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(16_384, Math.round(n));
+}
 
 /**
  * Local HTTP + SSE server serving the self-contained 16:9 esports club TV kiosk display
- * and live PC availability / layout / QR endpoints on the club LAN.
+ * and live PC availability / layout / QR / screen registry endpoints on the club LAN.
  */
-export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [TvServerLogEntry[]] }> {
+export class TvServer extends EventEmitter<{
+  status: [TvServerStatus];
+  logs: [TvServerLogEntry[]];
+  screens: [TvScreenStatus[]];
+}> {
   private server: http.Server | null = null;
   private running = false;
   private stopped = false;
@@ -87,7 +131,8 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
   private nextRetryAt: string | null = null;
   private retryDelaySec: number | null = null;
   private retryTimer: NodeJS.Timeout | null = null;
-  private readonly sseClients = new Map<http.ServerResponse, { remote: string }>();
+  private readonly sseClients = new Map<http.ServerResponse, SseClientInfo>();
+  private readonly seenScreens = new Map<string, SeenScreenInfo>();
   private readonly logEntries: TvServerLogEntry[] = [];
   private nextLogId = 1;
   private pingTimer: NodeJS.Timeout | null = null;
@@ -185,6 +230,122 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
   /** Returns a snapshot of recent server log entries (oldest first, capped at `TV_SERVER_MAX_LOGS`). */
   logs(): TvServerLogEntry[] {
     return this.logEntries.map((entry) => ({ ...entry, params: { ...entry.params } }));
+  }
+
+  /** Returns live LAN screen states merged with recently disconnected screens seen by this server. */
+  screens(): TvScreenStatus[] {
+    const active = new Map<
+      string,
+      { tabCount: number; width: number; height: number; userAgent: string; kioskVersion: string; lastSeen: string }
+    >();
+
+    for (const info of this.sseClients.values()) {
+      const prev = active.get(info.screen);
+      if (!prev) {
+        active.set(info.screen, {
+          tabCount: 1,
+          width: info.width,
+          height: info.height,
+          userAgent: info.userAgent,
+          kioskVersion: info.kioskVersion,
+          lastSeen: info.lastSeen,
+        });
+      } else {
+        prev.tabCount += 1;
+        if (info.width > 0 && info.height > 0) {
+          prev.width = info.width;
+          prev.height = info.height;
+        }
+        if (info.userAgent) prev.userAgent = info.userAgent;
+        if (info.kioskVersion) prev.kioskVersion = info.kioskVersion;
+        if (info.lastSeen > prev.lastSeen) prev.lastSeen = info.lastSeen;
+      }
+    }
+
+    const out: TvScreenStatus[] = [];
+    for (const [id, info] of active.entries()) {
+      out.push({
+        id,
+        sceneId: DEFAULT_TV_SCENE_ID,
+        source: 'lan',
+        online: true,
+        tabCount: info.tabCount,
+        width: info.width,
+        height: info.height,
+        ...(info.userAgent ? { userAgent: info.userAgent } : {}),
+        ...(info.kioskVersion ? { kioskVersion: info.kioskVersion } : {}),
+        lastSeen: info.lastSeen,
+      });
+    }
+
+    for (const seen of this.seenScreens.values()) {
+      if (active.has(seen.id)) continue;
+      out.push({
+        id: seen.id,
+        sceneId: DEFAULT_TV_SCENE_ID,
+        source: 'lan',
+        online: false,
+        tabCount: 0,
+        width: seen.width,
+        height: seen.height,
+        ...(seen.userAgent ? { userAgent: seen.userAgent } : {}),
+        ...(seen.kioskVersion ? { kioskVersion: seen.kioskVersion } : {}),
+        lastSeen: seen.lastSeen,
+      });
+    }
+
+    return out.sort((a, b) => {
+      if (a.online !== b.online) return a.online ? -1 : 1;
+      if (a.id === DEFAULT_TV_SCREEN_ID && b.id !== DEFAULT_TV_SCREEN_ID) return -1;
+      if (b.id === DEFAULT_TV_SCREEN_ID && a.id !== DEFAULT_TV_SCREEN_ID) return 1;
+      return a.id.localeCompare(b.id);
+    });
+  }
+
+  /** Sends a targeted SSE control command (`reload` or `identify`) to all LAN tabs registered under `screenId`. */
+  sendScreenCommand(
+    screenId: string,
+    command: TvScreenCommand,
+    opts?: { durationMs?: number; name?: string },
+  ): TvScreenCommandResult {
+    // An invalid id is refused — never mapped to 'default' (that would hit every un-named screen).
+    if (!isValidTvScreenId(screenId)) {
+      this.appendLog('warn', 'screen_command_undelivered', { command, screen: '—' });
+      return { ok: false, delivered: 0, code: 'invalid_screen_id', error: 'invalid_screen_id' };
+    }
+    const targetScreen = screenId.trim();
+    const payload =
+      command === 'identify'
+        ? {
+            screen: targetScreen,
+            durationMs: Math.min(30_000, Math.max(1_000, Math.round(Number(opts?.durationMs) || 10_000))),
+            ...(opts?.name?.trim() ? { name: opts.name.trim().slice(0, 60) } : {}),
+          }
+        : { screen: targetScreen };
+
+    const frame = `event: ${command}\ndata: ${JSON.stringify(payload)}\n\n`;
+    let delivered = 0;
+    let dropped = false;
+    for (const [res, info] of [...this.sseClients.entries()]) {
+      if (info.screen !== targetScreen) continue;
+      try {
+        res.write(frame);
+        delivered += 1;
+      } catch {
+        if (this.removeSseClient(res, false)) dropped = true;
+      }
+    }
+    if (dropped) {
+      this.emitStatus();
+      this.emitScreens();
+    }
+
+    if (delivered > 0) {
+      this.appendLog('info', 'screen_command', { command, screen: targetScreen, delivered });
+      return { ok: true, delivered };
+    }
+    this.appendLog('warn', 'screen_command_undelivered', { command, screen: targetScreen });
+    return { ok: false, delivered: 0, error: 'Екран зараз не підключений по LAN' };
   }
 
   /** Returns current server runtime status, retry state, and reachable LAN URLs. */
@@ -419,14 +580,20 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
     if (this.pingTimer) clearInterval(this.pingTimer);
     this.pingTimer = setInterval(() => {
       let dropped = false;
-      for (const res of [...this.sseClients.keys()]) {
+      const nowIso = new Date().toISOString();
+      for (const [res, info] of [...this.sseClients.entries()]) {
         try {
           res.write(': ping\n\n');
+          info.lastSeen = nowIso;
+          this.recordSeenScreen(info);
         } catch {
           if (this.removeSseClient(res, false)) dropped = true;
         }
       }
-      if (dropped) this.emitStatus();
+      if (dropped) {
+        this.emitStatus();
+        this.emitScreens();
+      }
     }, SSE_PING_MS);
     this.pingTimer.unref?.();
   }
@@ -453,22 +620,54 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
     }
     if (emitAfter) {
       this.emitStatus();
+      this.emitScreens();
     }
   }
 
   private removeSseClient(res: http.ServerResponse, emitStatusAfter = true): boolean {
     const info = this.sseClients.get(res);
     if (!info) return false;
+    info.lastSeen = new Date().toISOString();
+    this.recordSeenScreen(info);
     this.sseClients.delete(res);
-    this.appendLog('info', 'client_disconnected', { remote: info.remote });
+    this.appendLog('info', 'client_disconnected', { remote: info.remote, screen: info.screen });
     if (emitStatusAfter) {
       this.emitStatus();
+      this.emitScreens();
     }
     return true;
   }
 
+  private recordSeenScreen(info: {
+    screen: string;
+    width: number;
+    height: number;
+    userAgent: string;
+    kioskVersion: string;
+    lastSeen: string;
+  }): void {
+    this.seenScreens.delete(info.screen);
+    this.seenScreens.set(info.screen, {
+      id: info.screen,
+      width: info.width,
+      height: info.height,
+      userAgent: info.userAgent,
+      kioskVersion: info.kioskVersion,
+      lastSeen: info.lastSeen,
+    });
+    while (this.seenScreens.size > MAX_SEEN_SCREENS) {
+      const oldest = this.seenScreens.keys().next().value;
+      if (!oldest) break;
+      this.seenScreens.delete(oldest);
+    }
+  }
+
   private emitStatus(): void {
     this.emit('status', this.status());
+  }
+
+  private emitScreens(): void {
+    this.emit('screens', this.screens());
   }
 
   private buildStatusPayload(): TvStatusResponse {
@@ -514,12 +713,6 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
   }
 
   private handleRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Method Not Allowed');
-      return;
-    }
-
     let url: URL;
     try {
       url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -530,6 +723,17 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
     }
 
     const { pathname, searchParams } = url;
+
+    if (req.method === 'POST' && pathname === '/api/tv-hello') {
+      void this.handleHello(req, res);
+      return;
+    }
+
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Method Not Allowed');
+      return;
+    }
 
     if (pathname === '/' || pathname === '/tv' || pathname === '/tv.html') {
       this.sendKioskAsset(res, req.method, 'tv.html', 'text/html; charset=utf-8', 'no-store');
@@ -605,7 +809,33 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
         res.end();
         return;
       }
-      this.handleSse(req, res);
+      this.handleSse(req, res, url);
+      return;
+    }
+
+    if (pathname.startsWith('/media/')) {
+      const key = extractMediaKey(pathname);
+      if (!key || !this.d.resolveRemoteMedia) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Not Found');
+        return;
+      }
+      void this.d
+        .resolveRemoteMedia(key)
+        .then((media) => {
+          if (res.writableEnded) return;
+          if (!media) {
+            res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('Not Found');
+            return;
+          }
+          sendMediaFile(req, res, media);
+        })
+        .catch(() => {
+          if (res.writableEnded) return;
+          res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Bad Gateway');
+        });
       return;
     }
 
@@ -701,7 +931,94 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
     }
   }
 
-  private handleSse(req: http.IncomingMessage, res: http.ServerResponse): void {
+  private async handleHello(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    // JSON only: a cross-site <form> (text/plain, urlencoded, multipart) cannot register screens.
+    const ctype = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+    if (ctype !== 'application/json') {
+      res.writeHead(415, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Content-Type must be application/json' }));
+      return;
+    }
+    const contentLen = Number(req.headers['content-length']);
+    if (Number.isFinite(contentLen) && contentLen > MAX_HELLO_BYTES) {
+      res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Payload too large' }));
+      return;
+    }
+
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let aborted = false;
+
+    await new Promise<void>((resolve) => {
+      req.on('data', (chunk: Buffer) => {
+        if (aborted) return;
+        total += chunk.length;
+        if (total > MAX_HELLO_BYTES) {
+          aborted = true;
+          resolve();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => resolve());
+      req.on('error', () => {
+        aborted = true;
+        resolve();
+      });
+    });
+
+    if (aborted) {
+      if (!res.writableEnded) {
+        res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'Payload too large' }));
+      }
+      return;
+    }
+
+    let raw: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('bad');
+      raw = parsed as Record<string, unknown>;
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Invalid JSON' }));
+      return;
+    }
+
+    const screen = sanitizeTvScreenId(raw.screen);
+    const clientId = typeof raw.clientId === 'string' ? raw.clientId.trim().slice(0, 64) : '';
+    const width = clampDim(raw.width);
+    const height = clampDim(raw.height);
+    const headerUa = String(req.headers['user-agent'] ?? '').trim().slice(0, 200);
+    const userAgent = typeof raw.userAgent === 'string' && raw.userAgent.trim() ? raw.userAgent.trim().slice(0, 200) : headerUa;
+    const kioskVersion = typeof raw.kioskVersion === 'string' ? raw.kioskVersion.trim().slice(0, 32) : '';
+    const nowIso = new Date().toISOString();
+
+    if (clientId) {
+      for (const info of this.sseClients.values()) {
+        if (info.clientId !== clientId) continue;
+        info.screen = screen;
+        if (width > 0) info.width = width;
+        if (height > 0) info.height = height;
+        if (userAgent) info.userAgent = userAgent;
+        if (kioskVersion) info.kioskVersion = kioskVersion;
+        info.lastSeen = nowIso;
+      }
+    }
+
+    this.recordSeenScreen({ screen, width, height, userAgent, kioskVersion, lastSeen: nowIso });
+    this.appendLog('info', 'screen_hello', {
+      screen,
+      size: width > 0 && height > 0 ? `${width}×${height}` : '—',
+      version: kioskVersion || '—',
+    });
+    this.emitScreens();
+    this.sendJson(res, 'POST', { ok: true, screen, width, height });
+  }
+
+  private handleSse(req: http.IncomingMessage, res: http.ServerResponse, url: URL): void {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
@@ -711,15 +1028,40 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
     res.flushHeaders?.();
 
     const remote = (req.socket?.remoteAddress ?? 'unknown').replace(/^::ffff:/, '');
-    this.sseClients.set(res, { remote });
-    this.appendLog('info', 'client_connected', { remote });
+    const nowIso = new Date().toISOString();
+    const screen = sanitizeTvScreenId(url.searchParams.get('screen'));
+    const width = clampDim(url.searchParams.get('w') ?? url.searchParams.get('width'));
+    const height = clampDim(url.searchParams.get('h') ?? url.searchParams.get('height'));
+    const kioskVersion = String(url.searchParams.get('v') ?? url.searchParams.get('kioskVersion') ?? '')
+      .trim()
+      .slice(0, 32);
+    const userAgent = String(req.headers['user-agent'] ?? '').trim().slice(0, 200);
+    // Unguessable: a LAN page can only update the tab it owns via /api/tv-hello.
+    const clientId = crypto.randomUUID();
+
+    const info: SseClientInfo = {
+      clientId,
+      remote,
+      screen,
+      width,
+      height,
+      userAgent,
+      kioskVersion,
+      connectedAt: nowIso,
+      lastSeen: nowIso,
+    };
+    this.sseClients.set(res, info);
+    this.recordSeenScreen(info);
+    this.appendLog('info', 'client_connected', { remote, screen });
     this.emitStatus();
+    this.emitScreens();
 
     const writeEvent = (event: string, data: unknown) => {
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
 
     try {
+      writeEvent('welcome', { clientId, screen });
       writeEvent('status', this.buildStatusPayload());
       writeEvent('config', this.d.getServedConfig());
       writeEvent('layout', this.d.getMapLayout());
@@ -747,7 +1089,10 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
         if (this.removeSseClient(res, false)) dropped = true;
       }
     }
-    if (dropped) this.emitStatus();
+    if (dropped) {
+      this.emitStatus();
+      this.emitScreens();
+    }
   }
 }
 
@@ -768,4 +1113,61 @@ export function resolveKioskDistDir(override?: string): string | null {
     }
   }
   return null;
+}
+
+/**
+ * Parses a single `Range: bytes=a-b` header against `size`. Returns `null` for no/unsupported
+ * range (serve the whole file) and `'invalid'` for an unsatisfiable one (416).
+ */
+export function parseByteRange(header: string | undefined, size: number): { start: number; end: number } | null | 'invalid' {
+  if (!header) return null;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!m || (m[1] === '' && m[2] === '')) return null;
+  let start: number;
+  let end: number;
+  if (m[1] === '') {
+    const suffix = Number(m[2]);
+    if (suffix === 0) return 'invalid';
+    start = Math.max(0, size - suffix);
+    end = size - 1;
+  } else {
+    start = Number(m[1]);
+    end = m[2] === '' ? size - 1 : Math.min(Number(m[2]), size - 1);
+  }
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= size || start > end) return 'invalid';
+  return { start, end };
+}
+
+/** Streams a verified media file with `nosniff`, immutable caching and single-range (video seek) support. */
+function sendMediaFile(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  media: { filePath: string; contentType: string; size: number },
+): void {
+  const base = {
+    'Content-Type': media.contentType,
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    'Accept-Ranges': 'bytes',
+  };
+  const range = parseByteRange(typeof req.headers.range === 'string' ? req.headers.range : undefined, media.size);
+  if (range === 'invalid') {
+    res.writeHead(416, { ...base, 'Content-Range': `bytes */${media.size}` });
+    res.end();
+    return;
+  }
+  const start = range ? range.start : 0;
+  const end = range ? range.end : media.size - 1;
+  res.writeHead(range ? 206 : 200, {
+    ...base,
+    'Content-Length': String(end - start + 1),
+    ...(range ? { 'Content-Range': `bytes ${start}-${end}/${media.size}` } : {}),
+  });
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  const stream = fs.createReadStream(media.filePath, { start, end });
+  stream.on('error', () => res.destroy());
+  stream.pipe(res);
 }

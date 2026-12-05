@@ -319,8 +319,11 @@ export type AuditAction =
   | 'tv.server_toggle'
   | 'tv.server_restart'
   | 'site.content_save'
+  | 'tv.screen_command'
   | 'site.content_publish'
   | 'site.content_rollback'
+  | 'media.upload'
+  | 'media.delete'
   | (string & {});
 
 export interface AuditEntry {
@@ -748,6 +751,12 @@ export interface TvQrCard {
   scope?: TvQrScope;
 }
 
+export interface TvScreenConfig {
+  id: string;
+  name: string;
+  sceneId: string;
+}
+
 export interface TvDisplayConfig {
   schemaVersion?: TvSchemaVersion;
   updatedAt: number;
@@ -758,6 +767,15 @@ export interface TvDisplayConfig {
   autoPublish?: boolean;
   slides: TvSlide[];
   qrCards: TvQrCard[];
+  screens: TvScreenConfig[];
 }
 
-export type PublicTvDisplayConfig = Omit<TvDisplayConfig, 'localServerEnabled' | 'localServerPort' | 'autoPublish'>;
+/** A screen as published to the website: only the id (heartbeat allow-list) and its scene — never the name. */
+export interface PublicTvScreenConfig {
+  id: string;
+  sceneId: string;
+}
+
+export type PublicTvDisplayConfig = Omit<TvDisplayConfig, 'localServerEnabled' | 'localServerPort' | 'autoPublish' | 'screens'> & {
+  screens?: PublicTvScreenConfig[];
+};

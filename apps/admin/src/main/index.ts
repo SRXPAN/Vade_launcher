@@ -5,6 +5,7 @@ import {
   deriveSiteContentUrl,
   deriveTvConfigUrl,
   sanitizeMapLayout,
+  isValidTvScreenId,
   type AppSettings,
   type AuditAction,
   type DiagNotifyArgs,
@@ -25,6 +26,9 @@ import {
   type PcServiceNoteInput,
   type QueueStartRequest,
   type SteamLoginRequest,
+  type TvScreenCommand,
+  type TvScreenCommandResult,
+  type TvScreenStatus,
 } from '../shared/api';
 import { agentPackageAvailable, agentPackageDir, exportAgentPackage, exportAgentZip } from './agentPackage';
 import { AgentUpdater, fileSource, readBundledSource, sha256OfFile } from './agentUpdater';
@@ -38,6 +42,8 @@ import { appIcon } from './icon';
 import { MaintenanceQueue } from './maintenanceQueue';
 import { localIpv4, scanNetwork } from './scanner';
 import { MapPublisher, mapPublishAuditDetails } from './mapPublisher';
+import { MediaClient } from './mediaClient';
+import { fetchPublishedConfigTexts, MediaUsageGuard } from './mediaUsageGuard';
 import { WolScheduler } from './scheduler';
 import { registerSiteContentIpc, createSiteContentIpcHandlers } from './siteContentIpc';
 import { SiteContentPublisher, siteContentAuditDetails } from './siteContentPublisher';
@@ -45,6 +51,7 @@ import { SiteContentStore } from './siteContentStore';
 import { SitePublisher } from './sitePublisher';
 import { AdminStore } from './store';
 import { TvPublisher } from './tvPublisher';
+import { fetchRemoteTvScreens, mergeTvScreens } from './tvScreens';
 import { TvServer } from './tvServer';
 import { TvStore } from './tvStore';
 import { AppUpdater } from './updater';
@@ -122,12 +129,26 @@ function start(): void {
     audit.record({ role: st.role, operatorName: st.operatorName, action, targets, details });
   };
   const tvStore = new TvStore(store.dir);
+  let lastRemoteTvScreens: TvScreenStatus[] = [];
   const siteContentStore = new SiteContentStore(store.dir);
+  const mediaClient = new MediaClient({
+    dataDir: store.dir,
+    getSiteSettings: () => store.settings.site,
+    userAgent: `VadeLauncher/${app.getVersion()}`,
+  });
+  const mediaGuard = new MediaUsageGuard({
+    getLocalTvConfig: () => tvStore.getHydratedConfig(),
+    getLocalSiteContent: () => siteContentStore.get(),
+    fetchPublishedTexts: () =>
+      fetchPublishedConfigTexts(store.settings.site.url, { userAgent: `VadeLauncher/${app.getVersion()}` }),
+    cachedKeyForSha256: (sha) => mediaClient.cachedKeyForSha256(sha),
+  });
   const hub = new AgentHub(store);
   const tvServer = new TvServer({
     getConfig: () => tvStore.getHydratedConfig(),
     getServedConfig: () => tvStore.getLocalServedConfig(),
     resolveAsset: (name) => tvStore.resolveAsset(name),
+    resolveRemoteMedia: (key) => mediaClient.resolveCachedMedia(key),
     getPcs: () => store.pcs,
     getRuntime: (id) => hub.runtime(id),
     getMapLayout: () => store.mapLayout,
@@ -196,8 +217,10 @@ function start(): void {
     getSiteSettings: () => store.settings.site,
     getHydratedConfig: () => tvStore.getHydratedConfig(),
     getLocalMeta: () => ({ updatedAt: tvStore.getUpdatedAt(), autoPublish: tvStore.isAutoPublish() }),
+    uploadMedia: (bytes, hint) => mediaClient.uploadBuffer(bytes, hint),
     userAgent: `VadeLauncher/${app.getVersion()}`,
     onPublish: (res, source) => {
+      if (res.ok) mediaGuard.invalidate();
       const summary = res.ok
         ? `${source} · ${res.url ?? 'ok'}`
         : `${source} · ${res.errorCode ?? 'error'}${res.status ? ` ${res.status}` : ''}`;
@@ -242,6 +265,12 @@ function start(): void {
   tvServer.on('logs', (logs) => {
     if (win && !win.isDestroyed()) win.webContents.send(IPC.tvServerLogsUpdate, logs);
   });
+  tvServer.on('screens', () => {
+    if (win && !win.isDestroyed()) {
+      const cfgScreens = tvStore.getHydratedConfig().screens;
+      win.webContents.send(IPC.tvScreensUpdate, mergeTvScreens(tvServer.screens(), lastRemoteTvScreens, cfgScreens));
+    }
+  });
   tvPublisher.on('status', (s) => win?.webContents.send(IPC.tvPublishUpdate, s));
   mapPublisher.on('status', (st) => win?.webContents.send(IPC.mapPublishUpdate, st));
   siteContentPublisher.on('status', (s) => {
@@ -275,6 +304,7 @@ function start(): void {
       tvPublisher.onSiteSettingsChanged(prev.site, saved.site);
       if (!deriveSiteContentUrl(saved.site.url)) siteContentPublisher.resetRemote();
       else void siteContentPublisher.checkRemote();
+      if (!deriveTvConfigUrl(saved.site.url)) lastRemoteTvScreens = [];
     }
     if (prev.site.url !== saved.site.url || prev.site.token !== saved.site.token || prev.site.enabled !== saved.site.enabled) {
       mapPublisher.schedulePublish();
@@ -659,6 +689,9 @@ function start(): void {
     if (prevEnabled !== saved.localServerEnabled) {
       recordAudit('tv.server_toggle', [], saved.localServerEnabled ? 'enabled' : 'disabled');
     }
+    if (win && !win.isDestroyed()) {
+      win.webContents.send(IPC.tvScreensUpdate, mergeTvScreens(tvServer.screens(), lastRemoteTvScreens, saved.screens));
+    }
     return saved;
   });
   ipcMain.handle(IPC.tvServerStatus, () => tvServer.status());
@@ -669,6 +702,35 @@ function start(): void {
     return st;
   });
   ipcMain.handle(IPC.tvServerLogs, () => tvServer.logs());
+  ipcMain.handle(IPC.tvScreensList, async (_e, includeRemote = true) => {
+    const cfgScreens = tvStore.getHydratedConfig().screens;
+    const lanScreens = tvServer.screens();
+    const remoteRes = includeRemote
+      ? await fetchRemoteTvScreens(store.settings.site, `VadeLauncher/${app.getVersion()}`)
+      : { screens: lastRemoteTvScreens };
+    if (includeRemote && !remoteRes.error) {
+      lastRemoteTvScreens = remoteRes.screens;
+    }
+    return {
+      screens: mergeTvScreens(lanScreens, remoteRes.screens, cfgScreens),
+      ...(remoteRes.error ? { remoteError: remoteRes.error } : {}),
+    };
+  });
+  ipcMain.handle(IPC.tvScreenCommand, (_e, screenId: string, command: TvScreenCommand, opts?: { durationMs?: number }) => {
+    role.requireOwner('tv.edit');
+    const cmd: TvScreenCommand = command === 'identify' ? 'identify' : 'reload';
+    if (!isValidTvScreenId(screenId)) {
+      return { ok: false, delivered: 0, code: 'invalid_screen_id', error: 'invalid_screen_id' } satisfies TvScreenCommandResult;
+    }
+    const cleanId = screenId.trim();
+    const configured = tvStore.getHydratedConfig().screens.find((s) => s.id === cleanId);
+    const res = tvServer.sendScreenCommand(cleanId, cmd, {
+      durationMs: opts?.durationMs,
+      name: configured?.name,
+    });
+    recordAudit('tv.screen_command', [cleanId], `${cmd}${res.ok ? ` (${res.delivered} tab)` : ' (offline)'}`);
+    return res;
+  });
   ipcMain.handle(IPC.tvPublish, async () => {
     role.requireOwner('tv.edit');
     return tvPublisher.publish('manual');
@@ -684,6 +746,41 @@ function start(): void {
     const url = st.urls[0] ?? `http://127.0.0.1:${st.port}/`;
     await shell.openExternal(url);
     return { ok: true, url };
+  });
+  ipcMain.handle(IPC.mediaList, () => mediaClient.list());
+  ipcMain.handle(IPC.mediaUploadPick, async () => {
+    role.requireOwner('media.manage');
+    if (!win) return { canceled: true, results: [] };
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Завантажити медіа в R2',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Media (WebP, JPEG, PNG, MP4, WebM)', extensions: ['webp', 'jpg', 'jpeg', 'png', 'mp4', 'webm'] }],
+    });
+    if (r.canceled || r.filePaths.length === 0) {
+      return { canceled: true, results: [] };
+    }
+    const results = [];
+    for (const fp of r.filePaths) {
+      const up = await mediaClient.uploadFile(fp);
+      results.push(up);
+      if (up.ok && up.item) {
+        recordAudit('media.upload', [up.item.key], up.deduplicated ? 'deduplicated' : `${up.item.size} B`);
+      }
+    }
+    return { canceled: false, results };
+  });
+  ipcMain.handle(IPC.mediaDelete, async (_e, key: string) => {
+    role.requireOwner('media.manage');
+    // Usage is checked here, not only in the renderer: local + published configs + hash cache.
+    const res = await mediaGuard.guardedDelete(String(key ?? ''), (k) => mediaClient.delete(k));
+    if (res.ok && res.deleted) {
+      recordAudit('media.delete', [res.deleted]);
+    }
+    return res;
+  });
+  ipcMain.handle(IPC.mediaUsedKeys, async () => {
+    const usage = await mediaGuard.usedKeys();
+    return usage.ok ? { ok: true, keys: [...usage.keys] } : usage;
   });
   ipcMain.handle(IPC.deployPickFile, async () => {
     if (!win) return null;

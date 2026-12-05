@@ -3,7 +3,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildKiosk, kioskDistDir } from '../scripts/build.mjs';
-import { resolveKioskConfig, type KioskWindow } from '../src/config';
+import { DEFAULT_SCREEN_ID, explicitScreenId, resolveKioskConfig, resolveScreenId, sanitizeScreenId, type KioskWindow } from '../src/config';
 import { createMapRenderer, extractNum, normState, pickLayout } from '../src/mapRenderer';
 import { isSlideInWindow } from '../src/slideWindow';
 
@@ -223,7 +223,7 @@ describe('@vade/kiosk config & dual status parsing (R3)', () => {
     vm.runInNewContext(tvJs, sandbox, { filename: 'tv.js' });
     await new Promise((r) => setTimeout(r, 30));
 
-    expect(openedSseUrl).toBe('/api/events');
+    expect(openedSseUrl.startsWith('/api/events?screen=default&')).toBe(true);
     expect(intervals).toContain(15_000);
     expect(elements.tvMap.innerHTML).toContain('<svg');
     expect(elements.tvMap.innerHTML).toContain('data-pc-num="1"');
@@ -324,6 +324,262 @@ describe('@vade/kiosk config & dual status parsing (R3)', () => {
     expect(elements.tvQrRow.innerHTML).not.toContain('WiFiSecret');
     expect(elements.tvQrRow.innerHTML).not.toContain('DoorLan');
     expect(elements.tvQrRow.innerHTML).not.toContain('EmptyCard');
+  });
+
+  it('sanitizes ?screen=<id> and wires LAN hello, reload/identify SSE commands, and site 60s heartbeat', async () => {
+    expect(DEFAULT_SCREEN_ID).toBe('default');
+    expect(sanitizeScreenId('lobby-1')).toBe('lobby-1');
+    expect(sanitizeScreenId('A'.repeat(32))).toBe('A'.repeat(32));
+    expect(sanitizeScreenId('A'.repeat(33))).toBe('default');
+    expect(sanitizeScreenId('../evil')).toBe('default');
+    expect(sanitizeScreenId('екран')).toBe('default');
+    expect(sanitizeScreenId('bad_id')).toBe('default');
+    expect(resolveScreenId('?lang=pl&screen=hall-2')).toBe('hall-2');
+    expect(resolveScreenId('?screen=bad%20id')).toBe('default');
+    expect(resolveScreenId('')).toBe('default');
+
+    // 1. LAN mode: hello on welcome + targeted identify/reload commands
+    const lanHelloCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const sseHandlers = new Map<string, Array<(ev: { data: string }) => void>>();
+    let reloaded = false;
+    const lanElements: Record<string, ReturnType<typeof makeMockElement>> = {
+      tvRoot: makeMockElement('tvRoot'),
+      tvLogo: makeMockElement('tvLogo'),
+      tvBrand: makeMockElement('tvBrand'),
+      tvTitle: makeMockElement('tvTitle'),
+      tvZones: makeMockElement('tvZones'),
+      tvMap: makeMockElement('tvMap'),
+      tvLegend: makeMockElement('tvLegend'),
+      tvClock: makeMockElement('tvClock'),
+      tvReconnect: makeMockElement('tvReconnect'),
+      tvReconnectText: makeMockElement('tvReconnectText'),
+      tvUpdated: makeMockElement('tvUpdated'),
+      tvRight: makeMockElement('tvRight'),
+      tvBanners: makeMockElement('tvBanners'),
+      tvQrRow: makeMockElement('tvQrRow'),
+      tvIdentify: makeMockElement('tvIdentify'),
+      tvIdentifyId: makeMockElement('tvIdentifyId'),
+      tvIdentifyMeta: makeMockElement('tvIdentifyMeta'),
+    };
+    lanElements.tvIdentify.hidden = true;
+
+    class LanEventSource {
+      static CLOSED = 2;
+      readyState = 1;
+      constructor(public url: string) {}
+      addEventListener(name: string, fn: (ev: { data: string }) => void) {
+        const list = sseHandlers.get(name) ?? [];
+        list.push(fn);
+        sseHandlers.set(name, list);
+      }
+      close() {}
+    }
+
+    const lanSandbox: Record<string, unknown> = {
+      console,
+      AbortController,
+      URL,
+      URLSearchParams,
+      Intl,
+      JSON,
+      Math,
+      Date,
+      Set,
+      Map,
+      Array,
+      Object,
+      String,
+      Number,
+      Boolean,
+      RegExp,
+      encodeURIComponent,
+      EventSource: LanEventSource,
+      setTimeout,
+      clearTimeout,
+      setInterval: () => 1,
+      innerWidth: 1920,
+      innerHeight: 1080,
+      fetch: async (url: string, init?: { method?: string; body?: string }) => {
+        if (url === '/api/tv-hello' && init?.method === 'POST') {
+          lanHelloCalls.push({ url, body: JSON.parse(String(init.body ?? '{}')) as Record<string, unknown> });
+          return { ok: true, json: async () => ({ ok: true }) };
+        }
+        return { ok: true, json: async () => ({ pcs: [], slides: [], qrCards: [], screens: [] }) };
+      },
+      location: {
+        search: '?screen=lobby-1',
+        reload: () => {
+          reloaded = true;
+        },
+      },
+      navigator: { userAgent: 'VadeKioskTest/1.0' },
+      document: {
+        documentElement: makeMockElement('html'),
+        title: '',
+        hidden: false,
+        getElementById: (id: string) => lanElements[id] ?? null,
+        addEventListener() {},
+      },
+      VADE_KIOSK_CONFIG: { mode: 'lan' },
+    };
+    lanSandbox.window = lanSandbox;
+
+    const tvJs = fs.readFileSync(path.join(kioskDistDir, 'tv.js'), 'utf8');
+    vm.runInNewContext(tvJs, lanSandbox, { filename: 'tv.js' });
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Fire welcome SSE event -> sends hello with clientId, screen, dimensions, userAgent, kioskVersion
+    for (const fn of sseHandlers.get('welcome') ?? []) {
+      fn({ data: JSON.stringify({ clientId: 'c-42', screen: 'lobby-1' }) });
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    expect(lanHelloCalls).toHaveLength(1);
+    expect(lanHelloCalls[0].body).toEqual({
+      clientId: 'c-42',
+      screen: 'lobby-1',
+      width: 1920,
+      height: 1080,
+      userAgent: 'VadeKioskTest/1.0',
+      kioskVersion: '0.1.0',
+    });
+
+    // Identify for another screen is ignored; matching screen displays overlay
+    for (const fn of sseHandlers.get('identify') ?? []) {
+      fn({ data: JSON.stringify({ screen: 'other-tv', durationMs: 2000 }) });
+    }
+    expect(lanElements.tvIdentify.hidden).toBe(true);
+
+    for (const fn of sseHandlers.get('identify') ?? []) {
+      fn({ data: JSON.stringify({ screen: 'lobby-1', name: 'Main Lobby', durationMs: 5000 }) });
+    }
+    expect(lanElements.tvIdentify.hidden).toBe(false);
+    expect(lanElements.tvIdentifyId.textContent).toBe('lobby-1');
+    expect(lanElements.tvIdentifyMeta.textContent).toBe('Main Lobby · 1920×1080');
+
+    // Reload only triggers for matching screen
+    for (const fn of sseHandlers.get('reload') ?? []) {
+      fn({ data: JSON.stringify({ screen: 'other-tv' }) });
+    }
+    expect(reloaded).toBe(false);
+    for (const fn of sseHandlers.get('reload') ?? []) {
+      fn({ data: JSON.stringify({ screen: 'lobby-1' }) });
+    }
+    expect(reloaded).toBe(true);
+
+    // 2. Site mode: sends POST /api/tv-heartbeat every 60s without Authorization header
+    const siteIntervals: number[] = [];
+    const heartbeats: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
+    const siteSandbox: Record<string, unknown> = {
+      console,
+      AbortController,
+      URL,
+      URLSearchParams,
+      Intl,
+      JSON,
+      Math,
+      Date,
+      Set,
+      Map,
+      Array,
+      Object,
+      String,
+      Number,
+      Boolean,
+      RegExp,
+      encodeURIComponent,
+      setTimeout,
+      clearTimeout,
+      setInterval: (_fn: () => void, ms: number) => {
+        siteIntervals.push(ms);
+        return siteIntervals.length;
+      },
+      innerWidth: 3840,
+      innerHeight: 2160,
+      fetch: async (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => {
+        if (url === '/api/tv-heartbeat' && init?.method === 'POST') {
+          heartbeats.push({
+            url,
+            headers: init.headers ?? {},
+            body: JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>,
+          });
+          return { ok: true, json: async () => ({ ok: true }) };
+        }
+        return { ok: true, json: async () => ({ pcs: [], slides: [], qrCards: [], screens: [] }) };
+      },
+      location: { search: '?screen=vip-zone' },
+      navigator: {},
+      document: {
+        documentElement: makeMockElement('html'),
+        title: '',
+        hidden: false,
+        getElementById: () => null,
+        addEventListener() {},
+      },
+      VADE_KIOSK_CONFIG: { mode: 'site' },
+    };
+    siteSandbox.window = siteSandbox;
+
+    vm.runInNewContext(tvJs, siteSandbox, { filename: 'tv.js' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(siteIntervals).toContain(60_000);
+    expect(heartbeats).toHaveLength(1);
+    expect(heartbeats[0].headers.Authorization).toBeUndefined();
+    expect(heartbeats[0].body).toEqual({
+      screen: 'vip-zone',
+      width: 3840,
+      height: 2160,
+    });
+  });
+
+  it('site mode sends /api/tv-heartbeat only with a valid ?screen= (review 12)', async () => {
+    expect(explicitScreenId('?screen=lobby-1')).toBe('lobby-1');
+    expect(explicitScreenId('?screen=%20bar-2%20')).toBe('bar-2');
+    for (const s of ['', '?', '?screen=', '?screen=bad%20id!', '?screen=../x', `?screen=${'a'.repeat(33)}`, '?other=1']) {
+      expect(explicitScreenId(s), s).toBeNull();
+    }
+
+    const tvJs = fs.readFileSync(path.join(kioskDistDir, 'tv.js'), 'utf8');
+    const run = async (search: string) => {
+      const heartbeats: Array<Record<string, unknown>> = [];
+      const intervals: number[] = [];
+      const sandbox: Record<string, unknown> = {
+        console, AbortController, URL, URLSearchParams, Intl, JSON, Math, Date, Set, Map, Array, Object, String, Number,
+        Boolean, RegExp, encodeURIComponent, setTimeout, clearTimeout,
+        setInterval: (_fn: () => void, ms: number) => {
+          intervals.push(ms);
+          return intervals.length;
+        },
+        innerWidth: 1920,
+        innerHeight: 1080,
+        fetch: async (url: string, init?: { method?: string; body?: string }) => {
+          if (url === '/api/tv-heartbeat') heartbeats.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+          return { ok: true, json: async () => ({ pcs: [], slides: [], qrCards: [], screens: [] }) };
+        },
+        location: { search },
+        navigator: {},
+        document: {
+          documentElement: makeMockElement('html'),
+          title: '',
+          hidden: false,
+          getElementById: () => null,
+          addEventListener() {},
+        },
+        VADE_KIOSK_CONFIG: { mode: 'site' },
+      };
+      sandbox.window = sandbox;
+      vm.runInNewContext(tvJs, sandbox, { filename: 'tv.js' });
+      await new Promise((r) => setTimeout(r, 20));
+      return { heartbeats, intervals };
+    };
+
+    for (const search of ['', '?screen=', '?screen=bad%20id!']) {
+      const r = await run(search);
+      expect(r.heartbeats, search).toEqual([]);
+      expect(r.intervals, search).not.toContain(60_000);
+    }
+    const ok = await run('?screen=lobby-1');
+    expect(ok.heartbeats).toEqual([{ screen: 'lobby-1', width: 1920, height: 1080 }]);
+    expect(ok.intervals).toContain(60_000);
   });
 });
 

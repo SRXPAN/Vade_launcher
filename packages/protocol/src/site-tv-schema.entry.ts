@@ -1,8 +1,13 @@
 export {
   TV_SCHEMA_VERSION,
   SUPPORTED_TV_SCHEMA_VERSIONS,
+  DEFAULT_TV_SCREEN_ID,
+  DEFAULT_TV_SCENE_ID,
+  TV_SCREEN_ID_RE,
   TV_LIMITS,
   TV_PUBLIC_MAX_BODY_BYTES,
+  isValidTvScreenId,
+  sanitizeTvScreenId,
   isWifiQrText,
   isSafePublicTvImageRef,
   isSafeQrText,

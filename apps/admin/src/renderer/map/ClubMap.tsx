@@ -679,6 +679,8 @@ export function ClubMap(props: Props) {
     switch (code) {
       case 'no_url':
         return t('map.publishErrNoUrl');
+      case 'insecure_url':
+        return t('site.insecureUrl');
       case 'map_too_large':
         return t('map.publishErrMapTooLarge', { cols: PUBLIC_MAP_LIMITS.maxCols, rows: PUBLIC_MAP_LIMITS.maxRows });
       case 'payload_too_large':

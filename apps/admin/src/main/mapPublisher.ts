@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
-import { deriveMapLayoutUrl, PUBLIC_MAP_STATUS_CAP, toPublicMapLayout, type MapLayout, type SiteSettings } from '@vade/protocol';
+import { deriveMapLayoutUrl, isSecureTokenUrl, PUBLIC_MAP_STATUS_CAP, toPublicMapLayout, type MapLayout, type SiteSettings } from '@vade/protocol';
 import type { MapPublishErrorCode, MapPublishResult, MapPublishStatus, MapPublishTrigger, MapPublishWarning } from '../shared/api';
 
 export const MAP_MAX_BODY_BYTES = 256 * 1024;
@@ -175,6 +175,9 @@ export class MapPublisher extends EventEmitter<{ status: [MapPublishStatus] }> {
     const url = deriveMapLayoutUrl(site.url);
 
     if (!url) return this.finish({ ok: false, trigger, code: 'no_url', ms: Date.now() - started });
+    if (!isSecureTokenUrl(url)) {
+      return this.finish({ ok: false, trigger, url, code: 'insecure_url', ms: Date.now() - started });
+    }
 
     const pub = toPublicMapLayout(this.d.getMapLayout());
     if (!pub.ok) return this.finish({ ok: false, trigger, url, code: pub.code, ms: Date.now() - started });
