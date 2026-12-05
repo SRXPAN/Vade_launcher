@@ -27,6 +27,10 @@ import type {
   DiagRestartLauncherArgs,
   DiagRestoreRefreshRateArgs,
   DiagScreenshotResult,
+  DisplayActionResult,
+  DisplayOpenArgs,
+  DisplayPowerArgs,
+  DisplayStatusResult,
   GamesInstallResult,
   GamesUninstallResult,
   InstalledSteamGame,
@@ -132,6 +136,10 @@ export interface Commands {
   'diag.restartLauncher': { args: DiagRestartLauncherArgs; result: DiagActionResult };
   'deploy.exec': { args: DeployExecArgs; result: DeployExecResult };
   'deploy.file': { args: DeployFileArgs; result: DeployFileResult };
+  'display.open': { args: DisplayOpenArgs; result: DisplayActionResult };
+  'display.reload': { args: Record<string, never>; result: DisplayActionResult };
+  'display.power': { args: DisplayPowerArgs; result: DisplayActionResult };
+  'display.status': { args: Record<string, never>; result: DisplayStatusResult };
 }
 
 export type CommandName = keyof Commands;
@@ -193,6 +201,8 @@ export const ERR_BUSY = 'busy';
 export const ERR_HASH = 'hash_mismatch';
 /** Self-update is only possible for the installed service (not dev / dry-run) */
 export const ERR_NOT_SERVICE = 'not_service';
+/** Gaming maintenance commands are disabled on display-role agents */
+export const ERR_DISPLAY_ROLE = 'display_role';
 
 export interface MsgEvent<E extends EventName = EventName> {
   t: 'evt';

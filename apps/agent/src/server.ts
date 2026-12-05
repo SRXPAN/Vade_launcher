@@ -242,6 +242,17 @@ export class AgentServer {
           sha256: String(args.sha256 ?? ''),
           targetPath: String(args.targetPath ?? ''),
         });
+      case 'display.open':
+        return a.displayOpen(typeof args.url === 'string' ? args.url : '');
+      case 'display.reload':
+        return a.displayReload();
+      case 'display.power': {
+        const state = args.state;
+        if (state !== 'on' && state !== 'off') throw new Error('state');
+        return a.displayPower(state);
+      }
+      case 'display.status':
+        return a.displayStatus();
       default:
         throw new Error(`Невідома команда: ${String(cmd)}`);
     }

@@ -31,25 +31,42 @@ export function resolveMaintenance(settings: AppSettings, pc: PcRecord): Mainten
   return m;
 }
 
+/** Returns true if a PC or its connected agent runs in display (TV kiosk) role. */
+export function isDisplayPc(
+  pc?: Pick<PcRecord, 'role'> | null,
+  rt?: Pick<PcRuntime, 'info' | 'status'> | null,
+): boolean {
+  return pc?.role === 'display' || rt?.info?.role === 'display' || rt?.status?.role === 'display';
+}
+
 export function isPcScheduled(settings: AppSettings, pc: PcRecord): boolean {
+  if (pc.role === 'display') return false;
   return settings.schedule.enabled && pc.overrides?.scheduleEnabled !== false;
 }
 
 /** What the admin app pushes to the agent of `pc` with `config.apply`. */
 export function buildAgentConfig(settings: AppSettings, pc: PcRecord): AgentConfigPayload {
+  const isDisplay = pc.role === 'display';
   const runMinute = pcRunMinute(settings.schedule, pc.id);
+  const detector = structuredClone(settings.detector);
+  const postSessionClean = structuredClone(settings.postSessionClean);
+  if (isDisplay) {
+    detector.enabled = false;
+    postSessionClean.enabled = false;
+  }
   const body = {
     pcId: pc.id,
+    ...(isDisplay ? { role: 'display' as const, ...(pc.screenId ? { screenId: pc.screenId } : {}) } : {}),
     maintenance: resolveMaintenance(settings, pc),
     schedule: {
       // In queue mode the admin PC starts the jobs; the agent's own timer would run them a second time.
-      enabled: isPcScheduled(settings, pc) && runMinute != null && settings.schedule.mode !== 'queue',
+      enabled: !isDisplay && isPcScheduled(settings, pc) && runMinute != null && settings.schedule.mode !== 'queue',
       runTime: formatHHMM(runMinute ?? 0),
       wakeLeadMin: settings.schedule.wolLeadMin,
       catchUpMin: settings.schedule.catchUpMin,
     },
-    detector: structuredClone(settings.detector),
-    postSessionClean: structuredClone(settings.postSessionClean),
+    detector,
+    postSessionClean,
     health: structuredClone(settings.health ?? DEFAULT_HEALTH_TELEMETRY),
   };
   return { rev: hashString(stableStringify(body)), ...body };
@@ -165,6 +182,7 @@ export function buildSitePayload(
   return {
     updatedAt: now.toISOString(),
     pcs: [...pcs]
+      .filter((pc) => !isDisplayPc(pc, runtimes(pc.id)))
       .sort((a, b) => a.id - b.id)
       .map((pc) => {
         const status = publicPcStatus(runtimes(pc.id), pc, resolveOpts);

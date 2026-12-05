@@ -876,4 +876,26 @@ describe('generated site schema bundles', () => {
     const filtered = payload.pcs.filter((p) => Object.hasOwn(LEGACY_STATE, p.status));
     expect(filtered.map((p) => p.id)).toEqual([2, 4]);
   });
+
+  it('excludes role=display PCs from SitePayload and disables schedule/detector/postSessionClean in buildAgentConfig', () => {
+    const s = defaultSettings('k');
+    const gamingPc = { id: 1, ip: '10.0.0.1', mac: 'aa:bb:cc:dd:ee:01', zone: 'Regular' };
+    const displayPc = {
+      id: 91,
+      ip: '10.0.0.91',
+      mac: 'aa:bb:cc:dd:ee:91',
+      zone: 'Display',
+      role: 'display' as const,
+      screenId: 'lobby-1',
+    };
+    const payload = buildSitePayload([gamingPc, displayPc], () => undefined, new Date('2026-12-05T18:15:00.000Z'));
+    expect(payload.pcs.map((p) => p.id)).toEqual([1]);
+
+    const dispCfg = buildAgentConfig(s, displayPc);
+    expect(dispCfg.role).toBe('display');
+    expect(dispCfg.screenId).toBe('lobby-1');
+    expect(dispCfg.schedule.enabled).toBe(false);
+    expect(dispCfg.detector.enabled).toBe(false);
+    expect(dispCfg.postSessionClean.enabled).toBe(false);
+  });
 });

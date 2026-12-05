@@ -10,6 +10,7 @@ import {
   type AppSettings,
   type AuditAction,
   type DiagNotifyArgs,
+  type DisplayPowerState,
   type PcRecord,
   type PcReservation,
   type RestartLauncherApp,
@@ -905,6 +906,27 @@ function start(): void {
     if (win && !win.isDestroyed()) win.webContents.send(IPC.tvConfigChanged, saved);
     return saved;
   });
+  ipcMain.handle(IPC.displayOpen, async (_e, pcId: number, url: string) => {
+    const id = Number(pcId);
+    const cleanUrl = String(url ?? '').trim();
+    const res = await hub.displayOpen(id, cleanUrl);
+    if (res.ok) recordAudit('display.open', [id], cleanUrl);
+    return res;
+  });
+  ipcMain.handle(IPC.displayReload, async (_e, pcId: number) => {
+    const id = Number(pcId);
+    const res = await hub.displayReload(id);
+    if (res.ok) recordAudit('display.reload', [id]);
+    return res;
+  });
+  ipcMain.handle(IPC.displayPower, async (_e, pcId: number, state: DisplayPowerState) => {
+    const id = Number(pcId);
+    const powerState: DisplayPowerState = state === 'off' ? 'off' : 'on';
+    const res = await hub.displayPower(id, powerState);
+    if (res.ok) recordAudit('display.power', [id], `${powerState} (${res.method ?? 'unknown'})`);
+    return res;
+  });
+  ipcMain.handle(IPC.displayStatus, (_e, pcId: number) => hub.displayStatus(Number(pcId)));
   ipcMain.handle(IPC.tournamentsList, () => tournaments.list());
   ipcMain.handle(IPC.tournamentsSave, (_e, t: Tournament) => tournaments.save(t));
   ipcMain.handle(IPC.tournamentsDelete, (_e, id: string) => tournaments.remove(String(id ?? '')));

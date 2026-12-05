@@ -24,7 +24,7 @@ import {
   User,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { deriveDisplayStatus, ERR_OCCUPIED, resolveHealthThresholds, type AppSettings, type PcRecord, type PcRuntime, type RestartLauncherApp } from '@vade/protocol';
+import { deriveDisplayStatus, ERR_OCCUPIED, isDisplayPc, resolveHealthThresholds, type AppSettings, type PcRecord, type PcRuntime, type RestartLauncherApp } from '@vade/protocol';
 import { requiresOwnerForAction } from '../shared/access';
 import type { AgentUpdateStatus, PcAction, QueueRunStatus } from '../shared/api';
 import { api, errorText } from './api';
@@ -142,25 +142,30 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
   }, [queueStatus, updateStatus]);
   const openUpdate = useCallback((ids: number[]) => requireOwner(t('pcs.updateAgentAction'), () => setUpdateFor(ids)), [requireOwner, t]);
 
-  useEffect(() => {
-    setSelected((s) => new Set([...s].filter((id) => pcs.some((p) => p.id === id))));
-  }, [pcs]);
+  const gamingPcs = useMemo(
+    () => pcs.filter((p) => !isDisplayPc(p, runtimes[p.id])),
+    [pcs, runtimes],
+  );
 
-  const zones = useMemo(() => zonesOf(pcs), [pcs]);
+  useEffect(() => {
+    setSelected((s) => new Set([...s].filter((id) => gamingPcs.some((p) => p.id === id))));
+  }, [gamingPcs]);
+
+  const zones = useMemo(() => zonesOf(gamingPcs), [gamingPcs]);
   const q = query.trim().toLowerCase();
   const visible = useMemo(
     () =>
-      pcs.filter((p) => {
+      gamingPcs.filter((p) => {
         if (zone !== 'all' && p.zone !== zone) return false;
         if (!q) return true;
         const host = runtimes[p.id]?.info?.hostname ?? '';
         return [String(p.id), p.ip, p.mac, p.name ?? '', host].some((v) => v.toLowerCase().includes(q));
       }),
-    [pcs, zone, q, runtimes],
+    [gamingPcs, zone, q, runtimes],
   );
   const groups = zone === 'all' ? zones.map((z) => ({ zone: z, pcs: visible.filter((p) => p.zone === z) })).filter((g) => g.pcs.length) : [{ zone, pcs: visible }];
   const visibleIds = useMemo(() => new Set(visible.map((p) => p.id)), [visible]);
-  const selIds = pcs.filter((p) => selected.has(p.id)).map((p) => p.id);
+  const selIds = gamingPcs.filter((p) => selected.has(p.id)).map((p) => p.id);
   const allVisible = visible.length > 0 && visible.every((p) => selected.has(p.id));
   const someVisible = visible.some((p) => selected.has(p.id));
 
@@ -198,7 +203,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
     },
     [requireOwner, t],
   );
-  const selectWhere = (pred: (p: PcRecord) => boolean) => setSelected(new Set(pcs.filter(pred).map((p) => p.id)));
+  const selectWhere = (pred: (p: PcRecord) => boolean) => setSelected(new Set(gamingPcs.filter(pred).map((p) => p.id)));
 
   const execute = useCallback(
     async (action: PcAction, ids: number[], force = false) => {
@@ -245,9 +250,9 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
   const occupiedAmong = (ids: number[]) => ids.filter((id) => occupancyOf(runtimes[id]) === 'occupied');
 
   const openEditor = useCallback((pc: PcRecord) => requireOwner(t('pcs.editPc'), () => setEditor({ pc, originalId: pc.id })), [requireOwner, t]);
-  const logPcRecord = logPc != null ? pcs.find((p) => p.id === logPc) : undefined;
-  const diagPcRecord = diagPc != null ? pcs.find((p) => p.id === diagPc) : undefined;
-  const shiftNotesCount = useMemo(() => pcs.filter((p) => p.serviceNote?.outOfService || p.serviceNote?.text?.trim()).length, [pcs]);
+  const logPcRecord = logPc != null ? gamingPcs.find((p) => p.id === logPc) : undefined;
+  const diagPcRecord = diagPc != null ? gamingPcs.find((p) => p.id === diagPc) : undefined;
+  const shiftNotesCount = useMemo(() => gamingPcs.filter((p) => p.serviceNote?.outOfService || p.serviceNote?.text?.trim()).length, [gamingPcs]);
   const targetHzFor = useCallback((pc: PcRecord) => resolveHealthThresholds(settings.alerts, pc.zone).minRefreshRateHz || 240, [settings.alerts]);
 
   const handleToggleRepair = useCallback(
@@ -345,7 +350,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
           <Segmented
             value={zone}
             onChange={setZone}
-            options={[{ value: 'all', label: `${t('pcs.all')} (${pcs.length})` }, ...zones.map((z) => ({ value: z, label: `${z} (${pcs.filter((p) => p.zone === z).length})` }))]}
+            options={[{ value: 'all', label: `${t('pcs.all')} (${gamingPcs.length})` }, ...zones.map((z) => ({ value: z, label: `${z} (${gamingPcs.filter((p) => p.zone === z).length})` }))]}
           />
           <div className="search">
             <Search size={15} />
@@ -523,7 +528,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
 
       {view === 'map' ? (
         <ClubMap
-          pcs={pcs}
+          pcs={gamingPcs}
           runtimes={runtimes}
           settings={settings}
           selected={selected}
@@ -547,7 +552,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
           onRestartLauncher={(pc, app) => void handleRestartLauncher(pc, app)}
         />
       ) : visible.length === 0 ? (
-        <div className="empty">{pcs.length ? t('pcs.empty') : t('pcs.emptyList')}</div>
+        <div className="empty">{gamingPcs.length ? t('pcs.empty') : t('pcs.emptyList')}</div>
       ) : (
         groups.map((g) => (
           <section key={g.zone} className="zone-section">
@@ -621,7 +626,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
       )}
       {shiftNotesOpen && (
         <ShiftNotesModal
-          pcs={pcs}
+          pcs={gamingPcs}
           operatorName={roleState.operatorName || undefined}
           onEditNote={(p) => {
             setShiftNotesOpen(false);
@@ -721,7 +726,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
         />
       )}
       {updateFor && <AgentUpdateDialog pcIds={updateFor} runtimes={runtimes} onClose={() => setUpdateFor(null)} />}
-      {queueFor && <QueueDialog pcIds={queueFor} pcs={pcs} settings={settings} onClose={() => setQueueFor(null)} />}
+      {queueFor && <QueueDialog pcIds={queueFor} pcs={gamingPcs} settings={settings} onClose={() => setQueueFor(null)} />}
       {steamFor && <SteamLoginDialog pcIds={steamFor} defaultUser={settings.maintenance.update.steamUser} runtimes={runtimes} onClose={() => setSteamFor(null)} />}
       {confirm && (
         <ConfirmDialog

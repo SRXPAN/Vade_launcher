@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { ERR_OCCUPIED, ERR_RESERVED, orderQueue, type JobMode, type LogLevel, type PcRecord, type PcRuntime } from '@vade/protocol';
+import { ERR_OCCUPIED, ERR_RESERVED, isDisplayPc, orderQueue, type JobMode, type LogLevel, type PcRecord, type PcRuntime } from '@vade/protocol';
 import type { QueueRunStatus } from '../shared/api';
 import { WorkQueue, type WorkerContext, type WorkerResult } from './workQueue';
 
@@ -60,7 +60,7 @@ export class MaintenanceQueue extends EventEmitter<{ status: [QueueRunStatus | n
     if (this.isRunning()) return false;
     const wanted = new Set(o.pcIds);
     const order = orderQueue(
-      this.host.pcs().filter((p) => wanted.has(p.id)),
+      this.host.pcs().filter((p) => wanted.has(p.id) && !isDisplayPc(p, this.host.runtime(p.id))),
       o.zoneOrder,
     ).map((p) => p.id);
     const concurrency = Math.max(1, Math.min(10, Math.round(o.concurrency)));
