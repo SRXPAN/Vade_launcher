@@ -344,10 +344,10 @@ describe('TvServer', () => {
     });
 
     const pcs: PcRecord[] = [
-      { id: 1, ip: '10.70.4.11', mac: 'aa:bb:cc:dd:ee:01', zone: 'Regular', name: 'PC-01' },
-      { id: 2, ip: '10.70.4.12', mac: 'aa:bb:cc:dd:ee:02', zone: 'Regular', name: 'PC-02' },
-      { id: 3, ip: '10.70.4.13', mac: 'aa:bb:cc:dd:ee:03', zone: 'Stream', name: 'PC-03', serviceNote: { outOfService: true, text: 'GPU', updatedAt: 1 } },
-      { id: 4, ip: '10.70.4.14', mac: 'aa:bb:cc:dd:ee:04', zone: 'Stream', name: 'PC-04' },
+      { id: 1, ip: '192.0.2.11', mac: '02:00:00:00:00:01', zone: 'Regular', name: 'PC-01' },
+      { id: 2, ip: '192.0.2.12', mac: '02:00:00:00:00:02', zone: 'Regular', name: 'PC-02' },
+      { id: 3, ip: '192.0.2.13', mac: '02:00:00:00:00:03', zone: 'Stream', name: 'PC-03', serviceNote: { outOfService: true, text: 'GPU', updatedAt: 1 } },
+      { id: 4, ip: '192.0.2.14', mac: '02:00:00:00:00:04', zone: 'Stream', name: 'PC-04' },
     ];
     const runtimes = new Map<number, PcRuntime | undefined>([
       [1, makeRuntime(1, 'free')],
