@@ -336,6 +336,10 @@ export type AuditAction =
   | 'display.open'
   | 'display.reload'
   | 'display.power'
+  | 'rules.save'
+  | 'rules.trigger'
+  | 'rules.kill_switch'
+  | 'rules.dry_run_toggle'
   | (string & {});
 
 export interface AuditEntry {

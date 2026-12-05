@@ -63,6 +63,10 @@ const AUDIT_ACTION_GROUP: Record<string, Exclude<AuditGroup, 'all'>> = {
   'display.open': 'power',
   'display.reload': 'power',
   'display.power': 'power',
+  'rules.save': 'config',
+  'rules.trigger': 'shift',
+  'rules.kill_switch': 'config',
+  'rules.dry_run_toggle': 'config',
   'shift.open': 'shift',
   'shift.close': 'shift',
   'role.unlock': 'role',
@@ -125,6 +129,10 @@ const AUDIT_ACTION_KEY: Record<string, string> = {
   'display.open': 'audit.action.display.open',
   'display.reload': 'audit.action.display.reload',
   'display.power': 'audit.action.display.power',
+  'rules.save': 'audit.action.rules.save',
+  'rules.trigger': 'audit.action.rules.trigger',
+  'rules.kill_switch': 'audit.action.rules.kill_switch',
+  'rules.dry_run_toggle': 'audit.action.rules.dry_run_toggle',
 };
 
 const AUDIT_GROUP_OPTIONS: Array<{ value: AuditGroup; labelKey: string }> = [

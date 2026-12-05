@@ -45,7 +45,7 @@
 | 22 | Підпис коду | `не почато` | — | Сертифікат — від власника; Р7 |
 | 23 | Панель власника | `не почато` | — | Секрет `OWNER_TOKEN` — від власника |
 | 24 | Шина подій і реєстр дій | `не почато` | — | — |
-| 25 | Рушій правил | `не почато` | — | — |
+| 25 | Рушій правил | `готово` | `feat/25-rules-engine` (launcher) | `rules.json` + `.bak`, `ClubEventBus`, `ActionRegistry` (15 дій), `RulesEngine` (`dryRun`, `cooldownMin`, ліміт 20/хв, вимикач «Зупинити агента» у шапці), 5 вбудованих правил (вимкнені), UI «Автоматизація» |
 | 26 | Черга пропозицій | `не почато` | — | — |
 | 27 | LLM-рядок команд | `не почато` | — | Ключ Anthropic API і модель — від власника |
 | 28 | Помічник контенту | `не почато` | — | Той самий ключ, що для 27 |
@@ -354,3 +354,17 @@
   - `apps/agent/test/display.test.ts` (6 тестів: валідація URL, dry-run `display.*`, вочдог перезапуску, `cec-client` → `monitor` fallback, синтаксична перевірка PowerShell-скриптів, блокування ігрового обслуговування в ролі `display`), а також тести в `packages/protocol/test/site.test.ts`, `apps/admin/test/tv.test.ts`, `apps/admin/test/integration.test.ts`.
   - **Результат**: `npm run typecheck` — exit 0; `npm run build:kiosk` & `npm run build:admin` — exit 0; `npm test` (30/32 у sandbox + `agent.test.ts` та `siteSync.test.ts` поза sandbox) — **32/32 файлів, 274/274 тестів** зелені.
 - **Потрібно від власника**: моделі телевізорів, чи є USB-CEC адаптер, які міні-ПК.
+
+### 25 — Рушій правил і вбудовані правила
+
+- **Гілка**: `feat/25-rules-engine` у `Vade_Launcher` (НЕ злито в `main`).
+- **Протокол (`packages/protocol`)**:
+  - `src/{rules,types,index}.ts`: модель `AutomationRule` (`when`, `if`, `then`, `cooldownMin`), `RulesConfig` (`dryRun`, `stopped`, `maxActionsPerMin` ≤ 20), `RuleRunLogEntry`, 5 вбудованих правил у `defaultBuiltinRules()` (усі вимкнені за замовчуванням), санітайзер із захистом від prototype pollution (`sanitizeRulesConfig`), оцінювачі умов (`occupancy_pct`, `time_range` із нічним переходом, `day_of_week`, `zone`, `pc_state`), `matchesRuleSchedule` і `resolveClubHoursForDate` (враховує `SiteContent.hours` і `exceptions`), аудит `rules.{save,trigger,kill_switch,dry_run_toggle}`.
+- **Бекенд (`apps/admin`)**:
+  - `src/shared/shiftMacros.ts`: спільні хелпери підготовки/закриття залу для `ShiftMacroModal` та дій правил.
+  - `src/main/{eventBus,actionRegistry,rulesStore,rulesEngine,backup,index}.ts`, `src/shared/{access,api}.ts`, `src/preload/index.ts`: `ClubEventBus` (`pc.error_in_session`, `pc.offline`, `pc.disk_crit`, `tv.screen_offline`, `occupancy.changed`), `ActionRegistry` (15 дій включно з `hall.open`, `hall.close`, `tv.prune_expired`, `pc.incident_recover`, `screen.reload`), `RulesStore` (`rules.json` + `.bak` + `rules-log.json` + бекап у ZIP), `RulesEngine` (сухий прогін, `cooldownMin`, ковзне вікно ≤ 20 дій/хв, глобальний вимикач `stopped` доступний оператору й власнику), IPC-канали й події.
+- **UI (`apps/admin/src/renderer`)**:
+  - `App.tsx`, `RulesView.tsx`, `HistoryView.tsx`, `ShiftMacroModal.tsx`, `i18n/{uk,pl,en}.ts`: глобальна кнопка «Зупинити агента» / «Агент зупинено» у шапці, нова вкладка «Автоматизація» (перемикач сухого прогону, список правил із галочками, «Сухий тест», «Запустити», конструктор `Коли / Якщо / Тоді`, журнал спрацьовувань).
+- **Тести і перевірки**:
+  - `packages/protocol/test/rules.test.ts` (3 тести), `apps/admin/test/rules.test.ts` (3 тести: `RulesStore` + `.bak`, `cooldownMin`, `dryRun`, ліміт `20/хв`, глобальний вимикач і всі 5 вбудованих правил), `apps/admin/test/newModules.test.ts` (паритет `uk/pl/en` і відсутність сирої кирилиці в `RulesView.tsx`).
+  - **Результат**: `npm run typecheck` — exit 0; `npm run build:kiosk` & `npm run build:admin` — exit 0; `npm test` (усі файли включно з `rules.test.ts`, `agent.test.ts` і `siteSync.test.ts`) — **34/34 файли, 280/280 тестів** зелені.

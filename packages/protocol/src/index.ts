@@ -12,3 +12,4 @@ export * from './siteContent';
 export * from './warsawTime';
 export * from './media';
 export * from './tournament';
+export * from './rules';

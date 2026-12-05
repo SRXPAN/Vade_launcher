@@ -15,20 +15,30 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  evaluateHealth,
   isDisplayPc,
   isPcScheduled,
-  resolveHealthThresholds,
-  worstDiskLevel,
   type AppSettings,
   type PcRecord,
   type PcRuntime,
 } from '@vade/protocol';
 import type { ActionResult } from '../shared/api';
+import {
+  collectOpenHallIssues,
+  partitionCloseHallPcs,
+  partitionOpenHallPcs,
+  type OpenHallIssueKind,
+} from '../shared/shiftMacros';
 import { api, errorText } from './api';
-import { occupancyOf, zonesOf } from './format';
+import { zonesOf } from './format';
 import { useI18n } from './i18n';
 import { Modal, Segmented, useToast } from './ui';
+
+const ISSUE_KIND_KEY: Partial<Record<OpenHallIssueKind, string>> = {
+  linkError: 'shift.linkError',
+  lastJobError: 'shift.lastJobError',
+  diskCritAlert: 'shift.diskCritAlert',
+  repairBadge: 'shift.repairBadge',
+};
 
 interface Props {
   mode: 'open' | 'close';
@@ -75,37 +85,10 @@ function OpenHallModal({
   const [restoringId, setRestoringId] = useState<number | null>(null);
   const [tvPowerNote, setTvPowerNote] = useState<string | null>(null);
 
-  const onlineDisplays = useMemo(
-    () => displayPcs.filter((p) => runtimes[p.id]?.link === 'online'),
-    [displayPcs, runtimes],
+  const { scopedPcs, skippedRepair, activePcs, alreadyOnline, toWake, onlineDisplays, offlineDisplays } = useMemo(
+    () => partitionOpenHallPcs(pcs.concat(displayPcs), (id) => runtimes[id], zone),
+    [pcs, displayPcs, runtimes, zone],
   );
-  const offlineDisplays = useMemo(
-    () => displayPcs.filter((p) => runtimes[p.id]?.link !== 'online' && !p.serviceNote?.outOfService),
-    [displayPcs, runtimes],
-  );
-
-  const sortedPcs = useMemo(() => [...pcs].sort((a, b) => a.id - b.id), [pcs]);
-  const scopedPcs = useMemo(
-    () => (zone === 'all' ? sortedPcs : sortedPcs.filter((p) => p.zone === zone)),
-    [sortedPcs, zone],
-  );
-
-  const { skippedRepair, activePcs, alreadyOnline, toWake } = useMemo(() => {
-    const repair: PcRecord[] = [];
-    const active: PcRecord[] = [];
-    const online: PcRecord[] = [];
-    const wake: PcRecord[] = [];
-    for (const pc of scopedPcs) {
-      if (pc.serviceNote?.outOfService) {
-        repair.push(pc);
-        continue;
-      }
-      active.push(pc);
-      if (runtimes[pc.id]?.link === 'online') online.push(pc);
-      else wake.push(pc);
-    }
-    return { skippedRepair: repair, activePcs: active, alreadyOnline: online, toWake: wake };
-  }, [scopedPcs, runtimes]);
 
   useEffect(() => {
     if (!started || deadlineMs == null) return;
@@ -124,52 +107,10 @@ function OpenHallModal({
   const totalCount = activePcs.length;
   const progressPct = totalCount > 0 ? Math.round((onlineCount / totalCount) * 100) : 100;
 
-  const lowHzRows = useMemo(() => {
-    return alreadyOnline
-      .map((pc) => {
-        const rt = runtimes[pc.id];
-        const health = rt?.status?.health;
-        const issues = evaluateHealth(health, settings.alerts, pc.zone);
-        if (!issues.some((i) => i.kind === 'refreshRate')) return null;
-        const targetHz = resolveHealthThresholds(settings.alerts, pc.zone).minRefreshRateHz || 240;
-        return { pc, actualHz: health?.refreshRateHz ?? 0, targetHz };
-      })
-      .filter((x): x is { pc: PcRecord; actualHz: number; targetHz: number } => x !== null);
-  }, [alreadyOnline, runtimes, settings.alerts]);
-
-  const issueRows = useMemo(() => {
-    return scopedPcs
-      .map((pc) => {
-        const rt = runtimes[pc.id];
-        const online = rt?.link === 'online';
-        const items: Array<{ text: string; level: 'warn' | 'crit' | 'note' }> = [];
-
-        if (rt?.link === 'auth-failed' || rt?.link === 'incompatible') {
-          items.push({ text: rt.lastError || tr('shift.linkError'), level: 'crit' });
-        }
-        if (online && rt?.status?.lastJob?.result === 'errors') {
-          items.push({ text: tr('shift.lastJobError'), level: 'crit' });
-        }
-        if (online && worstDiskLevel(rt?.status?.disks, settings.alerts) === 'crit') {
-          items.push({ text: tr('shift.diskCritAlert'), level: 'crit' });
-        }
-        if (online) {
-          for (const hi of evaluateHealth(rt?.status?.health, settings.alerts, pc.zone)) {
-            if (hi.kind === 'refreshRate') continue;
-            items.push({ text: hi.message, level: hi.level });
-          }
-        }
-        if (pc.serviceNote?.outOfService) {
-          items.push({ text: tr('shift.repairBadge'), level: 'warn' });
-        }
-        if (pc.serviceNote?.text?.trim()) {
-          items.push({ text: pc.serviceNote.text.trim(), level: 'note' });
-        }
-        if (items.length === 0) return null;
-        return { pc, items };
-      })
-      .filter((x): x is { pc: PcRecord; items: Array<{ text: string; level: 'warn' | 'crit' | 'note' }> } => x !== null);
-  }, [scopedPcs, runtimes, settings.alerts]);
+  const { lowHzRows, issueRows } = useMemo(
+    () => collectOpenHallIssues(scopedPcs, alreadyOnline, (id) => runtimes[id], settings.alerts),
+    [scopedPcs, alreadyOnline, runtimes, settings.alerts],
+  );
 
   const startOpening = async () => {
     const canRunDisplays = onlineDisplays.length > 0 || offlineDisplays.length > 0;
@@ -541,7 +482,7 @@ function OpenHallModal({
                               : undefined
                         }
                       >
-                        {item.text}
+                        {item.text ?? (ISSUE_KIND_KEY[item.kind] ? tr(ISSUE_KIND_KEY[item.kind]!) : item.kind)}
                       </span>
                     ))}
                   </div>
@@ -577,28 +518,10 @@ function CloseHallModal({
   const [results, setResults] = useState<ActionResult[] | null>(null);
   const [tvPowerOffNote, setTvPowerOffNote] = useState<string | null>(null);
 
-  const sortedPcs = useMemo(() => [...pcs].sort((a, b) => a.id - b.id), [pcs]);
-  const onlineDisplays = useMemo(
-    () => displayPcs.filter((p) => runtimes[p.id]?.link === 'online'),
-    [displayPcs, runtimes],
+  const { freeOnline, occupied, offline, onlineDisplays } = useMemo(
+    () => partitionCloseHallPcs(pcs.concat(displayPcs), (id) => runtimes[id]),
+    [pcs, displayPcs, runtimes],
   );
-
-  const { freeOnline, occupied, offline } = useMemo(() => {
-    const free: PcRecord[] = [];
-    const occ: PcRecord[] = [];
-    const off: PcRecord[] = [];
-    for (const pc of sortedPcs) {
-      const rt = runtimes[pc.id];
-      if (rt?.link !== 'online') {
-        off.push(pc);
-      } else if (occupancyOf(rt) === 'free') {
-        free.push(pc);
-      } else {
-        occ.push(pc);
-      }
-    }
-    return { freeOnline: free, occupied: occ, offline: off };
-  }, [sortedPcs, runtimes]);
 
   const scheduledCount = useMemo(
     () => pcs.filter((pc) => isPcScheduled(settings, pc)).length,
