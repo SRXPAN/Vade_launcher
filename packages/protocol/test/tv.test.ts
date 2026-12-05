@@ -5,6 +5,7 @@ import {
   DEFAULT_TV_SCREEN_ID,
   defaultPublicTvConfig,
   defaultTvConfig,
+  defaultTvScenes,
   deriveTvConfigUrl,
   deriveTvHeartbeatUrl,
   encodeQrMatrix,
@@ -16,14 +17,18 @@ import {
   looksLikeWifiLabel,
   qrToSvg,
   qrToSvgDataUrl,
+  resolveStreamEmbedUrl,
   sanitizePublicTvConfig,
   sanitizeQrText,
+  sanitizeScenes,
   sanitizeTvConfig,
   sanitizeTvScreenId,
+  sanitizeTvStreamUrl,
   SUPPORTED_TV_SCHEMA_VERSIONS,
   toPublicTvConfig,
   TV_LIMITS,
   TV_PUBLIC_MAX_BODY_BYTES,
+  TV_SCENE_TYPES,
   TV_SCHEMA_VERSION,
   validatePublicTvPayload,
 } from '../src';
@@ -51,13 +56,13 @@ const WIFI_DETECTION_CASES = [
 
 describe('TV Display config contracts', () => {
   it('provides expected defaults matching TV_LIMITS and TV_SCHEMA_VERSION', () => {
-    expect(TV_SCHEMA_VERSION).toBe(2);
-    expect(SUPPORTED_TV_SCHEMA_VERSIONS).toEqual([1, 2]);
+    expect(TV_SCHEMA_VERSION).toBe(3);
+    expect(SUPPORTED_TV_SCHEMA_VERSIONS).toEqual([1, 2, 3]);
     expect(TV_PUBLIC_MAX_BODY_BYTES).toBe(4 * 1024 * 1024);
 
     const cfg = defaultTvConfig();
     expect(cfg).toEqual({
-      schemaVersion: 2,
+      schemaVersion: 3,
       updatedAt: 0,
       lang: 'pl',
       defaultSlideDurationSec: 8,
@@ -66,18 +71,20 @@ describe('TV Display config contracts', () => {
       autoPublish: true,
       slides: [],
       qrCards: [],
+      scenes: [{ id: 'map_promo', name: 'Map + Promo', type: 'map_promo' }],
       screens: [],
     });
     expect(cfg.autoPublish).toBe(true);
     expect(DEFAULT_TV_PORT).toBe(7425);
 
     expect(defaultPublicTvConfig()).toEqual({
-      schemaVersion: 2,
+      schemaVersion: 3,
       updatedAt: 0,
       lang: 'pl',
       defaultSlideDurationSec: 8,
       slides: [],
       qrCards: [],
+      scenes: [{ id: 'map_promo', type: 'map_promo' }],
       screens: [],
     });
   });
@@ -231,10 +238,10 @@ describe('TV Display config contracts', () => {
         { id: 'zw-inner', label: 'ZW2', qrText: 'W\u200B\uFEFFIFI:T:WPA;S:ClubNet;P:SecretZeroInner;;', scope: 'public' },
       ],
     });
-    expect(obfuscated.schemaVersion).toBe(2);
+    expect(obfuscated.schemaVersion).toBe(3);
     expect(obfuscated.qrCards[0].scope).toBe('lan');
     const obfuscatedPub = toPublicTvConfig(obfuscated);
-    expect(obfuscatedPub.schemaVersion).toBe(2);
+    expect(obfuscatedPub.schemaVersion).toBe(3);
     expect(obfuscatedPub.qrCards).toEqual([]);
   });
 
@@ -268,19 +275,36 @@ describe('TV Display config contracts', () => {
     expect(validatePublicTvPayload(null)).toEqual({ code: 'bad_payload', message: 'Invalid payload', status: 400 });
     expect(validatePublicTvPayload([])).toEqual({ code: 'bad_payload', message: 'Invalid payload', status: 400 });
 
-    // Accepts omitted, 1, and 2 schema versions
+    // Accepts omitted, 1, 2, and 3 schema versions
     expect(validatePublicTvPayload({})).toBeNull();
     expect(validatePublicTvPayload({ schemaVersion: 1 })).toBeNull();
     expect(validatePublicTvPayload({ schemaVersion: 2 })).toBeNull();
+    expect(validatePublicTvPayload({ schemaVersion: 3 })).toBeNull();
 
     // Rejects unsupported schema versions
-    for (const badVersion of [0, 3, '2', null, 1.5]) {
+    for (const badVersion of [0, 4, '3', null, 1.5]) {
       expect(validatePublicTvPayload({ schemaVersion: badVersion })).toEqual({
         code: 'bad_schema_version',
         message: 'Unsupported TV schema version',
         status: 400,
       });
     }
+
+    // Rejects invalid streamUrl on stream scenes
+    expect(
+      validatePublicTvPayload({
+        scenes: [{ id: 'st', name: 'Stream', type: 'stream', options: { streamUrl: 'https://evil.example/video' } }],
+      }),
+    ).toEqual({
+      code: 'bad_stream_url',
+      message: 'Unsupported stream URL',
+      status: 400,
+    });
+    expect(
+      validatePublicTvPayload({
+        scenes: [{ id: 'st', name: 'Stream', type: 'stream', options: { streamUrl: 'https://www.twitch.tv/vade_club' } }],
+      }),
+    ).toBeNull();
 
     // Rejects SVG, unsafe QR text, and invalid bgColor
     expect(validatePublicTvPayload({ slides: [{ imageDataUrl: svg }] })).toEqual({
@@ -334,8 +358,10 @@ describe('TV Display config contracts', () => {
       ],
     }, 123456);
 
-    expect(pub.schemaVersion).toBe(2);
+    expect(pub.schemaVersion).toBe(3);
     expect(pub.updatedAt).toBe(123456);
+    // v1/v2 configs migrate to one map_promo scene; scene names (editor labels) never leave the LAN
+    expect(pub.scenes).toEqual([{ id: 'map_promo', type: 'map_promo' }]);
     expect(pub.lang).toBe('ua');
     expect('localServerEnabled' in pub).toBe(false);
     expect('localServerPort' in pub).toBe(false);
@@ -595,5 +621,64 @@ describe('Pure-TS ISO/IEC 18004 QR encoder', () => {
       screens: Array.from({ length: 80 }, (_, i) => ({ id: `tv-${i}`, name: `TV ${i}` })),
     });
     expect(many.screens).toHaveLength(TV_LIMITS.maxScreens);
+  });
+
+  it('migrates legacy configs, validates Twitch/YouTube stream URLs, and sanitizes all 7 scenes & slide tags', () => {
+    expect(TV_SCENE_TYPES).toEqual(['map_promo', 'map_only', 'promo_full', 'prices', 'stream', 'announcement', 'night']);
+
+    // Legacy v1/v2 config without scenes migrates into one default map_promo scene
+    const migrated = sanitizeTvConfig({ schemaVersion: 2, updatedAt: 42, slides: [], qrCards: [] });
+    expect(migrated.schemaVersion).toBe(3);
+    expect(migrated.scenes).toEqual([{ id: 'map_promo', name: 'Map + Promo', type: 'map_promo' }]);
+
+    // Twitch & YouTube URL sanitization + embed URL generation
+    expect(sanitizeTvStreamUrl('https://www.twitch.tv/vade_esports')).toBe('https://www.twitch.tv/vade_esports');
+    expect(sanitizeTvStreamUrl('https://youtu.be/dQw4w9WgXcQ')).toBe('https://youtu.be/dQw4w9WgXcQ');
+    expect(sanitizeTvStreamUrl('http://twitch.tv/vade')).toBe('');
+    expect(sanitizeTvStreamUrl('https://evil.example/watch?v=123')).toBe('');
+
+    expect(resolveStreamEmbedUrl('https://twitch.tv/vade_esports', 'vade.pl', true)).toEqual({
+      provider: 'twitch',
+      embedUrl: 'https://player.twitch.tv/?channel=vade_esports&parent=vade.pl&muted=true&autoplay=true',
+      label: 'twitch.tv/vade_esports',
+    });
+    expect(resolveStreamEmbedUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'localhost', false)).toEqual({
+      provider: 'youtube',
+      embedUrl: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&mute=0&rel=0&modestbranding=1',
+      label: 'youtube.com/watch?v=dQw4w9WgXcQ',
+    });
+
+    const validPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+    const cfg = sanitizeTvConfig({
+      slides: [
+        { id: 's-night', imageDataUrl: validPng, mode: 'image_only', tags: ['NIGHT', ' night ', 'bad tag!', 'vip'] },
+      ],
+      scenes: [
+        { id: 'main', name: 'Main Hall', type: 'map_promo' },
+        { id: 'lobby-map', name: 'Lobby Map', type: 'map_only' },
+        { id: 'promo', name: 'Promo TV', type: 'promo_full', options: { showClock: false } },
+        { id: 'pricelist', name: 'Pricelist', type: 'prices', options: { showPackages: true } },
+        { id: 'live', name: 'Twitch', type: 'stream', options: { streamUrl: 'https://www.twitch.tv/vade_club', muted: false } },
+        { id: 'alert', name: 'Notice', type: 'announcement', options: { title: 'Maintenance', body: 'In 10 min', severity: 'warn' } },
+        { id: 'night', name: 'Night TV', type: 'night', options: { dimOpacity: 0.6, slideTag: 'NIGHT' } },
+        { id: 'bad-type', name: 'Unknown', type: 'tournament' },
+      ],
+      screens: [
+        { id: 'lobby-1', name: 'Lobby', sceneId: 'pricelist' },
+        { id: 'bar-2', name: 'Bar', sceneId: 'missing-scene' },
+      ],
+    });
+
+    expect(cfg.slides[0].tags).toEqual(['night', 'vip']);
+    expect(cfg.scenes.map((s) => s.type)).toEqual(['map_promo', 'map_only', 'promo_full', 'prices', 'stream', 'announcement', 'night']);
+    expect(cfg.scenes[4].options).toEqual({ streamUrl: 'https://www.twitch.tv/vade_club', muted: false });
+    expect(cfg.scenes[5].options).toEqual({ title: 'Maintenance', body: 'In 10 min', severity: 'warn' });
+    expect(cfg.scenes[6].options).toEqual({ dimOpacity: 0.6, slideTag: 'night' });
+    expect(cfg.screens).toEqual([
+      { id: 'lobby-1', name: 'Lobby', sceneId: 'pricelist' },
+      { id: 'bar-2', name: 'Bar', sceneId: 'main' },
+    ]);
+
+    expect(sanitizeScenes([])).toEqual(defaultTvScenes());
   });
 });

@@ -19,7 +19,7 @@ import type {
   TvDisplayConfig,
 } from './types';
 import { DEFAULT_AGENT_PORT, DEFAULT_DISCOVERY_PORT, DEFAULT_TV_PORT } from './types';
-import { SUPPORTED_TV_SCHEMA_VERSIONS, TV_LIMITS, TV_SCHEMA_VERSION } from './tv';
+import { defaultTvScenes, SUPPORTED_TV_SCHEMA_VERSIONS, TV_LIMITS, TV_SCHEMA_VERSION } from './tv';
 
 export { SUPPORTED_TV_SCHEMA_VERSIONS, TV_LIMITS, TV_SCHEMA_VERSION };
 
@@ -305,6 +305,7 @@ export function defaultTvConfig(): TvDisplayConfig {
     autoPublish: true,
     slides: [],
     qrCards: [],
+    scenes: defaultTvScenes(),
     screens: [],
   };
 }

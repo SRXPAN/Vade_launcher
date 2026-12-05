@@ -661,7 +661,7 @@ export interface VadeApi {
   getTvPublishStatus(): Promise<TvPublishStatus>;
   onTvPublishStatus(cb: (s: TvPublishStatus) => void): () => void;
   checkTvRemote(): Promise<TvRemoteStatus>;
-  openTvPreview(): Promise<{ ok: boolean; url?: string; error?: string }>;
+  openTvPreview(sceneId?: string): Promise<{ ok: boolean; url?: string; error?: string }>;
   pickDeployFile(): Promise<PickedDeployFile | null>;
   startDeployExec(req: DeployExecRequest): Promise<{ ok: boolean; error?: string }>;
   startDeployFile(req: DeployFileRequest): Promise<{ ok: boolean; error?: string }>;

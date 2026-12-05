@@ -304,6 +304,9 @@ export class TvStore {
       autoPublish: cfg.autoPublish ?? true,
       slides,
       qrCards,
+      scenes: Array.isArray(cfg.scenes)
+        ? cfg.scenes.map((sc) => ({ ...sc, ...(sc.options ? { options: { ...sc.options } } : {}) }))
+        : [],
       screens: Array.isArray(cfg.screens) ? cfg.screens.map((sc) => ({ ...sc })) : [],
     };
   }

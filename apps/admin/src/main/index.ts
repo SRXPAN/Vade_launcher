@@ -152,6 +152,7 @@ function start(): void {
     getPcs: () => store.pcs,
     getRuntime: (id) => hub.runtime(id),
     getMapLayout: () => store.mapLayout,
+    getSiteContent: () => siteContentStore.get(),
     getLocalIps: () => localIpv4().map((x) => x.ip),
   });
   const backupStore = {
@@ -175,7 +176,10 @@ function start(): void {
       tvStore.reloadFromDisk();
       void tvServer.reconfigure();
     },
-    siteContentReloadFromDisk: () => siteContentStore.reloadFromDisk(),
+    siteContentReloadFromDisk: () => {
+      siteContentStore.reloadFromDisk();
+      tvServer.notifyContent();
+    },
   };
   const autoBackup = new AutoBackupScheduler(backupStore, app.getVersion(), (iso) => {
     store.setLastAutoBackupAt(iso);
@@ -413,6 +417,7 @@ function start(): void {
       recordAudit,
       store: siteContentStore,
       publisher: siteContentPublisher,
+      onContentChanged: () => tvServer.notifyContent(),
     }),
   );
   ipcMain.handle(IPC.mapExport, async (_e, layout: unknown) => {
@@ -737,13 +742,15 @@ function start(): void {
   });
   ipcMain.handle(IPC.tvPublishStatus, () => tvPublisher.status());
   ipcMain.handle(IPC.tvCheckRemote, () => tvPublisher.checkRemote());
-  ipcMain.handle(IPC.tvOpenPreview, async () => {
+  ipcMain.handle(IPC.tvOpenPreview, async (_e, sceneId?: string) => {
     const st = tvServer.status();
     if (!st.running) {
       // error is a code; the renderer shows the translated server status
       return { ok: false, error: st.error ?? 'not_running' };
     }
-    const url = st.urls[0] ?? `http://127.0.0.1:${st.port}/`;
+    const base = st.urls[0] ?? `http://127.0.0.1:${st.port}/`;
+    const cleanScene = typeof sceneId === 'string' && /^[a-zA-Z0-9_-]{1,32}$/.test(sceneId.trim()) ? sceneId.trim() : '';
+    const url = cleanScene ? `${base}${base.endsWith('/') ? '' : '/'}?scene=${encodeURIComponent(cleanScene)}` : base;
     await shell.openExternal(url);
     return { ok: true, url };
   });
