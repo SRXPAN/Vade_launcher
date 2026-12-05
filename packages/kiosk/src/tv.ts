@@ -1,18 +1,25 @@
+import { resolveScreenState, selectSceneSlides, type TvScreenStateInput } from '../../protocol/src/tv';
+import type { TvSceneOptions } from '../../protocol/src/types';
 import {
   explicitScreenId,
   KIOSK_VERSION,
   resolveKioskConfig,
+  resolvePreviewAt,
   resolvePreviewSceneId,
   resolveScreenId,
   type KioskWindow,
   type SiteContentPayload,
   type StatusPayload,
   type TvConfigPayload,
+  type TvScenePayload,
   type TvSceneType,
+  type TvSlidePayload,
 } from './config';
+import { createSeasonalEffect } from './effects/seasonalCanvas';
 import { createI18n } from './i18n';
 import { createMapRenderer, type MapLabels } from './mapRenderer';
 import { createSceneModules, resolveActiveScene } from './scenes';
+import { renderTicker } from './ticker';
 
 (() => {
   'use strict';
@@ -26,6 +33,8 @@ import { createSceneModules, resolveActiveScene } from './scenes';
   const screenId = resolveScreenId(location.search);
   const heartbeatScreenId = explicitScreenId(location.search);
   const previewSceneId = resolvePreviewSceneId(location.search);
+  const previewAt = resolvePreviewAt(location.search);
+  const clubTimeZone = (typeof siteCfg.site?.timeZone === 'string' && siteCfg.site.timeZone) || 'Europe/Warsaw';
   const i18n = createI18n(siteCfg, location.search);
   const mapRenderer = createMapRenderer(kioskCfg.layoutUrl, win.VADE_CLUB_MAP);
   const sceneModules = createSceneModules();
@@ -38,6 +47,9 @@ import { createSceneModules, resolveActiveScene } from './scenes';
 
   const rootEl = document.getElementById('tvRoot');
   const stageEl = document.getElementById('tvSceneStage');
+  const tickerEl = document.getElementById('tvTicker');
+  const seasonalCanvasEl = document.getElementById('tvSeasonalCanvas') as HTMLCanvasElement | null;
+  const seasonalEffect = createSeasonalEffect(seasonalCanvasEl);
   const reconnectEl = document.getElementById('tvReconnect');
   const reconnectTextEl = document.getElementById('tvReconnectText');
   const identifyEl = document.getElementById('tvIdentify');
@@ -119,8 +131,24 @@ import { createSceneModules, resolveActiveScene } from './scenes';
   }
 
   function renderCurrentScene(): void {
-    const scene = resolveActiveScene(lastTvConfig, screenId, previewSceneId);
-    const mod = sceneModules[scene.type] || sceneModules.map_promo;
+    // Scene schedule + banner timing (resolveScreenState, Europe/Warsaw) are re-evaluated on every render;
+    // the 5 s tick below keeps a schedule rule or a banner window switching on time without a reload.
+    const nowDate = previewAt ?? new Date();
+    const resolved = resolveScreenState(lastTvConfig as TvScreenStateInput, screenId, nowDate, clubTimeZone);
+    let activeScene: TvScenePayload = resolved.scene;
+    let activeSlides: TvSlidePayload[] = resolved.slides;
+    if (previewSceneId) {
+      // ?scene= preview (launcher "open in browser"): forced scene, banners chosen for that scene.
+      activeScene = resolveActiveScene(lastTvConfig, screenId, previewSceneId);
+      activeSlides = selectSceneSlides(
+        (lastTvConfig as TvScreenStateInput).slides,
+        { type: activeScene.type, options: activeScene.options as TvSceneOptions | undefined },
+        nowDate,
+        clubTimeZone,
+      );
+    }
+
+    const mod = sceneModules[activeScene.type] || sceneModules.map_promo;
 
     if (activeSceneType !== mod.type) {
       if (activeSceneType) {
@@ -133,13 +161,18 @@ import { createSceneModules, resolveActiveScene } from './scenes';
       triggerEnterTransition(isDefaultLayout ? rootEl : stageEl);
     }
 
+    seasonalEffect.setTheme(resolved.seasonalTheme);
+    renderTicker(tickerEl, lastTvConfig.ticker, i18n.getLang());
+
     mod.render({
-      scene,
+      scene: activeScene,
       screenId,
       cfg: lastTvConfig,
+      activeSlides,
       status: lastData,
       siteContent: lastSiteContent,
-      now: new Date(),
+      now: nowDate,
+      timeZone: clubTimeZone,
       kioskCfg,
       siteCfg,
       i18n,

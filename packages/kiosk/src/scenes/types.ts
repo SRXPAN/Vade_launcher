@@ -6,6 +6,7 @@ import type {
   TvConfigPayload,
   TvScenePayload,
   TvSceneType,
+  TvSlidePayload,
   VadeSiteConfig,
 } from '../config';
 import type { KioskI18n } from '../i18n';
@@ -15,9 +16,12 @@ export interface KioskRenderState {
   scene: TvScenePayload;
   screenId: string;
   cfg: TvConfigPayload;
+  activeSlides: TvSlidePayload[];
   status: StatusPayload | null;
   siteContent: SiteContentPayload | null;
   now: Date;
+  /** Club time zone for slide timing windows (site.timeZone, default Europe/Warsaw). */
+  timeZone: string;
   kioskCfg: ResolvedKioskConfig;
   siteCfg: VadeSiteConfig;
   i18n: KioskI18n;

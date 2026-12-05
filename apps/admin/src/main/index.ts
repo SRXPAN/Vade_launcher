@@ -26,6 +26,7 @@ import {
   type PcServiceNoteInput,
   type QueueStartRequest,
   type SteamLoginRequest,
+  type TvPreviewOptions,
   type TvScreenCommand,
   type TvScreenCommandResult,
   type TvScreenStatus,
@@ -53,7 +54,7 @@ import { AdminStore } from './store';
 import { TvPublisher } from './tvPublisher';
 import { fetchRemoteTvScreens, mergeTvScreens } from './tvScreens';
 import { TvServer } from './tvServer';
-import { TvStore } from './tvStore';
+import { TvAssetImportError, TvStore } from './tvStore';
 import { AppUpdater } from './updater';
 
 const DEV_URL = process.env.VADE_DEV_URL;
@@ -153,6 +154,7 @@ function start(): void {
     getRuntime: (id) => hub.runtime(id),
     getMapLayout: () => store.mapLayout,
     getSiteContent: () => siteContentStore.get(),
+    getSiteUrl: () => store.settings.site.url,
     getLocalIps: () => localIpv4().map((x) => x.ip),
   });
   const backupStore = {
@@ -222,6 +224,7 @@ function start(): void {
     getHydratedConfig: () => tvStore.getHydratedConfig(),
     getLocalMeta: () => ({ updatedAt: tvStore.getUpdatedAt(), autoPublish: tvStore.isAutoPublish() }),
     uploadMedia: (bytes, hint) => mediaClient.uploadBuffer(bytes, hint),
+    resolveLocalRefBytes: (ref) => tvStore.resolveLocalRefBytes(ref),
     userAgent: `VadeLauncher/${app.getVersion()}`,
     onPublish: (res, source) => {
       if (res.ok) mediaGuard.invalidate();
@@ -742,17 +745,46 @@ function start(): void {
   });
   ipcMain.handle(IPC.tvPublishStatus, () => tvPublisher.status());
   ipcMain.handle(IPC.tvCheckRemote, () => tvPublisher.checkRemote());
-  ipcMain.handle(IPC.tvOpenPreview, async (_e, sceneId?: string) => {
+  ipcMain.handle(IPC.tvOpenPreview, async (_e, opts?: string | TvPreviewOptions) => {
     const st = tvServer.status();
     if (!st.running) {
       // error is a code; the renderer shows the translated server status
       return { ok: false, error: st.error ?? 'not_running' };
     }
     const base = st.urls[0] ?? `http://127.0.0.1:${st.port}/`;
-    const cleanScene = typeof sceneId === 'string' && /^[a-zA-Z0-9_-]{1,32}$/.test(sceneId.trim()) ? sceneId.trim() : '';
-    const url = cleanScene ? `${base}${base.endsWith('/') ? '' : '/'}?scene=${encodeURIComponent(cleanScene)}` : base;
+    const parsedOpts: TvPreviewOptions = typeof opts === 'string' ? { sceneId: opts } : (opts ?? {});
+    const params = new URLSearchParams();
+    if (parsedOpts.screenId && /^[a-zA-Z0-9-]{1,32}$/.test(parsedOpts.screenId.trim())) {
+      params.set('screen', parsedOpts.screenId.trim());
+    }
+    if (parsedOpts.sceneId && /^[a-zA-Z0-9_-]{1,32}$/.test(parsedOpts.sceneId.trim())) {
+      params.set('scene', parsedOpts.sceneId.trim());
+    }
+    if (parsedOpts.at && Number.isFinite(Date.parse(parsedOpts.at))) {
+      params.set('at', new Date(Date.parse(parsedOpts.at)).toISOString());
+    }
+    const qs = params.toString();
+    const url = qs ? `${base}${base.endsWith('/') ? '' : '/'}?${qs}` : base;
     await shell.openExternal(url);
     return { ok: true, url };
+  });
+  ipcMain.handle(IPC.tvPickVideo, async () => {
+    role.requireOwner('tv.edit');
+    if (!win) return { canceled: true };
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Виберіть відео-банер (MP4 / WebM)',
+      properties: ['openFile'],
+      filters: [{ name: 'Video (MP4, WebM)', extensions: ['mp4', 'webm'] }],
+    });
+    if (r.canceled || !r.filePaths[0]) return { canceled: true };
+    try {
+      const imported = tvStore.importLocalVideoFile(r.filePaths[0]);
+      recordAudit('tv.video_import', [imported.ref.slice('/tv-assets/'.length)], `${imported.size} B`);
+      return { canceled: false, ref: imported.ref };
+    } catch (e) {
+      // Stable codes only (translated in the renderer as tv.videoErr.*); no raw paths or messages.
+      return { canceled: false, errorCode: e instanceof TvAssetImportError ? e.code : 'read_failed' };
+    }
   });
   ipcMain.handle(IPC.mediaList, () => mediaClient.list());
   ipcMain.handle(IPC.mediaUploadPick, async () => {

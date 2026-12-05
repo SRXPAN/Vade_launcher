@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  appendTvQrUtm,
   DEFAULT_TV_PORT,
   DEFAULT_TV_SCENE_ID,
   DEFAULT_TV_SCREEN_ID,
@@ -12,11 +13,13 @@ import {
   isSafePublicTvImageRef,
   isSafeQrText,
   isSafeTvImageRef,
+  isSlideExpired,
   isValidTvScreenId,
   isWifiQrText,
   looksLikeWifiLabel,
   qrToSvg,
   qrToSvgDataUrl,
+  resolveScreenState,
   resolveStreamEmbedUrl,
   sanitizePublicTvConfig,
   sanitizeQrText,
@@ -30,6 +33,7 @@ import {
   TV_PUBLIC_MAX_BODY_BYTES,
   TV_SCENE_TYPES,
   TV_SCHEMA_VERSION,
+  TV_SEASONAL_THEMES,
   validatePublicTvPayload,
 } from '../src';
 
@@ -680,5 +684,258 @@ describe('Pure-TS ISO/IEC 18004 QR encoder', () => {
     ]);
 
     expect(sanitizeScenes([])).toEqual(defaultTvScenes());
+  });
+
+  it('resolves screen schedules across midnight, DST transitions, empty rules, and slide date/time filters', () => {
+    const validPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+    const cfg = sanitizeTvConfig({
+      seasonalTheme: 'snow',
+      scenes: [
+        { id: 'default-map', name: 'Main Map', type: 'map_promo', options: { largeCounters: true } },
+        { id: 'prices-day', name: 'Prices', type: 'prices' },
+        { id: 'night-mode', name: 'Night', type: 'night', options: { dimOpacity: 0.6, slideTag: 'night' } },
+      ],
+      screens: [
+        {
+          id: 'lobby-1',
+          name: 'Lobby',
+          sceneId: 'default-map',
+          seasonalTheme: 'halloween',
+          schedule: [
+            // First rule: Friday (5) + Saturday (6) night 22:00..06:00 -> night-mode
+            { days: [5, 6], from: '22:00', to: '06:00', sceneId: 'night-mode' },
+            // Second overlapping rule on Saturday (should lose to first matching rule)
+            { days: [6], from: '20:00', to: '23:59', sceneId: 'prices-day' },
+            // Sunday afternoon rule
+            { days: [0], from: '12:00', to: '16:00', sceneId: 'prices-day' },
+          ],
+        },
+        {
+          id: 'dst-screen',
+          name: 'DST Screen',
+          sceneId: 'default-map',
+          schedule: [
+            { days: [0], from: '02:15', to: '03:15', sceneId: 'prices-day' },
+          ],
+        },
+        {
+          id: 'bar-empty',
+          name: 'Bar',
+          sceneId: 'default-map',
+        },
+      ],
+      slides: [
+        // Banner without dates/times -> always active (unless night scene requires tag)
+        { id: 'always', imageDataUrl: validPng, mode: 'image_only' },
+        // Night-tagged banner inside Saturday overnight window
+        { id: 'night-slide', imageDataUrl: validPng, mode: 'image_only', tags: ['night'] },
+        // Bounded banner
+        {
+          id: 'bounded',
+          imageDataUrl: validPng,
+          mode: 'image_only',
+          startAt: '2026-03-28T00:00:00Z',
+          endAt: '2026-03-29T12:00:00Z',
+          days: [6, 0],
+          timeFrom: '10:00',
+          timeTo: '18:00',
+        },
+        // Expired banner
+        {
+          id: 'expired',
+          imageDataUrl: validPng,
+          mode: 'image_only',
+          endAt: '2026-01-01T00:00:00Z',
+        },
+      ],
+    });
+
+    expect(cfg.scenes[0].options?.largeCounters).toBe(true);
+    expect(isSlideExpired(cfg.slides[3], new Date('2026-03-28T12:00:00Z'))).toBe(true);
+    expect(isSlideExpired(cfg.slides[0], new Date('2026-03-28T12:00:00Z'))).toBe(false);
+
+    const cases: Array<{
+      name: string;
+      screenId: string;
+      iso: string;
+      expectedScene: string;
+      expectedSlides: string[];
+      expectedTheme: string;
+    }> = [
+      {
+        name: 'empty schedule uses default scene and global snow theme',
+        screenId: 'bar-empty',
+        iso: '2026-03-28T14:00:00Z', // Sat 15:00 Warsaw (CET)
+        expectedScene: 'default-map',
+        expectedSlides: ['always', 'night-slide', 'bounded'],
+        expectedTheme: 'snow',
+      },
+      {
+        name: 'banner without dates still shows outside bounded slide window',
+        screenId: 'bar-empty',
+        iso: '2026-03-27T14:00:00Z', // Fri 15:00 Warsaw
+        expectedScene: 'default-map',
+        expectedSlides: ['always', 'night-slide'],
+        expectedTheme: 'snow',
+      },
+      {
+        name: 'first matching overnight rule wins at Sat 22:30 Warsaw and filters night slides',
+        screenId: 'lobby-1',
+        iso: '2026-03-28T21:30:00Z', // Sat 22:30 Warsaw (UTC+1)
+        expectedScene: 'night-mode',
+        expectedSlides: ['night-slide'],
+        expectedTheme: 'halloween',
+      },
+      {
+        name: 'overnight rule carries into Sun 00:30 CET before 06:00',
+        screenId: 'lobby-1',
+        iso: '2026-03-28T23:30:00Z', // Sun 00:30 Warsaw (prevDay = Sat = 6!)
+        expectedScene: 'night-mode',
+        expectedSlides: ['night-slide'],
+        expectedTheme: 'halloween',
+      },
+      {
+        name: 'DST spring-forward 2026-03-29: 00:59Z is 01:59 CET -> overnight Sat rule still wins over 02:30 Sun rule',
+        screenId: 'lobby-1',
+        iso: '2026-03-29T00:59:00Z',
+        expectedScene: 'night-mode',
+        expectedSlides: ['night-slide'],
+        expectedTheme: 'halloween',
+      },
+      {
+        name: 'DST spring-forward 2026-03-29: 01:05Z jumps to 03:05 CEST -> overnight Sat rule still wins until 06:00',
+        screenId: 'lobby-1',
+        iso: '2026-03-29T01:05:00Z',
+        expectedScene: 'night-mode',
+        expectedSlides: ['night-slide'],
+        expectedTheme: 'halloween',
+      },
+      {
+        name: 'Monday 02:30 Warsaw does NOT match Fri/Sat overnight rule (Sun is prevDay=0)',
+        screenId: 'lobby-1',
+        iso: '2026-03-30T00:30:00Z', // Mon 02:30 CEST
+        expectedScene: 'default-map',
+        expectedSlides: ['always', 'night-slide'],
+        expectedTheme: 'halloween',
+      },
+      {
+        name: 'DST fall-back 2026-10-25: 00:30Z is 02:30 CEST Sun -> matches Sun 02:15..03:15 prices rule',
+        screenId: 'dst-screen',
+        iso: '2026-10-25T00:30:00Z',
+        expectedScene: 'prices-day',
+        expectedSlides: ['always', 'night-slide'],
+        expectedTheme: 'snow',
+      },
+      {
+        name: 'DST fall-back 2026-10-25: 01:30Z is 02:30 CET Sun (repeated hour) -> matches Sun 02:15..03:15 prices rule',
+        screenId: 'dst-screen',
+        iso: '2026-10-25T01:30:00Z',
+        expectedScene: 'prices-day',
+        expectedSlides: ['always', 'night-slide'],
+        expectedTheme: 'snow',
+      },
+      {
+        name: 'DST fall-back 2026-10-25: 02:20Z is 03:20 CET Sun -> exits 03:15 rule back to default',
+        screenId: 'dst-screen',
+        iso: '2026-10-25T02:20:00Z',
+        expectedScene: 'default-map',
+        expectedSlides: ['always', 'night-slide'],
+        expectedTheme: 'snow',
+      },
+    ];
+
+    for (const c of cases) {
+      const resolved = resolveScreenState(cfg, c.screenId, new Date(c.iso), 'Europe/Warsaw');
+      expect(resolved.scene.id, c.name).toBe(c.expectedScene);
+      expect(resolved.slides.map((s) => s.id), c.name).toEqual(c.expectedSlides);
+      expect(resolved.seasonalTheme, c.name).toBe(c.expectedTheme);
+    }
+  });
+
+  it('clamps sanitizer ranges for crop, ticker, seasonalTheme, schedules, and appends QR UTM idempotently', () => {
+    expect(TV_SEASONAL_THEMES).toEqual(['none', 'snow', 'halloween']);
+    const validPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+    const clean = sanitizeTvConfig({
+      seasonalTheme: 'invalid-theme',
+      ticker: {
+        enabled: true,
+        speed: 999,
+        text: { pl: '  Promocja!  ', uk: '  Знижка -20%  ', en: 'A'.repeat(500) },
+      },
+      slides: [
+        {
+          id: 'crop-clamp',
+          imageDataUrl: validPng,
+          mode: 'image_only',
+          focusX: -20,
+          focusY: 180,
+          zoom: 5.5,
+          days: [9, 6, 1, 6, -1],
+          timeFrom: '9:05',
+          timeTo: '25:99',
+        },
+        {
+          id: 'crop-low',
+          imageDataUrl: '/tv-assets/0123456789abcdef.mp4',
+          mode: 'image_only',
+          focusX: 42.4,
+          focusY: 75.6,
+          zoom: 0.4,
+        },
+      ],
+      screens: [
+        {
+          id: 'tv-1',
+          name: 'TV 1',
+          sceneId: 'map_promo',
+          seasonalTheme: 'snow',
+          schedule: [
+            { days: [5, 1, 5], from: '8:00', to: '18:00', sceneId: 'map_promo' },
+            { days: [], from: 'bad', to: '12:00', sceneId: 'map_promo' },
+            { days: [], from: '10:00', to: '12:00', sceneId: 'non-existent' },
+          ],
+        },
+      ],
+    });
+
+    expect(clean.seasonalTheme).toBeUndefined();
+    expect(clean.ticker).toEqual({
+      enabled: true,
+      speed: TV_LIMITS.maxTickerSpeed,
+      text: {
+        pl: 'Promocja!',
+        ua: 'Знижка -20%',
+        en: 'A'.repeat(TV_LIMITS.maxTickerTextLen),
+      },
+    });
+    expect(clean.slides[0].focusX).toBe(0);
+    expect(clean.slides[0].focusY).toBe(100);
+    expect(clean.slides[0].zoom).toBe(2);
+    expect(clean.slides[0].days).toEqual([1, 6]);
+    expect(clean.slides[0].timeFrom).toBe('09:05');
+    expect(clean.slides[0].timeTo).toBeUndefined();
+    expect(clean.slides[1].imageDataUrl).toBe('/tv-assets/0123456789abcdef.mp4');
+    expect(clean.slides[1].focusX).toBe(42);
+    expect(clean.slides[1].focusY).toBe(76);
+    expect(clean.slides[1].zoom).toBe(1);
+    expect(clean.screens[0].seasonalTheme).toBe('snow');
+    expect(clean.screens[0].schedule).toEqual([{ days: [1, 5], from: '08:00', to: '18:00', sceneId: 'map_promo' }]);
+
+    // Public sanitizer drops LAN local mp4 but retains clamped ticker & seasonalTheme & schedule
+    const pub = toPublicTvConfig(clean);
+    expect(pub.ticker).toEqual(clean.ticker);
+    expect(pub.slides[1].imageDataUrl).toBe('');
+    expect(pub.screens?.[0]?.schedule).toEqual(clean.screens[0].schedule);
+
+    // QR UTM appending (without duplication)
+    const first = appendTvQrUtm('https://vade.pl/#booking', 'lobby-1', 'https://www.vade.pl');
+    expect(first).toBe('https://vade.pl/?utm_source=tv&utm_medium=screen&utm_campaign=lobby-1#booking');
+    expect(appendTvQrUtm(first, 'lobby-1', 'https://vade.pl')).toBe(first);
+    expect(appendTvQrUtm('https://vade.pl/?utm_campaign=promo2026', 'lobby-1', 'https://vade.pl')).toBe(
+      'https://vade.pl/?utm_campaign=promo2026&utm_source=tv&utm_medium=screen',
+    );
+    expect(appendTvQrUtm('https://instagram.com/vade', 'lobby-1', 'https://vade.pl')).toBe('https://instagram.com/vade');
+    expect(appendTvQrUtm('WIFI:T:WPA;S:VADE;P:123;;', 'lobby-1', 'https://vade.pl')).toBe('WIFI:T:WPA;S:VADE;P:123;;');
   });
 });

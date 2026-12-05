@@ -8,15 +8,20 @@ import type {
 } from '../config';
 import type { KioskI18n } from '../i18n';
 import type { MapRenderer } from '../mapRenderer';
-import { isSlideInWindow } from '../slideWindow';
-import { isWifiQrText, looksLikeWifiLabel, resolveStreamEmbedUrl } from '../../../protocol/src/tv';
+import {
+  appendTvQrUtm,
+  isSlideActiveAt,
+  isWifiQrText,
+  looksLikeWifiLabel,
+  resolveStreamEmbedUrl,
+} from '../../../protocol/src/tv';
 
 export { isWifiQrText };
 
 const SAFE_RASTER_DATA_RE = /^data:image\/(?:webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/i;
 const SAFE_LAN_DATA_RE = /^data:image\/(?:webp|jpeg|jpg|png|svg\+xml);base64,[A-Za-z0-9+/=]+$/i;
 const SAFE_RASTER_LOCAL_RE = /^\/tv-assets\/[a-f0-9]{16}\.(?:webp|jpg|jpeg|png)$/i;
-const SAFE_LAN_LOCAL_RE = /^\/tv-assets\/[a-f0-9]{16}\.(?:webp|jpg|jpeg|png|svg)$/i;
+const SAFE_LAN_LOCAL_RE = /^\/tv-assets\/[a-f0-9]{16}\.(?:webp|jpg|jpeg|png|svg|mp4|webm)$/i;
 const SAFE_MEDIA_RE = /^\/media\/[a-f0-9]{16,64}\.(?:webp|jpg|png|mp4|webm)$/i;
 const SAFE_MEDIA_IMG_RE = /^\/media\/[a-f0-9]{16,64}\.(?:webp|jpg|png)$/i;
 const SAFE_BG_LOCAL_ASSET_RE =
@@ -64,20 +69,27 @@ export function isCardForScreen(c: TvQrCardPayload | null | undefined, mode: Res
   return scope !== 'lan' && !isWifiQrText(c.qrText) && !isWifiQrText(c.label) && !isWifiQrText(c.sublabel);
 }
 
-export function resolveQrSrc(card: TvQrCardPayload, kioskCfg: ResolvedKioskConfig, qrApi?: ExternalQrApi): string {
+export function resolveQrSrc(
+  card: TvQrCardPayload,
+  kioskCfg: ResolvedKioskConfig,
+  screenId: string,
+  qrApi?: ExternalQrApi,
+): string {
   if (card.qrSource === 'upload') {
     return safeImgSrc(card.qrImageDataUrl, kioskCfg);
   }
   if (card.qrText) {
+    const rawText = String(card.qrText);
+    const targetText = isWifiQrText(rawText) ? rawText : appendTvQrUtm(rawText, screenId, kioskCfg.siteUrl);
     if (qrApi && typeof qrApi.toDataUrl === 'function') {
       try {
-        return qrApi.toDataUrl(String(card.qrText));
+        return qrApi.toDataUrl(targetText);
       } catch {
         return '';
       }
     }
     if (kioskCfg.mode === 'lan') {
-      return `${kioskCfg.qrUrl}?text=${encodeURIComponent(String(card.qrText))}`;
+      return `${kioskCfg.qrUrl}?text=${encodeURIComponent(targetText)}`;
     }
   }
   return '';
@@ -88,12 +100,14 @@ export function filterActiveSlides(
   kioskCfg: ResolvedKioskConfig,
   filterTag?: string,
   nowMs: number = Date.now(),
+  tz = 'Europe/Warsaw',
 ): TvSlidePayload[] {
   const tag = filterTag ? filterTag.trim().toLowerCase() : '';
   return (Array.isArray(rawSlides) ? rawSlides : []).filter((s): s is TvSlidePayload => {
     if (!s || s.enabled === false || !safeImgSrc(s.imageDataUrl, kioskCfg)) return false;
-    // startAt / endAt window (zone-less = Europe/Warsaw); the 5 s tick re-renders when a slide enters or leaves it.
-    if (!isSlideInWindow(s, nowMs)) return false;
+    // startAt / endAt window, weekdays and daily hours (Europe/Warsaw) — the same rule as resolveScreenState;
+    // the 5 s tick re-renders when a slide enters or leaves it.
+    if (!isSlideActiveAt(s, nowMs, tz)) return false;
     if (!tag) return true;
     const tags = Array.isArray(s.tags) ? s.tags.map((t) => String(t).trim().toLowerCase()) : [];
     return tags.includes(tag);
@@ -109,7 +123,7 @@ export function slideSignature(slides: TvSlidePayload[], extra = ''): string {
     extra,
     slides: slides.map(
       (s) =>
-        `${s.id}:${s.enabled}:${s.mode}:${s.title}:${s.subtitle}:${s.durationSec}:${(s.tags || []).join(',')}:${refSig(s.imageDataUrl)}:${s.startAt ?? ''}:${s.endAt ?? ''}`,
+        `${s.id}:${s.enabled}:${s.mode}:${s.title}:${s.subtitle}:${s.durationSec}:${s.focusX ?? 50}:${s.focusY ?? 50}:${s.zoom ?? 1}:${(s.tags || []).join(',')}:${refSig(s.imageDataUrl)}:${s.startAt ?? ''}:${s.endAt ?? ''}:${(s.days || []).join(',')}:${s.timeFrom ?? ''}:${s.timeTo ?? ''}`,
     ),
   });
 }

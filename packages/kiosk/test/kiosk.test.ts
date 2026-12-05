@@ -3,7 +3,17 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildKiosk, kioskDistDir } from '../scripts/build.mjs';
-import { DEFAULT_SCREEN_ID, explicitScreenId, resolveKioskConfig, resolveScreenId, sanitizeScreenId, type KioskWindow } from '../src/config';
+import {
+  DEFAULT_SCREEN_ID,
+  explicitScreenId,
+  resolveKioskConfig,
+  resolvePreviewAt,
+  resolveScreenId,
+  sanitizeScreenId,
+  type KioskWindow,
+} from '../src/config';
+import { createSeasonalEffect } from '../src/effects/seasonalCanvas';
+import { createSlideCarousel } from '../src/scenes/carousel';
 import { createMapRenderer, extractNum, normState, pickLayout } from '../src/mapRenderer';
 import { isSlideInWindow } from '../src/slideWindow';
 import { createI18n } from '../src/i18n';
@@ -1088,6 +1098,239 @@ describe('@vade/kiosk TV scenes (task 13)', () => {
     expect(stageEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
 
     expect(reloaded).toBe(false);
+  });
+
+  it('applies Task 14 schedules/?at=, Task 15 banner crop CSSOM, largeCounters, ticker, QR UTM, video duration, and seasonal reduced-motion', async () => {
+    expect(resolvePreviewAt('?at=2026-12-05T18:00:00Z')?.toISOString()).toBe('2026-12-05T18:00:00.000Z');
+    expect(resolvePreviewAt('?at=invalid')).toBeNull();
+
+    // Direct test of video carousel advancing on `ended`
+    const listeners = new Map<string, Array<() => void>>();
+    const mockVid = {
+      duration: 14,
+      currentTime: 5,
+      loop: false,
+      muted: false,
+      play: async () => undefined,
+      pause: () => undefined,
+      addEventListener: (ev: string, fn: () => void) => {
+        const list = listeners.get(ev) ?? [];
+        list.push(fn);
+        listeners.set(ev, list);
+      },
+      removeEventListener: (ev: string, fn: () => void) => {
+        listeners.set(ev, (listeners.get(ev) ?? []).filter((f) => f !== fn));
+      },
+    };
+    const slideNodes = [
+      {
+        classList: makeMockElement().classList,
+        querySelector: (s: string) => (s === 'video' ? mockVid : null),
+      },
+      {
+        classList: makeMockElement().classList,
+        querySelector: () => null,
+      },
+    ];
+    const barEl = makeMockElement('bar');
+    const mockContainer = {
+      querySelector: (sel: string) => (sel === '.tv-slide__bar' ? barEl : null),
+      querySelectorAll: (sel: string) => (sel === '.tv-slide' ? slideNodes : []),
+    } as unknown as HTMLElement;
+
+    const carousel = createSlideCarousel(() => mockContainer);
+    carousel.start(
+      [
+        { id: 'v1', imageDataUrl: '/media/0123456789abcdef.mp4' },
+        { id: 'img1', imageDataUrl: PNG_DATA_URL, durationSec: 8 },
+      ],
+      8,
+    );
+    expect(slideNodes[0].classList.contains('is-active')).toBe(true);
+    expect(mockVid.currentTime).toBe(0);
+    // Simulate loadedmetadata and then natural video end
+    for (const fn of listeners.get('loadedmetadata') ?? []) fn();
+    expect(barEl.style.transition).toBe('width 14s linear');
+    for (const fn of listeners.get('ended') ?? []) fn();
+    expect(slideNodes[1].classList.contains('is-active')).toBe(true);
+    carousel.stop();
+
+    // Direct test of seasonalCanvas respecting prefers-reduced-motion
+    const prevWin = (globalThis as Record<string, unknown>).window;
+    const prevRaf = (globalThis as Record<string, unknown>).requestAnimationFrame;
+    const prevCaf = (globalThis as Record<string, unknown>).cancelAnimationFrame;
+    let rafCalls = 0;
+    const mockCanvas = {
+      hidden: true,
+      width: 0,
+      height: 0,
+      getContext: () => ({ clearRect() {}, beginPath() {}, arc() {}, fill() {}, save() {}, restore() {}, translate() {}, moveTo() {}, quadraticCurveTo() {}, closePath() {}, stroke() {} }),
+    } as unknown as HTMLCanvasElement;
+    (globalThis as Record<string, unknown>).window = {
+      innerWidth: 1920,
+      innerHeight: 1080,
+      matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    (globalThis as Record<string, unknown>).requestAnimationFrame = () => ++rafCalls;
+    (globalThis as Record<string, unknown>).cancelAnimationFrame = () => undefined;
+    try {
+      const fx = createSeasonalEffect(mockCanvas);
+      fx.setTheme('snow');
+      expect(rafCalls).toBe(0);
+      expect(mockCanvas.hidden).toBe(true);
+      fx.destroy();
+    } finally {
+      (globalThis as Record<string, unknown>).window = prevWin;
+      (globalThis as Record<string, unknown>).requestAnimationFrame = prevRaf;
+      (globalThis as Record<string, unknown>).cancelAnimationFrame = prevCaf;
+    }
+
+    // End-to-end built tv.js check for schedule resolution, largeCounters, ticker, crop CSSOM, and QR UTM
+    const mediaEls = [
+      { style: { objectPosition: '', transformOrigin: '', transform: '' } },
+    ];
+    const bannersEl = makeMockElement('tvBanners');
+    const bannersOrigQsa = bannersEl.querySelectorAll;
+    bannersEl.querySelectorAll = (sel: string) => (sel === '.tv-slide__img' ? (mediaEls as never) : bannersOrigQsa(sel));
+
+    const bodyEl = makeMockElement('body');
+    const tickerEl = makeMockElement('tvTicker');
+    const zonesEl = makeMockElement('tvZones');
+    const qrRowEl = makeMockElement('tvQrRow');
+    const rootEl = makeMockElement('tvRoot');
+    const stageEl = makeMockElement('tvSceneStage');
+
+    const elements: Record<string, ReturnType<typeof makeMockElement>> = {
+      tvRoot: rootEl,
+      tvSceneStage: stageEl,
+      tvTicker: tickerEl,
+      tvLogo: makeMockElement('tvLogo'),
+      tvBrand: makeMockElement('tvBrand'),
+      tvTitle: makeMockElement('tvTitle'),
+      tvZones: zonesEl,
+      tvMap: makeMockElement('tvMap'),
+      tvLegend: makeMockElement('tvLegend'),
+      tvClock: makeMockElement('tvClock'),
+      tvReconnect: makeMockElement('tvReconnect'),
+      tvReconnectText: makeMockElement('tvReconnectText'),
+      tvUpdated: makeMockElement('tvUpdated'),
+      tvRight: makeMockElement('tvRight'),
+      tvBanners: bannersEl,
+      tvQrRow: qrRowEl,
+    };
+
+    const qrTextsEncoded: string[] = [];
+    const sandbox: Record<string, unknown> = {
+      console,
+      AbortController,
+      URL,
+      URLSearchParams,
+      Intl,
+      JSON,
+      Math,
+      Date,
+      Set,
+      Map,
+      Array,
+      Object,
+      String,
+      Number,
+      Boolean,
+      RegExp,
+      encodeURIComponent,
+      setTimeout,
+      clearTimeout,
+      setInterval: () => 1,
+      VADE_QR: {
+        toDataUrl: (text: string) => {
+          qrTextsEncoded.push(text);
+          return PNG_DATA_URL;
+        },
+      },
+      fetch: async (url: string) => {
+        if (url === '/api/status') {
+          return {
+            ok: true,
+            json: async () => ({
+              updated: '2026-03-28T14:00:00.000Z',
+              pcs: [
+                { id: 1, zone: 'Standard', pos: { x: 1, y: 1 }, state: 'free' },
+                { id: 2, zone: 'Standard', pos: { x: 2, y: 1 }, state: 'busy' },
+              ],
+            }),
+          };
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            schemaVersion: 3,
+            updatedAt: 55,
+            lang: 'uk',
+            seasonalTheme: 'snow',
+            ticker: { enabled: true, speed: 90, text: { ua: 'Турнір о 20:00!', pl: 'Turniej!' } },
+            slides: [
+              {
+                id: 'crop-slide',
+                enabled: true,
+                imageDataUrl: PNG_DATA_URL,
+                mode: 'image_only',
+                focusX: 80,
+                focusY: 20,
+                zoom: 1.5,
+              },
+            ],
+            qrCards: [
+              { id: 'site', enabled: true, label: 'Сайт', qrSource: 'generate', qrText: 'https://vade.pl/#book', scope: 'both' },
+            ],
+            scenes: [
+              { id: 'default-map', name: 'Default', type: 'map_promo' },
+              { id: 'kpi-map', name: 'KPI Map', type: 'map_promo', options: { largeCounters: true } },
+            ],
+            screens: [
+              {
+                id: 'hall-1',
+                name: 'Hall 1',
+                sceneId: 'default-map',
+                schedule: [{ days: [6], from: '14:00', to: '18:00', sceneId: 'kpi-map' }],
+              },
+            ],
+          }),
+        };
+      },
+      location: { search: '?screen=hall-1&at=2026-03-28T14:00:00Z', origin: 'https://vade.pl' },
+      navigator: {},
+      document: {
+        documentElement: makeMockElement('html'),
+        body: bodyEl,
+        title: '',
+        hidden: false,
+        getElementById: (id: string) => elements[id] ?? null,
+        addEventListener() {},
+      },
+      VADE_KIOSK_CONFIG: { mode: 'site', siteUrl: 'https://vade.pl' },
+    };
+    sandbox.window = sandbox;
+
+    const tvJs = fs.readFileSync(path.join(kioskDistDir, 'tv.js'), 'utf8');
+    vm.runInNewContext(tvJs, sandbox, { filename: 'tv.js' });
+    await new Promise((r) => setTimeout(r, 35));
+
+    // Scheduled kpi-map active at Sat 15:00 Warsaw -> largeCounters rendered
+    expect(zonesEl.innerHTML).toContain('tv-kpi-row');
+    expect(zonesEl.innerHTML).toContain('tv-kpi--free');
+    // CSSOM banner crop applied
+    expect(mediaEls[0].style.objectPosition).toBe('80% 20%');
+    expect(mediaEls[0].style.transform).toBe('scale(1.5)');
+    // Ticker enabled and no inline style=
+    expect(tickerEl.hidden).toBe(false);
+    expect(bodyEl.classList.contains('has-ticker')).toBe(true);
+    expect(tickerEl.innerHTML).toContain('Турнір о 20:00!');
+    expect(tickerEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
+    // QR URL received UTM with campaign=hall-1 without duplication across renders
+    expect(qrTextsEncoded.length).toBeGreaterThanOrEqual(1);
+    expect([...new Set(qrTextsEncoded)]).toEqual(['https://vade.pl/?utm_source=tv&utm_medium=screen&utm_campaign=hall-1#book']);
   });
 });
 

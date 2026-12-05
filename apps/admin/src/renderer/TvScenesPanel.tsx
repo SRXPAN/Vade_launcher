@@ -304,6 +304,23 @@ export function TvScenesEditor({
                   </label>
                 </div>
               )}
+
+              {(sc.type === 'map_promo' || sc.type === 'map_only') && (
+                <div style={{ marginTop: 8 }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+                    <Switch
+                      on={Boolean(opts.largeCounters)}
+                      label={tr('tv.sceneOptLargeCounters')}
+                      onChange={(v) =>
+                        updateScene(sc.id, (s) => {
+                          s.options = { ...(s.options ?? {}), largeCounters: v };
+                        })
+                      }
+                    />
+                    <span>{tr('tv.sceneOptLargeCounters')}</span>
+                  </label>
+                </div>
+              )}
             </div>
           );
         })}
@@ -317,6 +334,7 @@ interface SceneMiniPreviewProps {
   slides: TvSlide[];
   activeSlide?: TvSlide;
   siteContent: SiteContent | null;
+  resolveMediaUrl?: (ref: string) => string;
   tr: TrFn;
 }
 
@@ -329,15 +347,41 @@ function localizedPreview(val: unknown): string {
   return '';
 }
 
-export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, tr }: SceneMiniPreviewProps) {
+function slideCropStyle(slide: TvSlide) {
+  const fx = slide.focusX ?? 50;
+  const fy = slide.focusY ?? 50;
+  const z = slide.zoom ?? 1;
+  return {
+    width: '100%',
+    height: '100%',
+    objectFit: 'cover' as const,
+    objectPosition: `${fx}% ${fy}%`,
+    transformOrigin: `${fx}% ${fy}%`,
+    transform: z > 1 ? `scale(${z})` : undefined,
+    borderRadius: 8,
+  };
+}
+
+export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, resolveMediaUrl, tr }: SceneMiniPreviewProps) {
   const opts = scene.options ?? {};
+  const mapUrl = (ref: string) => (resolveMediaUrl ? resolveMediaUrl(ref) : ref);
 
   if (scene.type === 'map_only') {
     return (
       <div className="tv-mini-viewport">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
           <strong style={{ fontSize: 12 }}>{tr('tv.sceneType.map_only')}</strong>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            {opts.largeCounters && (
+              <>
+                <span className="pill" style={{ background: 'rgba(46,242,196,0.16)', borderColor: '#2ef2c4', color: '#2ef2c4', fontWeight: 800 }}>
+                  {tr('tv.kpiFree')}: 14
+                </span>
+                <span className="pill" style={{ background: 'rgba(255,77,133,0.14)', borderColor: '#ff4d85', color: '#ff85ad', fontWeight: 800 }}>
+                  {tr('tv.kpiBusy')}: 8
+                </span>
+              </>
+            )}
             <span className="pill" style={{ color: '#2ef2c4' }}>12 / 20</span>
             <span className="pill" style={{ color: '#e040fb' }}>2 / 2</span>
           </div>
@@ -379,14 +423,20 @@ export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, tr
   }
 
   if (scene.type === 'promo_full') {
+    const src = activeSlide ? mapUrl(activeSlide.imageDataUrl) : '';
+    const isVid = /\.(?:mp4|webm)$/i.test(src);
     return (
       <div className="tv-mini-viewport" style={{ padding: 0, position: 'relative' }}>
         {activeSlide ? (
-          <img
-            src={activeSlide.imageDataUrl}
-            alt={activeSlide.title ?? ''}
-            style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 8 }}
-          />
+          isVid ? (
+            <video src={src} muted playsInline loop autoPlay style={slideCropStyle(activeSlide)} />
+          ) : (
+            <img
+              src={src}
+              alt={activeSlide.title ?? ''}
+              style={slideCropStyle(activeSlide)}
+            />
+          )
         ) : (
           <div style={{ margin: 'auto', fontSize: 12, color: '#6d778b' }}>{tr('tv.previewNoSlides')}</div>
         )}
@@ -495,22 +545,37 @@ export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, tr
   // Night scene
   const tag = (opts.slideTag || 'night').trim().toLowerCase();
   const nightSlide = slides.find((s) => s.enabled && s.imageDataUrl && (s.tags ?? []).includes(tag));
+  const nightSrc = nightSlide ? mapUrl(nightSlide.imageDataUrl) : '';
+  const nightIsVid = /\.(?:mp4|webm)$/i.test(nightSrc);
   return (
     <div className="tv-mini-viewport" style={{ position: 'relative', justifyContent: 'center', alignItems: 'center', background: '#030407' }}>
       {nightSlide && (
-        <img
-          src={nightSlide.imageDataUrl}
-          alt=""
-          style={{
-            position: 'absolute',
-            inset: 0,
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
-            opacity: Math.max(0.1, 1 - (opts.dimOpacity ?? 0.58)),
-            borderRadius: 8,
-          }}
-        />
+        nightIsVid ? (
+          <video
+            src={nightSrc}
+            muted
+            playsInline
+            loop
+            autoPlay
+            style={{
+              position: 'absolute',
+              inset: 0,
+              ...slideCropStyle(nightSlide),
+              opacity: Math.max(0.1, 1 - (opts.dimOpacity ?? 0.58)),
+            }}
+          />
+        ) : (
+          <img
+            src={nightSrc}
+            alt=""
+            style={{
+              position: 'absolute',
+              inset: 0,
+              ...slideCropStyle(nightSlide),
+              opacity: Math.max(0.1, 1 - (opts.dimOpacity ?? 0.58)),
+            }}
+          />
+        )
       )}
       <div style={{ position: 'relative', zIndex: 1, textAlign: 'center' }}>
         <div style={{ fontSize: 10, letterSpacing: 2, color: '#2ef2c4' }}>{tr('tv.sceneType.night')}</div>

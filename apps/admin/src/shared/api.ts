@@ -408,6 +408,21 @@ export type MapPublishErrorCode = 'no_url' | 'insecure_url' | 'map_too_large' | 
 export type MapPublishWarning = 'site_status_cap';
 export type MapPublishTrigger = 'auto' | 'manual';
 
+export interface TvPreviewOptions {
+  sceneId?: string;
+  screenId?: string;
+  at?: string;
+}
+
+/** Video banner import failure codes; the renderer translates them (tv.videoErr.*). */
+export type TvVideoImportErrorCode = 'unsupported_format' | 'too_large' | 'read_failed';
+
+export interface TvPickVideoResult {
+  canceled: boolean;
+  ref?: string;
+  errorCode?: TvVideoImportErrorCode;
+}
+
 export interface MapPublishResult {
   ok: boolean;
   trigger: MapPublishTrigger;
@@ -661,7 +676,8 @@ export interface VadeApi {
   getTvPublishStatus(): Promise<TvPublishStatus>;
   onTvPublishStatus(cb: (s: TvPublishStatus) => void): () => void;
   checkTvRemote(): Promise<TvRemoteStatus>;
-  openTvPreview(sceneId?: string): Promise<{ ok: boolean; url?: string; error?: string }>;
+  openTvPreview(opts?: string | TvPreviewOptions): Promise<{ ok: boolean; url?: string; error?: string }>;
+  pickTvVideoSlide(): Promise<TvPickVideoResult>;
   pickDeployFile(): Promise<PickedDeployFile | null>;
   startDeployExec(req: DeployExecRequest): Promise<{ ok: boolean; error?: string }>;
   startDeployFile(req: DeployFileRequest): Promise<{ ok: boolean; error?: string }>;
@@ -762,6 +778,7 @@ export const IPC = {
   tvPublishStatus: 'tv:publish-status',
   tvCheckRemote: 'tv:check-remote',
   tvOpenPreview: 'tv:open-preview',
+  tvPickVideo: 'tv:pick-video',
   deployPickFile: 'deploy:pick-file',
   deployExecStart: 'deploy:exec-start',
   deployFileStart: 'deploy:file-start',

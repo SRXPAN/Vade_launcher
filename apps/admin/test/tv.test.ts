@@ -2549,4 +2549,98 @@ describe('TvServer screen registry & remote merge (Task 12)', () => {
       await server.stop();
     }
   });
+
+  it('persists Task 14/15 schedules, crop, seasonalTheme, ticker, imports local MP4, and serves Range 206 + siteUrl', async () => {
+    // Valid minimal ISO BMFF / ftyp isom MP4 header (>= 12 bytes)
+    const mp4Path = path.join(tmp, 'sample.mp4');
+    const mp4Bytes = Buffer.concat([
+      Buffer.from([0x00, 0x00, 0x00, 0x18]),
+      Buffer.from('ftypisom', 'ascii'),
+      Buffer.from([0x00, 0x00, 0x02, 0x00]),
+      Buffer.from('isomiso2', 'ascii'),
+      Buffer.from('0123456789abcdef', 'ascii'),
+    ]);
+    fs.writeFileSync(mp4Path, mp4Bytes);
+
+    const store = new TvStore(tmp);
+    const imported = store.importLocalVideoFile(mp4Path);
+    expect(imported.ref).toMatch(/^\/tv-assets\/[a-f0-9]{16}\.mp4$/);
+    expect(imported.contentType).toBe('video/mp4');
+
+    const saved = store.save({
+      ...defaultTvConfig(),
+      seasonalTheme: 'snow',
+      ticker: { enabled: true, speed: 95, text: { pl: 'Promocja', ua: 'Акція', en: 'Sale' } },
+      slides: [
+        {
+          id: 'vid-1',
+          enabled: true,
+          imageDataUrl: imported.ref,
+          mode: 'image_only',
+          focusX: 70,
+          focusY: 30,
+          zoom: 1.4,
+          days: [5, 6],
+          timeFrom: '18:00',
+          timeTo: '04:00',
+          startAt: '2026-12-01T00:00:00Z',
+          endAt: '2027-01-01T00:00:00Z',
+        },
+      ],
+      scenes: [
+        { id: 'main', name: 'Main', type: 'map_promo', options: { largeCounters: true } },
+        { id: 'night', name: 'Night', type: 'night' },
+      ],
+      screens: [
+        {
+          id: 'lobby-1',
+          name: 'Lobby',
+          sceneId: 'main',
+          seasonalTheme: 'halloween',
+          schedule: [{ days: [5, 6], from: '22:00', to: '06:00', sceneId: 'night' }],
+        },
+      ],
+    });
+
+    // Videos stay as /tv-assets/<hash>.mp4 in hydrated config (not base64-encoded)
+    expect(saved.slides[0].imageDataUrl).toBe(imported.ref);
+    expect(saved.slides[0].focusX).toBe(70);
+    expect(saved.slides[0].zoom).toBe(1.4);
+    expect(saved.seasonalTheme).toBe('snow');
+    expect(saved.ticker).toEqual({ enabled: true, speed: 95, text: { pl: 'Promocja', ua: 'Акція', en: 'Sale' } });
+    expect(saved.screens[0].seasonalTheme).toBe('halloween');
+    expect(saved.screens[0].schedule).toEqual([{ days: [5, 6], from: '22:00', to: '06:00', sceneId: 'night' }]);
+
+    const server = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getSiteUrl: () => 'https://vade.pl/api/club-status',
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: 0,
+    });
+
+    await server.start();
+    const base = `http://127.0.0.1:${server.status().port}`;
+    try {
+      const cfgJs = await (await fetch(`${base}/config.js`)).text();
+      expect(cfgJs).toContain('"mode":"lan"');
+      expect(cfgJs).toContain('"siteUrl":"https://vade.pl"');
+
+      const fullRes = await fetch(`${base}${imported.ref}`);
+      expect(fullRes.status).toBe(200);
+      expect(fullRes.headers.get('accept-ranges')).toBe('bytes');
+
+      const rangeRes = await fetch(`${base}${imported.ref}`, { headers: { Range: 'bytes=0-11' } });
+      expect(rangeRes.status).toBe(206);
+      expect(rangeRes.headers.get('content-range')).toBe(`bytes 0-11/${mp4Bytes.length}`);
+      const partBuf = Buffer.from(await rangeRes.arrayBuffer());
+      expect(partBuf).toEqual(mp4Bytes.subarray(0, 12));
+    } finally {
+      await server.stop();
+    }
+  });
 });

@@ -55,6 +55,7 @@ export interface TvServerDeps {
   getRuntime: (id: number) => PcRuntime | undefined;
   getMapLayout: () => MapLayout;
   getSiteContent?: () => SiteContent;
+  getSiteUrl?: () => string;
   getLocalIps: () => string[];
   /** Optional override directory containing built `@vade/kiosk` static assets. */
   kioskDistDir?: string;
@@ -759,7 +760,26 @@ export class TvServer extends EventEmitter<{
     }
 
     if (pathname === '/config.js') {
-      this.sendText(res, req.method, 'window.VADE_KIOSK_CONFIG = { mode: "lan" };\n', 'application/javascript; charset=utf-8', 'no-store');
+      let siteUrl = '';
+      const rawSiteUrl = this.d.getSiteUrl?.() ?? '';
+      if (rawSiteUrl.trim()) {
+        try {
+          const parsed = new URL(rawSiteUrl.trim());
+          if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+            siteUrl = parsed.origin;
+          }
+        } catch {
+          // Ignore malformed site URL
+        }
+      }
+      const payload = siteUrl ? `window.VADE_KIOSK_CONFIG = ${JSON.stringify({ mode: 'lan', siteUrl })};\n` : 'window.VADE_KIOSK_CONFIG = { mode: "lan" };\n';
+      this.sendText(
+        res,
+        req.method,
+        payload,
+        'application/javascript; charset=utf-8',
+        'no-store',
+      );
       return;
     }
 
@@ -869,13 +889,9 @@ export class TvServer extends EventEmitter<{
         return;
       }
       try {
-        const bytes = fs.readFileSync(asset.filePath);
-        res.writeHead(200, {
-          'Content-Type': asset.contentType,
-          'Content-Length': String(bytes.length),
-          'Cache-Control': 'public, max-age=31536000, immutable',
-        });
-        res.end(req.method === 'HEAD' ? undefined : bytes);
+        // Video banners (mp4/webm) need single-range requests for seeking: streamed, never buffered whole.
+        const size = fs.statSync(asset.filePath).size;
+        sendMediaFile(req, res, { filePath: asset.filePath, contentType: asset.contentType, size });
       } catch {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Not Found');
