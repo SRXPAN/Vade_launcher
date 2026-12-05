@@ -27,8 +27,8 @@
 | 04 | Автопублікація TV | `готово` | `feat/04-tv-autopublish` (launcher) | `autoPublish` (`true` за замовч., debounce 3 с, backoff 30 с → 2 хв → 10 хв), `TvPublisher.checkRemote()` (кожні 5 хв + при відкритті `TvView`/`SiteView`) та аудит `tv.publish` для кожної публікації (Р9 закрито) |
 | 05 | Надійний TV-сервер | `готово` | `feat/05-tv-server-reliable` (launcher) | Автоповтор 5 с → 30 с → 2 хв (далі що 2 хв) зі скиданням при старті, `tv:server-restart` (кнопка + аудит `tv.server_restart`), кільцевий лог на 200 подій у `TvView` (Р8 закрито) |
 | 06 | Один кіоск і одна схема | `готово` | `feat/06-unified-kiosk-schema` (launcher + site) | Пакет `packages/kiosk`, `tvServer.ts` без `renderKioskHtml()`, `kiosk:export`, `schemas:generate` (`tv-schema.js`, `map-schema.js`), `schemaVersion: 2` (Р2 і Р3 закрито) |
-| 07 | `/api/site-content` | `не почато` | — | Залежить від рішення щодо `security/hardening` (Р1) |
-| 08 | Нові блоки сайту | `не почато` | — | Р10 |
+| 07 | `/api/site-content` | `готово` | `feat/06-unified-kiosk-schema` `893f418` (site) | Винесення контенту в `vade/content.default.json`, `/api/site-content` (+ `/versions`, `/rollback`), D1 30 версій, санітайзер 64 КБ, `sw.js` `vade-v12` |
+| 08 | Нові блоки сайту | `готово` | `feat/08-site-new-blocks` `d5e8c8d` (site) | `hours.exceptions`, `promoBar` (`Europe/Warsaw`, UTM, `promo_click`, WCAG AA), `liveStream.autoOffAt`, ціна з нових даних, 4 мови `ui` |
 | 09 | Модель контенту в лаунчері | `готово` | `feat/09-site-content-model` (launcher + site schema) | Модель `SiteContent`, `SiteContentStore`, `SiteContentPublisher`, IPC, аудит і бекап |
 | 10 | Вкладка «Контент» | `не почато` | — | — |
 | 11 | Медіатека R2 | `не почато` | — | Потрібен R2-бакет (власник) |
@@ -215,6 +215,19 @@
 - **Зміни**: єдиний кіоск `packages/kiosk` (HTML/CSS/TS без фреймворку, збирається esbuild у `dist/`) для LAN (SSE `/api/events` + Wi-Fi/LAN QR) і сайту (опитування 30 с + без `'unsafe-inline'`/`style=`), заміна `renderKioskHtml()` у `tvServer.ts`, `npm run kiosk:export -- <шлях до vade/>`, генератор `functions/_lib/{tv,map}-schema.js` із `packages/protocol`, `schemaVersion: 2` у `TvDisplayConfig` (сайт приймає 1 і 2), скріншоти «до»/«після» 1920×1080 у Playwright.
 - **Гілки**: `feat/06-unified-kiosk-schema` (від `feat/05-tv-server-reliable` у launcher; від `feat/03-map-publish` у site).
 - **Результат**: `npm run build:kiosk`, `npm run build:admin`, `npm run typecheck` (0 помилок по `protocol`, `kiosk`, `agent`, `admin`), `npm test` (`25/25` файлів, `210/210` тестів із урахуванням `agent.test.ts` і `siteSync.test.ts` поза пісочницею), у `VADE_Cyber_Club`: `node --test tests/*.test.mjs` (`49/49` passed), `check-headers`, `check-xss-lint` (27 файлів чисто), `wrangler pages dev` smoke-check (`/tv`, `/tv.js`, `/tv.css`, `/api/tv-config` `schemaVersion: 2`, `/api/map-layout`). Скріншоти Playwright 1920×1080 («до» vs «після») підтвердили піксельну відповідність верстки (`#tvRoot` 1920×1080, `.tv-top`, `#tvMap`, `.tv-bottom`, `#tvRight`, `#tvBanners`, `#tvQrRow` — 0 розбіжностей, 0 помилок консолі на сайті). Виправлено знахідки рецензента: збереження `schemaVersion: 2` у `TvStore.mapConfigImages()`, порядок шляхів `resolveKioskDistDir()` і синхронізація `out/kiosk` у `dev.mjs`/`build.mjs`, чистий tree-shaking `tv-schema.js` без `BROWSER_IDS`/`DEFAULT_POST_SESSION_CLEAN`, відсіювання порожніх QR-карток, автоперепідключення SSE при `EventSource.CLOSED`, таймаут/`inflight` у `pollTvConfig()` та тести `packages/kiosk/test/kiosk.test.ts`. Коміти: `1e9c90f` (launcher, плюс оновлення `TASKS.md`), `893f418` (site, містить також зміни Завдання 07).
+
+### 07 — `/api/site-content`
+
+- **Файли (site)**: `vade/content.default.json`, `vade/config.js`, `vade/app.js`, `vade/sw.js` (`vade-v12`, `content.default.json` у `CORE`), `functions/_lib/site-content.js`, `functions/api/{site-content,site-content/versions,site-content/rollback}.js`, `tests/site-content.test.mjs`.
+- **Зміни**: винесено часто змінювані блоки (`hours` + `exceptions`, `zones`, `packages`, `liveStream` + `autoOffAt`, `booking`, `games`, `highlights`, `reviews`, `faq`, `socials`, `links`, `promoBar`) у `content.default.json`; `/api/site-content` (`GET` max-age 15, `POST` із токеном, ліміт 64 КБ, санітайзер білого списку), D1 `site_content` + `site_content_versions` (30 останніх), `versions` та `rollback`; неблокувальне накладання у `app.js` з таймаутом API 1,5 с і захистом від prototype pollution (`__proto__`, `constructor`, `prototype`).
+- **Гілка / комміт (site)**: `feat/06-unified-kiosk-schema` (`893f418`).
+
+### 08 — Нові блоки сайту
+
+- **Файли (site)**: `vade/{app.js,config.js,index.html,styles.css}`, `tests/site-content.test.mjs`.
+- **Зміни**: `hours.exceptions` перекривають тижневий графік у статусі та секції годин (із приміткою й датою `DD.MM`), `promoBar` над кнопкою бронювання (вікно `startAt`..`endAt` у `Europe/Warsaw`, 4 мови, UTM-пересилання, `promo_click` для GA4/Meta/TikTok, `aria-label`, `:focus-visible`), автоматичне приховування `liveStream` після `autoOffAt`, ціна `od X zł/h` і секція зон із динамічних даних, нові ключі `ui.hours.exceptions` і `ui.promo.{badge,label}` у 4 мовах.
+- **Гілка / комміт (site)**: `feat/08-site-new-blocks` (`d5e8c8d`).
+- **Результат**: `node --test tests/*.test.mjs` (`50/50`), `check-headers.mjs` і `check-xss-lint.mjs` (`28 file(s) clean`), `siteSync.test.ts` (`2/2`); жива перевірка `npx wrangler pages dev` з D1 у Chrome Headless на `360×800` і `1440×900` до/під час/після `startAt` і `endAt` (0 помилок консолі, 0 горизонтального переповнення, контраст `promoBar` `16.12:1` / бейджа `13.16:1`, перемикання `pl`/`uk`, `utm_source=ig&utm_medium=bio`, приховування `promoBar` та `liveStream` після завершення вікна).
 
 ### 09 — Модель і публікатор контенту в лаунчері
 
