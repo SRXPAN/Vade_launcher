@@ -15,7 +15,8 @@ export type ProtectedFeature =
   | 'power.occupied'
   | 'tv.edit'
   | 'site.content'
-  | 'media.manage';
+  | 'media.manage'
+  | 'rules.edit';
 
 const OWNER_OCCUPIED_ACTIONS = new Set<PcAction>([
   'shutdown',

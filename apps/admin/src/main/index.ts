@@ -14,6 +14,8 @@ import {
   type PcRecord,
   type PcReservation,
   type RestartLauncherApp,
+  type RulesConfig,
+  type SiteContent,
   type ThemeMode,
   type Tournament,
   type TvDisplayConfig,
@@ -37,6 +39,7 @@ import {
   type TvScreenStatus,
 } from '../shared/api';
 import { executeTvAnnouncement } from './announce';
+import { ActionRegistry } from './actionRegistry';
 import { agentPackageAvailable, agentPackageDir, exportAgentPackage, exportAgentZip } from './agentPackage';
 import { AgentUpdater, fileSource, readBundledSource, sha256OfFile } from './agentUpdater';
 import { AuditStore } from './audit';
@@ -44,6 +47,7 @@ import { AutoBackupScheduler, exportBackupDialog, importBackupDialog } from './b
 import { DeployManager } from './deploy';
 import { exportDiagnosticsZip } from './diagnostics';
 import { AdminDiscoveryListener } from './discovery';
+import { ClubEventBus } from './eventBus';
 import { AgentHub } from './hub';
 import { appIcon } from './icon';
 import { MaintenanceQueue } from './maintenanceQueue';
@@ -53,6 +57,8 @@ import { MediaClient } from './mediaClient';
 import { fetchPublishedConfigTexts, MediaUsageGuard } from './mediaUsageGuard';
 import { WolScheduler } from './scheduler';
 import { registerSiteContentIpc, createSiteContentIpcHandlers } from './siteContentIpc';
+import { RulesEngine } from './rulesEngine';
+import { RulesStore } from './rulesStore';
 import { SiteContentPublisher, siteContentAuditDetails } from './siteContentPublisher';
 import { SiteContentStore } from './siteContentStore';
 import { SitePublisher } from './sitePublisher';
@@ -141,6 +147,8 @@ function start(): void {
   let lastRemoteTvScreens: TvScreenStatus[] = [];
   const siteContentStore = new SiteContentStore(store.dir);
   const tournamentStore = new TournamentStore(store.dir);
+  const rulesStore = new RulesStore(store.dir);
+  const eventBus = new ClubEventBus();
   const mediaClient = new MediaClient({
     dataDir: store.dir,
     getSiteSettings: () => store.settings.site,
@@ -197,6 +205,13 @@ function start(): void {
       tvServer.notifyTournament();
       tvServer.notifyStatus();
       if (win && !win.isDestroyed()) win.webContents.send(IPC.tournamentsChanged, tournamentStore.list());
+    },
+    rulesReloadFromDisk: () => {
+      const cfg = rulesStore.reloadFromDisk();
+      if (win && !win.isDestroyed()) {
+        win.webContents.send(IPC.rulesConfigUpdate, cfg);
+        win.webContents.send(IPC.rulesStatusUpdate, rulesEngine.status());
+      }
     },
   };
   const autoBackup = new AutoBackupScheduler(backupStore, app.getVersion(), (iso) => {
@@ -300,12 +315,97 @@ function start(): void {
     onPublish: (res, note) => recordAudit('site.content_publish', [], siteContentAuditDetails(res, note)),
     onRollback: (res, id) => recordAudit('site.content_rollback', [], siteContentAuditDetails(res, `v${id}`)),
   });
+  const actionRegistry = new ActionRegistry({
+    getPcs: () => store.pcs,
+    getRuntime: (id) => hub.runtime(id),
+    getSettings: () => store.settings,
+    wake: (id, reason) => hub.wake(id, reason),
+    runAction: (act, ids) => hub.runAction(act, ids),
+    startQueue: (req) => {
+      if (queue.isRunning()) return { ok: false, error: 'Черга вже виконується' };
+      const s = store.settings.schedule;
+      const ok = queue.start({
+        pcIds: req.pcIds,
+        mode: req.mode === 'manual' ? 'manual' : 'test',
+        concurrency: s.maxConcurrentUpdates,
+        zoneOrder: s.zoneOrder,
+        reason: 'правило автоматизації',
+      });
+      return ok ? { ok: true } : { ok: false, error: 'Черга вже виконується' };
+    },
+    setServiceNote: (pcId, note) => {
+      const updated = store.setServiceNote(pcId, note);
+      if (updated) {
+        site.notifyChange();
+        tvServer.notifyStatus();
+        win?.webContents.send(IPC.pcsChanged, store.pcs);
+      }
+    },
+    diagScreenshot: (pcId) => hub.diagScreenshot(pcId),
+    diagRestartLauncher: (pcId, appName) => hub.diagRestartLauncher(pcId, appName),
+    displayPower: (pcId, state) => hub.displayPower(pcId, state),
+    displayReload: (pcId) => hub.displayReload(pcId),
+    getTvConfig: () => tvStore.getHydratedConfig(),
+    saveTvConfig: (cfg) => {
+      const saved = tvStore.save(cfg);
+      void tvServer.reconfigure();
+      tvPublisher.notifyLocalChange();
+      if (saved.autoPublish !== false) {
+        tvPublisher.schedulePublish();
+      }
+      if (win && !win.isDestroyed()) win.webContents.send(IPC.tvConfigChanged, saved);
+      return saved;
+    },
+    ensureTvServer: async () => {
+      const st = tvServer.status();
+      if (st.running) return st;
+      const curCfg = tvStore.getHydratedConfig();
+      if (!curCfg.localServerEnabled) {
+        const nextCfg = structuredClone(curCfg);
+        nextCfg.localServerEnabled = true;
+        const saved = tvStore.save(nextCfg);
+        if (win && !win.isDestroyed()) win.webContents.send(IPC.tvConfigChanged, saved);
+        await tvServer.reconfigure();
+        return tvServer.status();
+      }
+      return tvServer.restart();
+    },
+    sendTvScreenCommand: (screenId, command) => tvServer.sendScreenCommand(screenId, command),
+    publishTvConfig: () => tvPublisher.publish('auto'),
+    emitAlert: (alert) => eventBus.emitAlert(alert),
+    onAudit: (action, targets, details) => recordAudit(action, targets, details),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  });
+  const rulesEngine = new RulesEngine({
+    store: rulesStore,
+    registry: actionRegistry,
+    getPcs: () => store.pcs,
+    getRuntime: (id) => hub.runtime(id),
+    getClubHours: () => siteContentStore.get().hours,
+    onAudit: (action, targets, details) => recordAudit(action, targets, details),
+  });
+  eventBus.on('event', (ev) => {
+    void rulesEngine.handleEvent(ev);
+  });
+  eventBus.on('alert', (al) => {
+    if (win && !win.isDestroyed()) win.webContents.send(IPC.rulesAlert, al);
+  });
+  rulesEngine.on('config', (cfg) => {
+    if (win && !win.isDestroyed()) win.webContents.send(IPC.rulesConfigUpdate, cfg);
+  });
+  rulesEngine.on('status', (st) => {
+    if (win && !win.isDestroyed()) win.webContents.send(IPC.rulesStatusUpdate, st);
+  });
+  rulesEngine.on('logs', (logs) => {
+    if (win && !win.isDestroyed()) win.webContents.send(IPC.rulesLogsUpdate, logs);
+  });
   const icon = appIcon(32);
 
   hub.on('runtimes', (r) => {
     win?.webContents.send(IPC.runtimesUpdate, r);
     site.notifyChange();
     tvServer.notifyStatus();
+    eventBus.observeRuntimes(store.pcs, (id) => hub.runtime(id), store.settings.alerts);
   });
   hub.on('logs', (b) => win?.webContents.send(IPC.logsAppend, b));
   hub.on('pcsChanged', (pcs) => win?.webContents.send(IPC.pcsChanged, pcs));
@@ -320,11 +420,17 @@ function start(): void {
     if (win && !win.isDestroyed()) win.webContents.send(IPC.tvServerLogsUpdate, logs);
   });
   tvServer.on('screens', () => {
+    const merged = mergeTvScreens(tvServer.screens(), lastRemoteTvScreens, tvStore.getHydratedConfig().screens);
     if (win && !win.isDestroyed()) {
-      const cfgScreens = tvStore.getHydratedConfig().screens;
-      win.webContents.send(IPC.tvScreensUpdate, mergeTvScreens(tvServer.screens(), lastRemoteTvScreens, cfgScreens));
+      win.webContents.send(IPC.tvScreensUpdate, merged);
     }
+    eventBus.observeTvScreens(merged);
   });
+  const tvOfflineWatchTimer = setInterval(() => {
+    const merged = mergeTvScreens(tvServer.screens(), lastRemoteTvScreens, tvStore.getHydratedConfig().screens);
+    eventBus.observeTvScreens(merged);
+  }, 60_000);
+  tvOfflineWatchTimer.unref();
   tvPublisher.on('status', (s) => win?.webContents.send(IPC.tvPublishUpdate, s));
   mapPublisher.on('status', (st) => win?.webContents.send(IPC.mapPublishUpdate, st));
   siteContentPublisher.on('status', (s) => {
@@ -927,6 +1033,30 @@ function start(): void {
     return res;
   });
   ipcMain.handle(IPC.displayStatus, (_e, pcId: number) => hub.displayStatus(Number(pcId)));
+  ipcMain.handle(IPC.rulesGet, () => rulesEngine.getConfig());
+  ipcMain.handle(IPC.rulesSave, (_e, cfg: RulesConfig) => {
+    role.requireOwner('rules.edit');
+    return rulesEngine.saveConfig(cfg);
+  });
+  ipcMain.handle(IPC.rulesSetStopped, (_e, stopped: boolean) => {
+    const nextStopped = Boolean(stopped);
+    if (!nextStopped) role.requireOwner('rules.edit');
+    return rulesEngine.setStopped(nextStopped);
+  });
+  ipcMain.handle(IPC.rulesSetDryRun, (_e, dryRun: boolean) => {
+    role.requireOwner('rules.edit');
+    return rulesEngine.setDryRun(Boolean(dryRun));
+  });
+  ipcMain.handle(IPC.rulesRunNow, (_e, ruleId: string, dryRun?: boolean) => {
+    role.requireOwner('rules.edit');
+    return rulesEngine.runRuleNow(String(ruleId ?? ''), { dryRun: dryRun === true });
+  });
+  ipcMain.handle(IPC.rulesLogs, () => rulesEngine.getLogs());
+  ipcMain.handle(IPC.rulesClearLogs, () => {
+    role.requireOwner('rules.edit');
+    return rulesEngine.clearLogs();
+  });
+  ipcMain.handle(IPC.rulesStatus, () => rulesEngine.status());
   ipcMain.handle(IPC.tournamentsList, () => tournaments.list());
   ipcMain.handle(IPC.tournamentsSave, (_e, t: Tournament) => tournaments.save(t));
   ipcMain.handle(IPC.tournamentsDelete, (_e, id: string) => tournaments.remove(String(id ?? '')));
@@ -1095,6 +1225,8 @@ function start(): void {
     }
     discovery.stop();
     wol.stop();
+    rulesEngine.stop();
+    clearInterval(tvOfflineWatchTimer);
     site.stop();
     tvPublisher.stop();
     mapPublisher.stop();
@@ -1133,6 +1265,7 @@ function start(): void {
   hub.sync();
   discovery.start();
   wol.start();
+  rulesEngine.start();
   site.start();
   tvPublisher.startRemotePolling();
   autoBackup.start();

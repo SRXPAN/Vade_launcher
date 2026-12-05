@@ -26,6 +26,9 @@ import type {
   PcReservation,
   PcRuntime,
   RestartLauncherApp,
+  RuleRunLogEntry,
+  RulesConfig,
+  RulesEngineStatus,
   SiteContent,
   SteamLoginResult,
   ThemeMode,
@@ -608,6 +611,15 @@ export interface MediaPickUploadSummary {
   results: MediaUploadResult[];
 }
 
+export interface RuleAlertUi {
+  id: string;
+  ts: string;
+  level: 'info' | 'warn' | 'crit';
+  title: string;
+  message: string;
+  ruleId?: string;
+}
+
 export interface VadeApi {
   getAppInfo(): Promise<AppInfo>;
   getSettings(): Promise<AppSettings>;
@@ -714,6 +726,18 @@ export interface VadeApi {
   displayReload(pcId: number): Promise<DisplayActionResult>;
   displayPower(pcId: number, state: DisplayPowerState): Promise<DisplayActionResult>;
   displayStatus(pcId: number): Promise<DisplayStatusResult>;
+  getRulesConfig(): Promise<RulesConfig>;
+  saveRulesConfig(cfg: RulesConfig): Promise<RulesConfig>;
+  setRulesStopped(stopped: boolean): Promise<RulesConfig>;
+  setRulesDryRun(dryRun: boolean): Promise<RulesConfig>;
+  runRuleNow(ruleId: string, dryRun?: boolean): Promise<RuleRunLogEntry>;
+  getRulesLogs(): Promise<RuleRunLogEntry[]>;
+  clearRulesLogs(): Promise<RuleRunLogEntry[]>;
+  getRulesStatus(): Promise<RulesEngineStatus>;
+  onRulesConfigChanged(cb: (cfg: RulesConfig) => void): () => void;
+  onRulesStatusChanged(cb: (st: RulesEngineStatus) => void): () => void;
+  onRulesLogsChanged(cb: (logs: RuleRunLogEntry[]) => void): () => void;
+  onRulesAlert(cb: (alert: RuleAlertUi) => void): () => void;
   listTournaments(): Promise<Tournament[]>;
   saveTournament(t: Tournament): Promise<{ ok: boolean; tournaments: Tournament[]; tournament?: Tournament; error?: string }>;
   deleteTournament(id: string): Promise<Tournament[]>;
@@ -830,6 +854,14 @@ export const IPC = {
   displayReload: 'display:reload',
   displayPower: 'display:power',
   displayStatus: 'display:status',
+  rulesGet: 'rules:get',
+  rulesSave: 'rules:save',
+  rulesSetStopped: 'rules:set-stopped',
+  rulesSetDryRun: 'rules:set-dry-run',
+  rulesRunNow: 'rules:run-now',
+  rulesLogs: 'rules:logs',
+  rulesClearLogs: 'rules:clear-logs',
+  rulesStatus: 'rules:status',
   tournamentsList: 'tournaments:list',
   tournamentsSave: 'tournaments:save',
   tournamentsDelete: 'tournaments:delete',
@@ -864,4 +896,8 @@ export const IPC = {
   tvPublishUpdate: 'tv:publish-update',
   mapPublishUpdate: 'map:publish-update',
   siteContentStatusUpdate: 'site:content-status-update',
+  rulesConfigUpdate: 'rules:config-update',
+  rulesStatusUpdate: 'rules:status-update',
+  rulesLogsUpdate: 'rules:logs-update',
+  rulesAlert: 'rules:alert',
 } as const;
