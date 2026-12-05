@@ -321,6 +321,8 @@ export type AuditAction =
   | 'site.content_save'
   | 'site.content_publish'
   | 'site.content_rollback'
+  | 'media.upload'
+  | 'media.delete'
   | (string & {});
 
 export interface AuditEntry {

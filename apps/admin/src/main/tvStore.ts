@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   defaultTvConfig,
+  isSafeMediaImageUrl,
+  isSafeMediaUrl,
   sanitizeTvConfig,
   TV_SCHEMA_VERSION,
   type TvDisplayConfig,
@@ -115,6 +117,7 @@ export class TvStore {
     }
     const sanitized = sanitizeTvConfig(preprocessTvRefsForSanitize(raw), defaultTvConfig());
     this.storedConfig = this.mapConfigImages(sanitized, (ref) => {
+      if (isSafeMediaUrl(ref)) return ref.trim();
       const localMatch = LOCAL_ASSET_URL_RE.exec(ref);
       return localMatch ? `@asset:${localMatch[1].toLowerCase()}` : ref;
     });
@@ -123,14 +126,18 @@ export class TvStore {
 
   /**
    * Sanitizes and saves a TV display config, extracting data-URI images into `tv-assets/`,
-   * pruning unreferenced asset files, and updating `updatedAt`. Returns the hydrated config.
+   * preserving `/media/...` URLs, pruning unreferenced local asset files, and updating `updatedAt`.
    */
   save(rawCfg: unknown): TvDisplayConfig {
     const sanitized = sanitizeTvConfig(preprocessTvRefsForSanitize(rawCfg), defaultTvConfig());
     sanitized.updatedAt = Date.now();
 
     const referenced = new Set<string>();
-    const stored = this.mapConfigImages(sanitized, (ref) => {
+    const stored = this.mapConfigImages(sanitized, (ref, kind) => {
+      if (kind === 'slide' ? isSafeMediaUrl(ref) : isSafeMediaImageUrl(ref)) {
+        return ref.trim().toLowerCase();
+      }
+
       const dataMatch = DATA_IMAGE_RE.exec(ref);
       if (dataMatch) {
         const subtype = dataMatch[1].toLowerCase();
@@ -176,6 +183,7 @@ export class TvStore {
   /** Returns the config with `@asset:<file>` references hydrated back into `data:image/...;base64,...`. */
   getHydratedConfig(): TvDisplayConfig {
     return this.mapConfigImages(this.storedConfig, (ref) => {
+      if (isSafeMediaUrl(ref)) return ref;
       const m = ASSET_REF_RE.exec(ref);
       if (!m) return ref;
       const resolved = this.resolveAsset(m[1].toLowerCase());
@@ -192,6 +200,7 @@ export class TvStore {
   /** Returns the config with `@asset:<file>` references mapped to `/tv-assets/<file>` for the local HTTP server. */
   getLocalServedConfig(): TvDisplayConfig {
     return this.mapConfigImages(this.storedConfig, (ref) => {
+      if (isSafeMediaUrl(ref)) return ref;
       const m = ASSET_REF_RE.exec(ref);
       if (!m) return ref;
       const filename = m[1].toLowerCase();
@@ -219,10 +228,47 @@ export class TvStore {
     }
   }
 
-  private mapConfigImages(cfg: TvDisplayConfig, transform: (val: string) => string): TvDisplayConfig {
+  /** Resolves a local asset ref (`@asset:`, `/tv-assets/`, or `data:image/...;base64,...`) into raw bytes. */
+  resolveLocalRefBytes(ref: string): { bytes: Buffer; contentType: string; filename: string } | null {
+    const trimmed = typeof ref === 'string' ? ref.trim() : '';
+    if (!trimmed) return null;
+
+    const dataMatch = DATA_IMAGE_RE.exec(trimmed);
+    if (dataMatch) {
+      const subtype = dataMatch[1].toLowerCase();
+      const ext = EXT_BY_SUBTYPE[subtype];
+      const bytes = Buffer.from(dataMatch[2], 'base64');
+      if (!ext || bytes.length === 0) return null;
+      return {
+        bytes,
+        contentType: MIME_BY_EXT[ext] ?? `image/${subtype}`,
+        filename: `upload.${ext}`,
+      };
+    }
+
+    const assetMatch = ASSET_REF_RE.exec(trimmed) ?? LOCAL_ASSET_URL_RE.exec(trimmed);
+    if (assetMatch) {
+      const filename = assetMatch[1].toLowerCase();
+      const resolved = this.resolveAsset(filename);
+      if (!resolved) return null;
+      try {
+        return {
+          bytes: fs.readFileSync(resolved.filePath),
+          contentType: resolved.contentType,
+          filename,
+        };
+      } catch {
+        return null;
+      }
+    }
+
+    return null;
+  }
+
+  private mapConfigImages(cfg: TvDisplayConfig, transform: (val: string, kind: 'slide' | 'card') => string): TvDisplayConfig {
     const slides: TvSlide[] = cfg.slides.map((s) => ({
       ...s,
-      imageDataUrl: s.imageDataUrl ? transform(s.imageDataUrl.trim()) : '',
+      imageDataUrl: s.imageDataUrl ? transform(s.imageDataUrl.trim(), 'slide') : '',
     }));
 
     const qrCards: TvQrCard[] = cfg.qrCards.map((c) => {
@@ -238,11 +284,11 @@ export class TvStore {
         ...(c.scope ? { scope: c.scope } : {}),
       };
       if (c.qrImageDataUrl) {
-        const mapped = transform(c.qrImageDataUrl.trim());
+        const mapped = transform(c.qrImageDataUrl.trim(), 'card');
         if (mapped) next.qrImageDataUrl = mapped;
       }
       if (c.bgImageDataUrl) {
-        const mapped = transform(c.bgImageDataUrl.trim());
+        const mapped = transform(c.bgImageDataUrl.trim(), 'card');
         if (mapped) next.bgImageDataUrl = mapped;
       }
       return next;

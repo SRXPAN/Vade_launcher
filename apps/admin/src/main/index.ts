@@ -38,6 +38,7 @@ import { appIcon } from './icon';
 import { MaintenanceQueue } from './maintenanceQueue';
 import { localIpv4, scanNetwork } from './scanner';
 import { MapPublisher, mapPublishAuditDetails } from './mapPublisher';
+import { MediaClient } from './mediaClient';
 import { WolScheduler } from './scheduler';
 import { registerSiteContentIpc, createSiteContentIpcHandlers } from './siteContentIpc';
 import { SiteContentPublisher, siteContentAuditDetails } from './siteContentPublisher';
@@ -123,11 +124,17 @@ function start(): void {
   };
   const tvStore = new TvStore(store.dir);
   const siteContentStore = new SiteContentStore(store.dir);
+  const mediaClient = new MediaClient({
+    dataDir: store.dir,
+    getSiteSettings: () => store.settings.site,
+    userAgent: `VadeLauncher/${app.getVersion()}`,
+  });
   const hub = new AgentHub(store);
   const tvServer = new TvServer({
     getConfig: () => tvStore.getHydratedConfig(),
     getServedConfig: () => tvStore.getLocalServedConfig(),
     resolveAsset: (name) => tvStore.resolveAsset(name),
+    resolveRemoteMedia: (key) => mediaClient.resolveCachedMedia(key),
     getPcs: () => store.pcs,
     getRuntime: (id) => hub.runtime(id),
     getMapLayout: () => store.mapLayout,
@@ -196,6 +203,7 @@ function start(): void {
     getSiteSettings: () => store.settings.site,
     getHydratedConfig: () => tvStore.getHydratedConfig(),
     getLocalMeta: () => ({ updatedAt: tvStore.getUpdatedAt(), autoPublish: tvStore.isAutoPublish() }),
+    uploadMedia: (bytes, hint) => mediaClient.uploadBuffer(bytes, hint),
     userAgent: `VadeLauncher/${app.getVersion()}`,
     onPublish: (res, source) => {
       const summary = res.ok
@@ -684,6 +692,36 @@ function start(): void {
     const url = st.urls[0] ?? `http://127.0.0.1:${st.port}/`;
     await shell.openExternal(url);
     return { ok: true, url };
+  });
+  ipcMain.handle(IPC.mediaList, () => mediaClient.list());
+  ipcMain.handle(IPC.mediaUploadPick, async () => {
+    role.requireOwner('media.manage');
+    if (!win) return { canceled: true, results: [] };
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Завантажити медіа в R2',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Media (WebP, JPEG, PNG, MP4, WebM)', extensions: ['webp', 'jpg', 'jpeg', 'png', 'mp4', 'webm'] }],
+    });
+    if (r.canceled || r.filePaths.length === 0) {
+      return { canceled: true, results: [] };
+    }
+    const results = [];
+    for (const fp of r.filePaths) {
+      const up = await mediaClient.uploadFile(fp);
+      results.push(up);
+      if (up.ok && up.item) {
+        recordAudit('media.upload', [up.item.key], up.deduplicated ? 'deduplicated' : `${up.item.size} B`);
+      }
+    }
+    return { canceled: false, results };
+  });
+  ipcMain.handle(IPC.mediaDelete, async (_e, key: string) => {
+    role.requireOwner('media.manage');
+    const res = await mediaClient.delete(String(key ?? ''));
+    if (res.ok && res.deleted) {
+      recordAudit('media.delete', [res.deleted]);
+    }
+    return res;
   });
   ipcMain.handle(IPC.deployPickFile, async () => {
     if (!win) return null;

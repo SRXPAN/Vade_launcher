@@ -18,6 +18,7 @@ import type {
   JobMode,
   LogLine,
   MapLayout,
+  MediaItem,
   PcRecord,
   PcRuntime,
   RestartLauncherApp,
@@ -485,6 +486,36 @@ export interface SiteContentStatus {
   lastError: string | null;
 }
 
+export interface MediaUploadResult {
+  ok: boolean;
+  deduplicated?: boolean;
+  item?: MediaItem;
+  status?: number;
+  error?: string;
+  ms: number;
+}
+
+export interface MediaListResult {
+  ok: boolean;
+  items: MediaItem[];
+  status?: number;
+  error?: string;
+  ms: number;
+}
+
+export interface MediaDeleteResult {
+  ok: boolean;
+  deleted?: string;
+  status?: number;
+  error?: string;
+  ms: number;
+}
+
+export interface MediaPickUploadSummary {
+  canceled: boolean;
+  results: MediaUploadResult[];
+}
+
 export interface VadeApi {
   getAppInfo(): Promise<AppInfo>;
   getSettings(): Promise<AppSettings>;
@@ -524,6 +555,9 @@ export interface VadeApi {
   siteContentSetLive(content: SiteContent, opts: SiteContentLiveOptions): Promise<SiteContentLiveResult>;
   siteContentStatus(): Promise<SiteContentStatus>;
   onSiteContentStatus(cb: (s: SiteContentStatus) => void): () => void;
+  mediaList(): Promise<MediaListResult>;
+  mediaUploadPick(): Promise<MediaPickUploadSummary>;
+  mediaDelete(key: string): Promise<MediaDeleteResult>;
   getRuntimes(): Promise<PcRuntime[]>;
   runAction(action: PcAction, pcIds: number[], opts?: ActionOptions): Promise<ActionResult[]>;
   getLogs(pcId: number): Promise<UiLogLine[]>;
@@ -625,6 +659,9 @@ export const IPC = {
   siteContentCheckRemote: 'site:content-check-remote',
   siteContentSetLive: 'site:content-set-live',
   siteContentStatus: 'site:content-status',
+  mediaList: 'media:list',
+  mediaUploadPick: 'media:upload-pick',
+  mediaDelete: 'media:delete',
   runtimesGet: 'rt:get',
   actionRun: 'action:run',
   logsGet: 'logs:get',

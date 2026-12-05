@@ -26,8 +26,10 @@ import { isSlideInWindow } from './slideWindow';
   const SAFE_LAN_DATA_RE = /^data:image\/(?:webp|jpeg|jpg|png|svg\+xml);base64,[A-Za-z0-9+/=]+$/i;
   const SAFE_RASTER_LOCAL_RE = /^\/tv-assets\/[a-f0-9]{16}\.(?:webp|jpg|jpeg|png)$/i;
   const SAFE_LAN_LOCAL_RE = /^\/tv-assets\/[a-f0-9]{16}\.(?:webp|jpg|jpeg|png|svg)$/i;
+  const SAFE_MEDIA_RE = /^\/media\/[a-f0-9]{16,64}\.(?:webp|jpg|png|mp4|webm)$/i;
+  const SAFE_MEDIA_IMG_RE = /^\/media\/[a-f0-9]{16,64}\.(?:webp|jpg|png)$/i;
   const SAFE_BG_LOCAL_ASSET_RE =
-    /^(?:\/tv-assets\/[a-f0-9]{16}|(?:\.?\/)?assets\/[a-zA-Z0-9._/-]+)\.(?:webp|jpg|jpeg|png)$/i;
+    /^(?:\/tv-assets\/[a-f0-9]{16}|\/media\/[a-f0-9]{16,64}|(?:\.?\/)?assets\/[a-zA-Z0-9._/-]+)\.(?:webp|jpg|jpeg|png)$/i;
   const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
   const INVISIBLE_FORMAT_RE = /[\u0000-\u001f\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
   const WIFI_LABEL_RE = /wi-?fi|wlan|has[lł]o|пароль|password/i;
@@ -194,17 +196,23 @@ import { isSlideInWindow } from './slideWindow';
     if (typeof src !== 'string') return '';
     const trimmed = src.trim();
     if (kioskCfg.mode === 'lan') {
-      return SAFE_LAN_DATA_RE.test(trimmed) || SAFE_LAN_LOCAL_RE.test(trimmed) ? trimmed : '';
+      return SAFE_LAN_DATA_RE.test(trimmed) || SAFE_LAN_LOCAL_RE.test(trimmed) || SAFE_MEDIA_RE.test(trimmed)
+        ? trimmed
+        : '';
     }
-    return SAFE_RASTER_DATA_RE.test(trimmed) || SAFE_RASTER_LOCAL_RE.test(trimmed) ? trimmed : '';
+    return SAFE_RASTER_DATA_RE.test(trimmed) || SAFE_RASTER_LOCAL_RE.test(trimmed) || SAFE_MEDIA_RE.test(trimmed)
+      ? trimmed
+      : '';
   }
 
-  // Card backgrounds only accept raster PNG/JPEG/WebP data URIs or local raster assets (never SVG)
+  // Card backgrounds only accept raster PNG/JPEG/WebP data URIs or local/R2 raster assets (never SVG or video)
   function safeCardBgSrc(src: unknown): string {
     if (typeof src !== 'string') return '';
     const trimmed = src.trim();
     if (!trimmed || trimmed.includes('..')) return '';
-    return SAFE_RASTER_DATA_RE.test(trimmed) || SAFE_BG_LOCAL_ASSET_RE.test(trimmed) ? trimmed : '';
+    return SAFE_RASTER_DATA_RE.test(trimmed) || SAFE_BG_LOCAL_ASSET_RE.test(trimmed) || SAFE_MEDIA_IMG_RE.test(trimmed)
+      ? trimmed
+      : '';
   }
 
   // Same rules as /api/tv-config and @vade/protocol: "WIFI:" anywhere (ignoring case, spaces, invisible characters).
@@ -321,10 +329,15 @@ import { isSlideInWindow } from './slideWindow';
       const slidesHtml = slides
         .map((s, i) => {
           const imgSrc = safeImgSrc(s.imageDataUrl);
+          const isVideoSlide = /\.(?:mp4|webm)$/i.test(imgSrc);
           const withText = s.mode === 'with_text' && (s.title || s.subtitle);
           return `
             <div class="tv-slide${i === 0 ? ' is-active' : ''}">
-              <img class="tv-slide__img" src="${esc(imgSrc)}" alt="${esc(s.title || 'VADE')}">
+              ${
+                isVideoSlide
+                  ? `<video class="tv-slide__img" src="${esc(imgSrc)}" autoplay loop muted playsinline></video>`
+                  : `<img class="tv-slide__img" src="${esc(imgSrc)}" alt="${esc(s.title || 'VADE')}">`
+              }
               ${
                 withText
                   ? `<div class="tv-slide__scrim">

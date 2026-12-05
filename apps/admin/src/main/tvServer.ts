@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import {
+  extractMediaKey,
   publicPcStatus,
   qrToSvg,
   type MapLayout,
@@ -39,6 +40,7 @@ export interface TvServerDeps {
   getConfig: () => TvDisplayConfig;
   getServedConfig: () => TvDisplayConfig;
   resolveAsset: (name: string) => { filePath: string; contentType: string } | null;
+  resolveRemoteMedia?: (key: string) => Promise<{ bytes: Buffer; contentType: string } | null>;
   getPcs: () => PcRecord[];
   getRuntime: (id: number) => PcRuntime | undefined;
   getMapLayout: () => MapLayout;
@@ -606,6 +608,37 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
         return;
       }
       this.handleSse(req, res);
+      return;
+    }
+
+    if (pathname.startsWith('/media/')) {
+      const key = extractMediaKey(pathname);
+      if (!key || !this.d.resolveRemoteMedia) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Not Found');
+        return;
+      }
+      void this.d
+        .resolveRemoteMedia(key)
+        .then((media) => {
+          if (res.writableEnded) return;
+          if (!media) {
+            res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('Not Found');
+            return;
+          }
+          res.writeHead(200, {
+            'Content-Type': media.contentType,
+            'Content-Length': String(media.bytes.length),
+            'Cache-Control': 'public, max-age=31536000, immutable',
+          });
+          res.end(req.method === 'HEAD' ? undefined : media.bytes);
+        })
+        .catch(() => {
+          if (res.writableEnded) return;
+          res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Bad Gateway');
+        });
       return;
     }
 

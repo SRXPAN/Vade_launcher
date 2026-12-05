@@ -34,6 +34,7 @@ describe('siteContent protocol & sanitizer', () => {
       'booking',
       'games',
       'highlights',
+      'gallery',
       'reviews',
       'faq',
       'socials',

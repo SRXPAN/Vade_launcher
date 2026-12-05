@@ -58,6 +58,8 @@ const AUDIT_ACTION_GROUP: Record<string, Exclude<AuditGroup, 'all'>> = {
   'site.content_save': 'config',
   'site.content_publish': 'config',
   'site.content_rollback': 'config',
+  'media.upload': 'config',
+  'media.delete': 'config',
   'shift.open': 'shift',
   'shift.close': 'shift',
   'role.unlock': 'role',
@@ -112,6 +114,8 @@ const AUDIT_ACTION_KEY: Record<string, string> = {
   'site.content_save': 'audit.action.site.content_save',
   'site.content_publish': 'audit.action.site.content_publish',
   'site.content_rollback': 'audit.action.site.content_rollback',
+  'media.upload': 'audit.action.media.upload',
+  'media.delete': 'audit.action.media.delete',
 };
 
 const AUDIT_GROUP_OPTIONS: Array<{ value: AuditGroup; labelKey: string }> = [
