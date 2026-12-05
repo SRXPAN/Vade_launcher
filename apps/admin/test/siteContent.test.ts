@@ -22,6 +22,17 @@ import { AdminStore } from '../src/main/store';
 import { readZipFile, writeZipFile } from '../src/main/zip';
 import { RoleController } from '../src/shared/access';
 import { IPC, type SiteContentPublishResult, type SiteContentRollbackResult, type SiteContentStatus } from '../src/shared/api';
+import {
+  buildPromoTvSlide,
+  computeStreamAutoOffIso,
+  countSectionMissingTranslations,
+  getMissingLangs,
+  isoToWarsawInput,
+  mergeClubGames,
+  moveListItem,
+  resolveClubGameNames,
+  warsawInputToIso,
+} from '../src/renderer/siteContent/helpers';
 
 let tmp: string;
 
@@ -759,5 +770,146 @@ describe('Backup integration with site_content.json', () => {
     await validateAndImportBackupZip(legacyZip, dstStore);
     const kept = JSON.parse(fs.readFileSync(dstContent.contentFile, 'utf8')) as SiteContent;
     expect(kept.games).toEqual(['KeepExistingContent']);
+  });
+});
+
+describe('SiteContentPublisher remote sync state & renderer helpers (task 10)', () => {
+  const siteCfg: SiteSettings = {
+    enabled: true,
+    url: 'https://vade.club/api/club-status',
+    token: 'vade-secret',
+    heartbeatSec: 600,
+    debounceSec: 2,
+    dailyLimit: 1000,
+  };
+
+  it('checkRemote() compares merged remote against local store and updates syncState without overwriting disk', async () => {
+    const store = new SiteContentStore(tmp);
+    const localDoc: SiteContent = {
+      ...defaultSiteContent(),
+      games: ['CS2', 'Valorant'],
+      promoBar: { enabled: true, text: { pl: 'Promo' }, url: 'https://vade.pl', startAt: null, endAt: null },
+    };
+    store.save(localDoc);
+
+    let remoteMode: 'same' | 'different' | 'down' = 'same';
+    let urlEmpty = false;
+    const publisher = new SiteContentPublisher({
+      getSiteSettings: () => (urlEmpty ? { ...siteCfg, url: '' } : siteCfg),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'Vade-Test/1.0',
+      fetchImpl: (async (input) => {
+        if (remoteMode === 'down') return new Response('down', { status: 503 });
+        const url = String(input);
+        if (url.endsWith('/content.default.json')) {
+          return new Response(JSON.stringify({ ...defaultSiteContent(), games: ['CS2', 'Valorant'] }), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            schemaVersion: 1,
+            updatedAt: 9999,
+            promoBar: {
+              enabled: true,
+              text: { pl: remoteMode === 'same' ? 'Promo' : 'New Promo' },
+              url: 'https://vade.pl',
+              startAt: null,
+              endAt: null,
+            },
+          }),
+          { status: 200 },
+        );
+      }) as typeof fetch,
+    });
+
+    const synced = await publisher.checkRemote();
+    expect(synced.syncState).toBe('synced');
+    expect(synced.remoteUpdatedAt).toBe(9999);
+    expect(synced.checkedAt).toBeTruthy();
+
+    publisher.markLocalChanged();
+    expect(publisher.status().syncState).toBe('outdated');
+
+    remoteMode = 'different';
+    const outdated = await publisher.checkRemote();
+    expect(outdated.syncState).toBe('outdated');
+    // Local disk must NOT be overwritten by checkRemote()
+    expect(store.get().promoBar?.text).toEqual({ pl: 'Promo' });
+
+    remoteMode = 'down';
+    const down = await publisher.checkRemote();
+    expect(down.syncState).toBe('unreachable');
+
+    urlEmpty = true;
+    const unknown = await publisher.checkRemote();
+    expect(unknown.syncState).toBe('unknown');
+
+    publisher.resetRemote();
+    expect(publisher.status().syncState).toBe('unknown');
+    expect(publisher.status().checkedAt).toBeNull();
+  });
+
+  it('pure helpers resolve club games, missing translations, Warsaw datetimes, stream auto-off, and promo TV slide', () => {
+    expect(moveListItem(['a', 'b', 'c'], 2, 1)).toEqual(['a', 'c', 'b']);
+
+    expect(getMissingLangs('CS2')).toEqual([]);
+    expect(getMissingLangs({ pl: 'Start', uk: '', en: 'Start', ru: '' })).toEqual(['uk', 'ru']);
+    expect(getMissingLangs({ pl: '', uk: '', en: '', ru: '' }, false)).toEqual([]);
+    expect(getMissingLangs({ pl: '', uk: '', en: '', ru: '' }, true)).toEqual(['pl', 'uk', 'en', 'ru']);
+
+    const iso = warsawInputToIso('2026-12-05T12:00');
+    expect(iso).toBe('2026-12-05T11:00:00.000Z');
+    expect(isoToWarsawInput(iso)).toBe('2026-12-05T12:00');
+
+    expect(computeStreamAutoOffIso(3, 1_700_000_000_000)).toBe(new Date(1_700_000_000_000 + 3 * 3_600_000).toISOString());
+
+    const resolved = resolveClubGameNames(
+      [730, 570, 999999],
+      [
+        {
+          pcId: 1,
+          ok: true,
+          games: [
+            { appId: 730, name: 'Counter-Strike 2', libraryPath: 'C:/Steam', sizeOnDiskBytes: 1000 },
+            { appId: 999999, name: 'App 999999', libraryPath: 'C:/Steam', sizeOnDiskBytes: 500 },
+          ],
+        },
+        {
+          pcId: 2,
+          ok: true,
+          games: [{ appId: 570, name: 'Dota 2', libraryPath: 'C:/Steam', sizeOnDiskBytes: 1000 }],
+        },
+      ],
+    );
+    expect(resolved).toEqual(['Counter-Strike 2', 'Dota 2']);
+
+    const merged = mergeClubGames(['Valorant', 'dota 2'], resolved);
+    expect(merged.added).toBe(1);
+    expect(merged.next).toEqual(['Valorant', 'dota 2', 'Counter-Strike 2']);
+
+    const slide = buildPromoTvSlide(
+      {
+        enabled: true,
+        text: { pl: 'Noc za 49 zł', uk: 'Ніч за 49 зл' },
+        url: 'https://vade.pl/promo',
+        startAt: '2026-12-05T12:00',
+        endAt: '2026-12-06T06:00',
+      },
+      ['promo-1'],
+      { lang: 'uk' },
+    );
+    expect(slide.id.startsWith('promo-')).toBe(true);
+    expect(slide.title).toBe('Ніч за 49 зл');
+    expect(slide.startAt).toBe('2026-12-05T11:00:00.000Z');
+    expect(slide.endAt).toBe('2026-12-06T05:00:00.000Z');
+    expect(slide.imageDataUrl.startsWith('data:image/png;base64,')).toBe(true);
+
+    const missing = countSectionMissingTranslations({
+      schemaVersion: 1,
+      promoBar: { enabled: true, text: { pl: 'Promo' }, url: '', startAt: null, endAt: null },
+      faq: [{ q: { pl: 'Q', uk: 'Q' }, a: { pl: 'A' } }],
+    });
+    expect(missing.promo).toBe(3);
+    expect(missing.reviewsFaq).toBe(5);
   });
 });

@@ -512,4 +512,31 @@ describe('Pure-TS ISO/IEC 18004 QR encoder', () => {
     expect(url.startsWith('data:image/svg+xml;base64,')).toBe(true);
     expect(isSafeTvImageRef(url)).toBe(true);
   });
+
+  it('sanitizes optional startAt and endAt on TvSlide and omits them when absent/invalid', () => {
+    const validPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+    const cfg = sanitizeTvConfig({
+      slides: [
+        {
+          id: 'promo-1',
+          imageDataUrl: validPng,
+          mode: 'with_text',
+          title: 'Promo',
+          startAt: '2026-12-05T12:00',
+          endAt: '2026-12-10T23:59:00Z',
+        },
+        {
+          id: 'promo-bad',
+          imageDataUrl: validPng,
+          mode: 'image_only',
+          startAt: 'not-a-date',
+          endAt: null,
+        },
+      ],
+    });
+    expect(cfg.slides[0].startAt).toBe('2026-12-05T11:00:00.000Z');
+    expect(cfg.slides[0].endAt).toBe('2026-12-10T23:59:00.000Z');
+    expect('startAt' in cfg.slides[1]).toBe(false);
+    expect('endAt' in cfg.slides[1]).toBe(false);
+  });
 });

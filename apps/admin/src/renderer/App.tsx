@@ -1,6 +1,7 @@
 import {
   CalendarClock,
   Download,
+  FileText,
   Gamepad2,
   Globe,
   HardDrive,
@@ -24,11 +25,12 @@ import { PcsView } from './PcsView';
 import { RoleControls, RoleProvider } from './role';
 import { ScheduleView } from './ScheduleView';
 import { SettingsView } from './SettingsView';
+import { SiteContentView } from './SiteContentView';
 import { SiteView } from './SiteView';
 import { TvView } from './TvView';
 import { ToastProvider, useNow, useToast } from './ui';
 
-type Tab = 'pcs' | 'games' | 'schedule' | 'history' | 'site' | 'tv' | 'settings';
+type Tab = 'pcs' | 'games' | 'schedule' | 'history' | 'site' | 'site-content' | 'tv' | 'settings';
 
 function useSystemDark(): boolean {
   const [dark, setDark] = useState(() => (typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)').matches : true));
@@ -106,6 +108,9 @@ function AppShell(props: {
           <button className={`tab ${tab === 'site' ? 'active' : ''}`} onClick={() => setTab('site')}>
             <Globe size={16} /> {t('nav.site')}
           </button>
+          <button className={`tab ${tab === 'site-content' ? 'active' : ''}`} onClick={() => setTab('site-content')}>
+            <FileText size={16} /> {t('nav.siteContent')}
+          </button>
           <button className={`tab ${tab === 'tv' ? 'active' : ''}`} onClick={() => setTab('tv')}>
             <Tv size={16} /> {t('nav.tv')}
           </button>
@@ -159,6 +164,15 @@ function AppShell(props: {
         {tab === 'schedule' && <ScheduleView settings={settings} onSaved={setSettings} pcs={pcs} setPcs={setPcs} />}
         {tab === 'history' && <HistoryView pcs={pcs} />}
         {tab === 'site' && <SiteView settings={settings} onSaved={setSettings} pcs={pcs} runtimes={runtimes} />}
+        {tab === 'site-content' && (
+          <SiteContentView
+            settings={settings}
+            pcs={pcs}
+            runtimes={runtimes}
+            onOpenSiteTab={() => setTab('site')}
+            onOpenTvTab={() => setTab('tv')}
+          />
+        )}
         {tab === 'tv' && <TvView settings={settings} onOpenSiteTab={() => setTab('site')} />}
         {tab === 'settings' && (
           <SettingsView

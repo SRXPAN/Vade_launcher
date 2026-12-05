@@ -730,6 +730,8 @@ export interface TvSlide {
   title?: string;
   subtitle?: string;
   durationSec?: number;
+  startAt?: string | null;
+  endAt?: string | null;
 }
 
 export interface TvQrCard {

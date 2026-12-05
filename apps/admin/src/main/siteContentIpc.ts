@@ -9,7 +9,10 @@ export interface SiteContentIpcDeps {
   requireOwner: (feature: ProtectedFeature) => void;
   recordAudit: (action: AuditAction, targets?: Array<string | number>, details?: string) => void;
   store: Pick<SiteContentStore, 'get' | 'save' | 'hasLocalFile'>;
-  publisher: Pick<SiteContentPublisher, 'pull' | 'publish' | 'listVersions' | 'rollback' | 'status' | 'ensureBaseline'>;
+  publisher: Pick<
+    SiteContentPublisher,
+    'pull' | 'publish' | 'listVersions' | 'rollback' | 'status' | 'ensureBaseline' | 'checkRemote' | 'markLocalChanged'
+  >;
 }
 
 type Handler = (...args: unknown[]) => unknown;
@@ -29,6 +32,7 @@ export function createSiteContentIpcHandlers(d: SiteContentIpcDeps): Record<stri
     [IPC.siteContentSave]: (content: unknown) => {
       d.requireOwner('site.content');
       const saved = d.store.save(content as SiteContent);
+      d.publisher.markLocalChanged();
       d.recordAudit('site.content_save');
       return saved;
     },
@@ -48,6 +52,7 @@ export function createSiteContentIpcHandlers(d: SiteContentIpcDeps): Record<stri
       d.requireOwner('site.content');
       return d.publisher.rollback(Number(id));
     },
+    [IPC.siteContentCheckRemote]: () => d.publisher.checkRemote(),
     [IPC.siteContentStatus]: () => d.publisher.status(),
   } as Record<string, Handler>;
 }

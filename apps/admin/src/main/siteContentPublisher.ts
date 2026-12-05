@@ -17,6 +17,7 @@ import type {
   SiteContentPullResult,
   SiteContentRollbackResult,
   SiteContentStatus,
+  SiteContentSyncState,
   SiteContentVersion,
   SiteContentVersionsResult,
 } from '../shared/api';
@@ -59,6 +60,8 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
  */
 export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentStatus] }> {
   private busy = false;
+  private syncState: SiteContentSyncState = 'unknown';
+  private checkedAt: string | null = null;
   private lastPullAt: string | null = null;
   private lastPublishAt: string | null = null;
   private lastResult: SiteContentPublishResult | null = null;
@@ -75,6 +78,8 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
   status(): SiteContentStatus {
     return {
       busy: this.busy,
+      syncState: this.syncState,
+      checkedAt: this.checkedAt,
       lastPullAt: this.lastPullAt,
       baselinePulledAt: this.baselinePulledAt(),
       lastPublishAt: this.lastPublishAt,
@@ -82,6 +87,28 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
       remoteUpdatedAt: this.remoteUpdatedAt,
       lastError: this.lastError,
     };
+  }
+
+  /** Compares local content against merged remote `content.default.json` + `/api/site-content` without overwriting disk. */
+  checkRemote(): Promise<SiteContentStatus> {
+    return this.runSerialized(() => this.checkRemoteOnce());
+  }
+
+  /** Marks a previously synced remote status as outdated after local content edits. */
+  markLocalChanged(): void {
+    if (this.syncState === 'synced') {
+      this.syncState = 'outdated';
+      this.emit('status', this.status());
+    }
+  }
+
+  /** Clears cached remote sync state (e.g. when `site.url` is cleared). */
+  resetRemote(): void {
+    this.syncState = 'unknown';
+    this.checkedAt = null;
+    this.remoteUpdatedAt = null;
+    this.lastError = null;
+    this.emit('status', this.status());
   }
 
   /** Pulls `content.default.json` and `/api/site-content` in parallel, merges them, and saves to local store. */
@@ -147,7 +174,11 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
 
     if (!defaultUrl || !apiUrl) {
       const error = 'URL сайту не вказано або некоректний';
-      if (!opts?.preserveErrorOnFail) this.lastError = error;
+      if (!opts?.preserveErrorOnFail) {
+        this.syncState = 'unknown';
+        this.checkedAt = null;
+        this.lastError = error;
+      }
       return { ok: false, code: 'no_site_url', error, ms: Date.now() - started };
     }
 
@@ -160,7 +191,11 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
     if (!defRes.ok || !apiRes.ok) {
       const failed = !apiRes.ok ? apiRes : !defRes.ok ? defRes : null;
       const error = failed?.error || 'Не вдалося завантажити контент із сайту';
-      if (!opts?.preserveErrorOnFail) this.lastError = error;
+      if (!opts?.preserveErrorOnFail) {
+        this.syncState = 'unreachable';
+        this.checkedAt = new Date().toISOString();
+        this.lastError = error;
+      }
       return { ok: false, code: failed?.code ?? 'bad_response', error, ms: Date.now() - started };
     }
 
@@ -175,10 +210,13 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
           ? Math.floor(apiJson.updatedAt)
           : null;
 
-      this.lastPullAt = new Date().toISOString();
+      const nowIso = new Date().toISOString();
+      this.lastPullAt = nowIso;
+      this.checkedAt = nowIso;
+      this.syncState = 'synced';
       if (!this.baselinePulledAt()) {
-        this.baselineMem = this.lastPullAt;
-        this.d.setBaselinePulledAt?.(this.lastPullAt);
+        this.baselineMem = nowIso;
+        this.d.setBaselinePulledAt?.(nowIso);
       }
       if (rawUpdatedAt !== null) {
         this.remoteUpdatedAt = rawUpdatedAt;
@@ -195,9 +233,62 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
       };
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e);
-      if (!opts?.preserveErrorOnFail) this.lastError = error;
+      if (!opts?.preserveErrorOnFail) {
+        this.syncState = 'unreachable';
+        this.checkedAt = new Date().toISOString();
+        this.lastError = error;
+      }
       return { ok: false, code: 'save_failed', error, ms: Date.now() - started };
     }
+  }
+
+  private async checkRemoteOnce(): Promise<SiteContentStatus> {
+    const site = this.d.getSiteSettings();
+    const defaultUrl = deriveSiteDefaultContentUrl(site.url);
+    const apiUrl = deriveSiteContentUrl(site.url);
+
+    if (!defaultUrl || !apiUrl) {
+      this.syncState = 'unknown';
+      this.checkedAt = null;
+      this.remoteUpdatedAt = null;
+      this.lastError = null;
+      return this.status();
+    }
+
+    const timeoutMs = this.d.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const [defRes, apiRes] = await Promise.all([
+      this.fetchJsonObject(defaultUrl, timeoutMs),
+      this.fetchJsonObject(apiUrl, timeoutMs),
+    ]);
+
+    if (!defRes.ok || !apiRes.ok) {
+      this.syncState = 'unreachable';
+      this.checkedAt = new Date().toISOString();
+      this.lastError = (!apiRes.ok ? apiRes.error : undefined) || (!defRes.ok ? defRes.error : undefined) || 'Сайт недоступний';
+      return this.status();
+    }
+
+    try {
+      const merged = sanitizeSiteContent(mergeSiteContent(defRes.data, apiRes.data));
+      const localClean = sanitizeSiteContent(this.d.getContent());
+      const rawUpdatedAt =
+        typeof apiRes.data.updatedAt === 'number' && Number.isFinite(apiRes.data.updatedAt) && apiRes.data.updatedAt >= 0
+          ? Math.floor(apiRes.data.updatedAt)
+          : null;
+
+      if (rawUpdatedAt !== null) this.remoteUpdatedAt = rawUpdatedAt;
+      this.checkedAt = new Date().toISOString();
+      this.syncState =
+        merged !== null && localClean !== null && JSON.stringify(localClean) === JSON.stringify(merged)
+          ? 'synced'
+          : 'outdated';
+      this.lastError = null;
+    } catch (e) {
+      this.syncState = 'unreachable';
+      this.checkedAt = new Date().toISOString();
+      this.lastError = e instanceof Error ? e.message : String(e);
+    }
+    return this.status();
   }
 
   private async publishOnce(note?: string): Promise<SiteContentPublishResult> {
@@ -311,7 +402,10 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
 
       this.lastResult = result;
       if (ok) {
-        this.lastPublishAt = new Date().toISOString();
+        const nowIso = new Date().toISOString();
+        this.lastPublishAt = nowIso;
+        this.checkedAt = nowIso;
+        this.syncState = 'synced';
         if (updatedAt !== undefined) this.remoteUpdatedAt = updatedAt;
         this.lastError = null;
       } else {
@@ -496,14 +590,19 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
           ? Math.floor(parsed.bytes)
           : undefined;
 
-      this.lastPublishAt = new Date().toISOString();
+      const nowIso = new Date().toISOString();
+      this.lastPublishAt = nowIso;
       if (updatedAt !== undefined) {
         this.remoteUpdatedAt = updatedAt;
       }
       this.lastError = null;
 
       // Best-effort sync of local store; a transient GET failure must not fail the rollback itself.
-      await this.pullOnce({ preserveErrorOnFail: true }).catch(() => undefined);
+      const pulled = await this.pullOnce({ preserveErrorOnFail: true }).catch(() => ({ ok: false as const }));
+      if (!pulled.ok) {
+        this.syncState = 'outdated';
+        this.checkedAt = nowIso;
+      }
 
       const okRes: SiteContentRollbackResult = {
         ok: true,

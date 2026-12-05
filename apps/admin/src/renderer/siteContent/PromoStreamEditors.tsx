@@ -1,0 +1,378 @@
+import { LoaderCircle, Megaphone, Radio, StopCircle, Tv } from 'lucide-react';
+import { useState } from 'react';
+import { TV_LIMITS, type SiteContent, type SiteContentPromoBar } from '@vade/protocol';
+import { api, errorText } from '../api';
+import { useI18n } from '../i18n';
+import { Option, useToast } from '../ui';
+import {
+  buildPromoTvSlide,
+  computeStreamAutoOffIso,
+  isoToWarsawInput,
+  resolveLocalized,
+  warsawInputToIso,
+} from './helpers';
+import { LocalizedInputs } from './LocalizedInputs';
+
+interface PromoEditorProps {
+  draft: SiteContent;
+  mutate: (fn: (d: SiteContent) => void) => void;
+  readOnly: boolean;
+  onOpenTvTab?: () => void;
+}
+
+const DEFAULT_PROMO: SiteContentPromoBar = {
+  enabled: false,
+  text: { pl: '', uk: '', en: '', ru: '' },
+  url: '',
+  startAt: null,
+  endAt: null,
+};
+
+/** Edits scheduled `promoBar` (`Europe/Warsaw`) and supports exporting a matching banner slide directly to TV kiosk config. */
+export function PromoEditor({ draft, mutate, readOnly, onOpenTvTab }: PromoEditorProps) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [sendingToTv, setSendingToTv] = useState(false);
+  const promo = draft.promoBar ?? DEFAULT_PROMO;
+
+  const badUrl = Boolean(promo.url.trim()) && !/^https:\/\//i.test(promo.url.trim());
+
+  const sendToTv = async () => {
+    const titleText = resolveLocalized(promo.text, 'pl');
+    if (!titleText.trim()) {
+      toast('warn', t('siteContent.promoNeedTextForTv'));
+      return;
+    }
+    setSendingToTv(true);
+    try {
+      const tvCfg = await api.getTvConfig();
+      if (tvCfg.slides.length >= TV_LIMITS.maxSlides) {
+        toast('error', t('siteContent.promoTvLimit', { max: TV_LIMITS.maxSlides }));
+        return;
+      }
+      const newSlide = buildPromoTvSlide(
+        promo,
+        tvCfg.slides.map((s) => s.id),
+        { lang: tvCfg.lang === 'ua' ? 'uk' : tvCfg.lang, badge: t('siteContent.promoTvBadge') },
+      );
+      await api.saveTvConfig({
+        ...tvCfg,
+        slides: [...tvCfg.slides, newSlide],
+      });
+      toast('ok', t('siteContent.promoSentToTv'));
+    } catch (e) {
+      toast('error', errorText(e));
+    } finally {
+      setSendingToTv(false);
+    }
+  };
+
+  return (
+    <section className="section">
+      <h2>
+        <Megaphone size={17} /> {t('siteContent.promoTitle')}
+      </h2>
+      <div className="hint">{t('siteContent.promoHint')}</div>
+
+      <Option
+        title={t('siteContent.promoEnabled')}
+        desc={t('siteContent.promoEnabledDesc')}
+        on={promo.enabled}
+        disabled={readOnly}
+        onChange={(v) =>
+          mutate((d) => {
+            d.promoBar = { ...(d.promoBar ?? DEFAULT_PROMO), enabled: v };
+          })
+        }
+      />
+
+      <div style={{ marginTop: 10 }}>
+        <LocalizedInputs
+          label={t('siteContent.promoText')}
+          value={promo.text}
+          requireAll={promo.enabled}
+          disabled={readOnly}
+          maxLength={180}
+          onChange={(val) =>
+            mutate((d) => {
+              d.promoBar = { ...(d.promoBar ?? DEFAULT_PROMO), text: val };
+            })
+          }
+        />
+      </div>
+
+      <div className="field" style={{ marginTop: 10 }}>
+        <label>{t('siteContent.promoUrl')}</label>
+        <input
+          className="input mono"
+          value={promo.url}
+          disabled={readOnly}
+          placeholder="https://vade.pl/promo"
+          onChange={(e) =>
+            mutate((d) => {
+              d.promoBar = { ...(d.promoBar ?? DEFAULT_PROMO), url: e.target.value };
+            })
+          }
+        />
+        {badUrl && <span className="hint" style={{ color: 'var(--warn)' }}>{t('siteContent.httpsOnlyWarn')}</span>}
+      </div>
+
+      <div className="form-grid" style={{ marginTop: 10 }}>
+        <div className="field">
+          <label>{t('siteContent.promoStartAt')}</label>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <input
+              type="datetime-local"
+              className="input mono"
+              value={isoToWarsawInput(promo.startAt)}
+              disabled={readOnly}
+              onChange={(e) =>
+                mutate((d) => {
+                  d.promoBar = { ...(d.promoBar ?? DEFAULT_PROMO), startAt: warsawInputToIso(e.target.value) };
+                })
+              }
+            />
+            {promo.startAt != null && (
+              <button
+                type="button"
+                className="btn small"
+                disabled={readOnly}
+                onClick={() =>
+                  mutate((d) => {
+                    d.promoBar = { ...(d.promoBar ?? DEFAULT_PROMO), startAt: null };
+                  })
+                }
+              >
+                {t('siteContent.clearDate')}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="field">
+          <label>{t('siteContent.promoEndAt')}</label>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <input
+              type="datetime-local"
+              className="input mono"
+              value={isoToWarsawInput(promo.endAt)}
+              disabled={readOnly}
+              onChange={(e) =>
+                mutate((d) => {
+                  d.promoBar = { ...(d.promoBar ?? DEFAULT_PROMO), endAt: warsawInputToIso(e.target.value) };
+                })
+              }
+            />
+            {promo.endAt != null && (
+              <button
+                type="button"
+                className="btn small"
+                disabled={readOnly}
+                onClick={() =>
+                  mutate((d) => {
+                    d.promoBar = { ...(d.promoBar ?? DEFAULT_PROMO), endAt: null };
+                  })
+                }
+              >
+                {t('siteContent.clearDate')}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+        <button
+          type="button"
+          className="btn"
+          disabled={readOnly || sendingToTv}
+          onClick={() => void sendToTv()}
+        >
+          {sendingToTv ? <LoaderCircle size={15} className="spin" /> : <Tv size={15} />}
+          {t('siteContent.sendToTv')}
+        </button>
+        {onOpenTvTab && (
+          <button type="button" className="btn small ghost" onClick={onOpenTvTab}>
+            {t('siteContent.openTvTab')}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+interface StreamEditorProps {
+  draft: SiteContent;
+  mutate: (fn: (d: SiteContent) => void) => void;
+  readOnly: boolean;
+}
+
+const DEFAULT_STREAM = {
+  active: false,
+  url: '',
+  autoOffAt: null as number | string | null,
+  text: { pl: 'Transmisja na żywo', uk: 'Пряма трансляція', en: 'Live stream', ru: 'Прямая трансляция' },
+  subtitle: { pl: 'Oglądaj teraz', uk: 'Дивитися зараз', en: 'Watch now', ru: 'Смотреть сейчас' },
+};
+
+/** Edits `liveStream` with quick "Ми в ефірі" (+N hours autoOffAt) and "Завершити" actions. */
+export function StreamEditor({ draft, mutate, readOnly }: StreamEditorProps) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [autoOffHours, setAutoOffHours] = useState(4);
+  const stream = draft.liveStream ?? DEFAULT_STREAM;
+
+  const badUrl = Boolean(stream.url.trim()) && !/^https:\/\//i.test(stream.url.trim());
+  const autoOffDisplay = isoToWarsawInput(stream.autoOffAt);
+
+  const goLive = () => {
+    if (!/^https:\/\//i.test(stream.url.trim())) {
+      toast('warn', t('siteContent.streamNeedHttpsUrl'));
+      return;
+    }
+    const autoOffIso = computeStreamAutoOffIso(autoOffHours);
+    mutate((d) => {
+      d.liveStream = {
+        ...(d.liveStream ?? DEFAULT_STREAM),
+        active: true,
+        autoOffAt: autoOffIso,
+      };
+    });
+    toast('ok', t('siteContent.streamStartedToast', { hours: autoOffHours }));
+  };
+
+  const stopStream = () => {
+    mutate((d) => {
+      d.liveStream = {
+        ...(d.liveStream ?? DEFAULT_STREAM),
+        active: false,
+        autoOffAt: null,
+      };
+    });
+  };
+
+  return (
+    <section className="section">
+      <div className="sc-section-head">
+        <div>
+          <h2>
+            <Radio size={17} /> {t('siteContent.streamTitle')}
+          </h2>
+          <div className="hint">{t('siteContent.streamHint')}</div>
+        </div>
+        <span className={`badge ${stream.active ? 'st-online' : 'st-offline'}`}>
+          <span className="dot" />
+          {stream.active ? t('siteContent.streamOn') : t('siteContent.streamOff')}
+        </span>
+      </div>
+
+      <div className="sc-stream-actions">
+        <div className="field" style={{ width: 150 }}>
+          <label>{t('siteContent.streamAutoOffHours')}</label>
+          <input
+            type="number"
+            min={0.5}
+            max={48}
+            step={0.5}
+            className="input mono"
+            value={autoOffHours}
+            disabled={readOnly}
+            onChange={(e) => setAutoOffHours(Math.min(48, Math.max(0.5, Number(e.target.value) || 4)))}
+          />
+        </div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          {[2, 4, 6].map((h) => (
+            <button
+              key={h}
+              type="button"
+              className={`btn small ${autoOffHours === h ? 'primary' : ''}`}
+              disabled={readOnly}
+              onClick={() => setAutoOffHours(h)}
+            >
+              {h}h
+            </button>
+          ))}
+          <button type="button" className="btn primary" disabled={readOnly} onClick={goLive}>
+            <Radio size={15} /> {t('siteContent.streamGoLive')}
+          </button>
+          <button type="button" className="btn danger" disabled={readOnly || !stream.active} onClick={stopStream}>
+            <StopCircle size={15} /> {t('siteContent.streamStop')}
+          </button>
+        </div>
+      </div>
+
+      <div className="form-grid" style={{ marginTop: 10 }}>
+        <div className="field full">
+          <label>{t('siteContent.streamUrl')}</label>
+          <input
+            className="input mono"
+            value={stream.url}
+            disabled={readOnly}
+            placeholder="https://www.twitch.tv/vade_cyber"
+            onChange={(e) =>
+              mutate((d) => {
+                d.liveStream = { ...(d.liveStream ?? DEFAULT_STREAM), url: e.target.value };
+              })
+            }
+          />
+          {badUrl && <span className="hint" style={{ color: 'var(--warn)' }}>{t('siteContent.httpsOnlyWarn')}</span>}
+        </div>
+        <div className="field full">
+          <label>{t('siteContent.streamAutoOffAt')}</label>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <input
+              type="datetime-local"
+              className="input mono"
+              value={autoOffDisplay}
+              disabled={readOnly}
+              onChange={(e) =>
+                mutate((d) => {
+                  d.liveStream = { ...(d.liveStream ?? DEFAULT_STREAM), autoOffAt: warsawInputToIso(e.target.value) };
+                })
+              }
+            />
+            {stream.autoOffAt != null && (
+              <button
+                type="button"
+                className="btn small"
+                disabled={readOnly}
+                onClick={() =>
+                  mutate((d) => {
+                    d.liveStream = { ...(d.liveStream ?? DEFAULT_STREAM), autoOffAt: null };
+                  })
+                }
+              >
+                {t('siteContent.clearDate')}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div style={{ marginTop: 10 }}>
+        <LocalizedInputs
+          label={t('siteContent.streamHeadline')}
+          value={stream.text}
+          disabled={readOnly}
+          maxLength={80}
+          onChange={(val) =>
+            mutate((d) => {
+              d.liveStream = { ...(d.liveStream ?? DEFAULT_STREAM), text: val };
+            })
+          }
+        />
+        <LocalizedInputs
+          label={t('siteContent.streamSubtitle')}
+          value={stream.subtitle}
+          disabled={readOnly}
+          maxLength={120}
+          onChange={(val) =>
+            mutate((d) => {
+              d.liveStream = { ...(d.liveStream ?? DEFAULT_STREAM), subtitle: val };
+            })
+          }
+        />
+      </div>
+    </section>
+  );
+}
