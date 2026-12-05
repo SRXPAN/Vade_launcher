@@ -28,6 +28,8 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
   const SAFE_BG_LOCAL_ASSET_RE =
     /^(?:\/tv-assets\/[a-f0-9]{16}|(?:\.?\/)?assets\/[a-zA-Z0-9._/-]+)\.(?:webp|jpg|jpeg|png)$/i;
   const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+  const INVISIBLE_FORMAT_RE = /[\u0000-\u001f\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+  const WIFI_LABEL_RE = /wi-?fi|wlan|has[lł]o|пароль|password/i;
   const INVISIBLE_OR_SPACE_RE =
     /[\s\u0000-\u0020\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 
@@ -81,6 +83,10 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
       entrance: i18n.ui('availability.map.entrance'),
       admin: i18n.ui('availability.map.admin'),
       wc: i18n.ui('availability.map.wc'),
+      exit: i18n.ui('availability.map.exit'),
+      bar: i18n.ui('availability.map.bar'),
+      lounge: i18n.ui('availability.map.lounge'),
+      console: i18n.ui('availability.map.console'),
       regular: i18n.ui('availability.map.regular'),
       stream: i18n.ui('availability.map.stream'),
       mapAria: i18n.ui('availability.map.label'),
@@ -139,8 +145,10 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
       .join('');
   }
 
+  // The map is not drawn until the /api/map-layout layout is known (at most 1.5 s): no jump from the placeholder.
+  let mapLayoutSettled = false;
   function renderMap(data: StatusPayload | null): void {
-    if (!mapEl) return;
+    if (!mapEl || !mapLayoutSettled) return;
     const byNum = data ? mapRenderer.indexPcs(data.pcs) : new Map();
     mapEl.innerHTML = mapRenderer.renderSvg(byNum, {
       interactive: false,
@@ -167,6 +175,14 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
 
   mapRenderer.onLayoutChange(() => renderMap(lastData));
 
+  mapRenderer
+    .whenLayoutReady(1500)
+    .catch(() => undefined)
+    .then(() => {
+      mapLayoutSettled = true;
+      renderMap(lastData);
+    });
+
   let lastConfigSig = '';
   let slideTimer: ReturnType<typeof setTimeout> | null = null;
   let activeSlides: TvSlidePayload[] = [];
@@ -190,8 +206,26 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
     return SAFE_RASTER_DATA_RE.test(trimmed) || SAFE_BG_LOCAL_ASSET_RE.test(trimmed) ? trimmed : '';
   }
 
+  // Same rules as /api/tv-config and @vade/protocol: "WIFI:" anywhere (ignoring case, spaces, invisible characters).
   function isWifiQrText(v: unknown): boolean {
-    return typeof v === 'string' && /^WIFI:/i.test(v.replace(INVISIBLE_OR_SPACE_RE, ''));
+    return typeof v === 'string' && /WIFI:/i.test(v.replace(INVISIBLE_OR_SPACE_RE, ''));
+  }
+
+  function looksLikeWifiLabel(...texts: unknown[]): boolean {
+    return texts.some((v) => typeof v === 'string' && WIFI_LABEL_RE.test(v.replace(INVISIBLE_FORMAT_RE, '')));
+  }
+
+  function qrCardScope(c: TvQrCardPayload): 'lan' | 'public' | 'both' {
+    const raw = typeof c.scope === 'string' ? c.scope.trim().toLowerCase() : '';
+    if (raw === 'lan' || raw === 'public' || raw === 'both') return raw;
+    return isWifiQrText(c.qrText) || looksLikeWifiLabel(c.label, c.sublabel) ? 'lan' : 'both';
+  }
+
+  /** Wi-Fi and hall-only cards never show on the public screen; public-only cards never show in the hall. */
+  function isCardForThisScreen(c: TvQrCardPayload): boolean {
+    const scope = qrCardScope(c);
+    if (kioskCfg.mode === 'lan') return scope !== 'public';
+    return scope !== 'lan' && !isWifiQrText(c.qrText) && !isWifiQrText(c.label) && !isWifiQrText(c.sublabel);
   }
 
   function showSlideAt(idx: number): void {
@@ -259,8 +293,7 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
     const cardsWithQr: Array<{ card: TvQrCardPayload; qrSrc: string }> = [];
     for (const c of rawCards) {
       if (!c || c.enabled === false) continue;
-      const scope = c.scope || 'both';
-      if (kioskCfg.mode === 'lan' ? scope === 'public' : scope === 'lan' || isWifiQrText(c.qrText)) continue;
+      if (!isCardForThisScreen(c)) continue;
       const qrSrc = resolveQrSrc(c);
       if (!qrSrc) continue;
       cardsWithQr.push({ card: c, qrSrc });

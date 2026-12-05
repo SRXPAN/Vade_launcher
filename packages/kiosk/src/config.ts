@@ -127,6 +127,7 @@ export interface ExternalClubMapApi {
   onLayoutChange?: (cb: (layout: unknown) => void) => () => void;
   loadRemoteLayout?: (force?: boolean) => Promise<boolean>;
   setLayout?: (raw: unknown) => boolean;
+  whenLayoutReady?: (maxWaitMs?: number) => Promise<unknown>;
 }
 
 export interface ExternalQrApi {

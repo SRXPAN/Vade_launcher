@@ -21,6 +21,7 @@ import type {
   PcRecord,
   PcRuntime,
   RestartLauncherApp,
+  SiteContent,
   SteamLoginResult,
   ThemeMode,
   TvDisplayConfig,
@@ -278,24 +279,37 @@ export interface BackupStatus {
   lastError: string | null;
 }
 
-export type TvServerLogLevel = 'info' | 'warn' | 'error';
+/** Ring-buffer size of the local TV server log. */
+export const TV_SERVER_MAX_LOGS = 200;
 
-export type TvServerLogEvent =
-  | 'start'
-  | 'stop'
-  | 'restart'
-  | 'error'
-  | 'retry'
-  | 'client_connect'
-  | 'client_disconnect';
+export const TV_SERVER_LOG_LEVELS = ['info', 'warn', 'error'] as const;
+export type TvServerLogLevel = (typeof TV_SERVER_LOG_LEVELS)[number];
+
+/** TV server log events; the renderer translates them as `tv.log.<event>`. */
+export const TV_SERVER_LOG_EVENTS = [
+  'start',
+  'stop',
+  'restart',
+  'listen_error',
+  'retry_scheduled',
+  'client_connected',
+  'client_disconnected',
+] as const;
+export type TvServerLogEvent = (typeof TV_SERVER_LOG_EVENTS)[number];
+
+/** Untranslated values for a log line or error: numbers and short codes (port, attempt, seconds, client address, OS code). */
+export type TvServerParams = Record<string, string | number>;
 
 export interface TvServerLogEntry {
   id: number;
   ts: string;
   level: TvServerLogLevel;
   event: TvServerLogEvent;
-  message: string;
+  params: TvServerParams;
 }
+
+/** Why the local TV server is not running: `EADDRINUSE` -> port_in_use, `EACCES` -> port_forbidden. */
+export type TvServerErrorCode = 'port_in_use' | 'port_forbidden' | 'unknown';
 
 export interface TvServerStatus {
   enabled: boolean;
@@ -303,17 +317,27 @@ export interface TvServerStatus {
   port: number;
   urls: string[];
   clients: number;
-  error: string | null;
+  error: TvServerErrorCode | null;
+  /** `{ port, code }` for `error` (code = raw OS error code). */
+  errorParams: TvServerParams | null;
   retryAttempt: number;
   nextRetryAt: string | null;
   retryDelaySec: number | null;
 }
 
+/**
+ * TV publish / remote check failure codes; the renderer translates them (tv.publishErr*).
+ * Params: `timeout` -> { sec }, `http_error` -> { status }, `network` -> { code? } (raw OS code).
+ */
+export type TvPublishErrorCode = 'stopped' | 'bad_response' | 'timeout' | 'invalid_url' | 'http_error' | 'network';
+export type TvPublishErrorParams = Record<string, string | number>;
+
 export interface TvPublishResult {
   ok: boolean;
   url?: string;
   status?: number;
-  error?: string;
+  errorCode?: TvPublishErrorCode;
+  errorParams?: TvPublishErrorParams;
   ms: number;
   bytes?: number;
 }
@@ -326,7 +350,8 @@ export interface TvRemoteStatus {
   localUpdatedAt: number;
   remoteUpdatedAt: number | null;
   status?: number;
-  error?: string;
+  errorCode?: TvPublishErrorCode;
+  errorParams?: TvPublishErrorParams;
 }
 
 export interface TvPublishStatus {
@@ -366,6 +391,83 @@ export interface MapPublishStatus {
   retryAt: string | null;
 }
 
+export interface SiteContentVersion {
+  id: number;
+  createdAt: number;
+  note: string;
+  bytes: number;
+}
+
+/**
+ * Machine-readable failure reason of a site content operation (also written to the audit log).
+ * `needs_pull`: publishing is refused until the content has been pulled from the site at least once,
+ * so a fresh (default) store can never wipe the live website.
+ */
+export type SiteContentErrorCode =
+  | 'needs_pull'
+  | 'no_site_url'
+  | 'invalid_content'
+  | 'too_large'
+  | 'invalid_id'
+  | 'bad_response'
+  | 'save_failed'
+  | 'timeout'
+  | 'network'
+  | `http_${number}`;
+
+export interface SiteContentPublishResult {
+  ok: boolean;
+  code?: SiteContentErrorCode;
+  url?: string;
+  status?: number;
+  updatedAt?: number;
+  bytes?: number;
+  error?: string;
+  ms: number;
+}
+
+export interface SiteContentPullResult {
+  ok: boolean;
+  code?: SiteContentErrorCode;
+  content?: SiteContent;
+  updatedAt?: number | null;
+  hasDefaults?: boolean;
+  hasRemote?: boolean;
+  error?: string;
+  ms: number;
+}
+
+export interface SiteContentVersionsResult {
+  ok: boolean;
+  code?: SiteContentErrorCode;
+  versions: SiteContentVersion[];
+  status?: number;
+  error?: string;
+  ms: number;
+}
+
+export interface SiteContentRollbackResult {
+  ok: boolean;
+  code?: SiteContentErrorCode;
+  rolledBackTo?: number;
+  updatedAt?: number;
+  bytes?: number;
+  status?: number;
+  error?: string;
+  ms: number;
+}
+
+export interface SiteContentStatus {
+  busy: boolean;
+  lastPullAt: string | null;
+  /** When the content was first pulled from the site (persisted); publishing is refused while null. */
+  baselinePulledAt: string | null;
+  lastPublishAt: string | null;
+  lastResult: SiteContentPublishResult | null;
+  remoteUpdatedAt: number | null;
+  lastError: string | null;
+}
+
 export interface VadeApi {
   getAppInfo(): Promise<AppInfo>;
   getSettings(): Promise<AppSettings>;
@@ -395,6 +497,14 @@ export interface VadeApi {
   publishMapLayout(): Promise<MapPublishResult>;
   getMapPublishStatus(): Promise<MapPublishStatus>;
   onMapPublishStatus(cb: (s: MapPublishStatus) => void): () => void;
+  siteContentGet(): Promise<SiteContent>;
+  siteContentSave(content: SiteContent): Promise<SiteContent>;
+  siteContentPull(): Promise<SiteContentPullResult>;
+  siteContentPublish(note?: string): Promise<SiteContentPublishResult>;
+  siteContentVersions(): Promise<SiteContentVersionsResult>;
+  siteContentRollback(id: number): Promise<SiteContentRollbackResult>;
+  siteContentStatus(): Promise<SiteContentStatus>;
+  onSiteContentStatus(cb: (s: SiteContentStatus) => void): () => void;
   getRuntimes(): Promise<PcRuntime[]>;
   runAction(action: PcAction, pcIds: number[], opts?: ActionOptions): Promise<ActionResult[]>;
   getLogs(pcId: number): Promise<UiLogLine[]>;
@@ -487,6 +597,13 @@ export const IPC = {
   mapImport: 'map:import',
   mapPublish: 'map:publish',
   mapPublishStatus: 'map:publish-status',
+  siteContentGet: 'site:content-get',
+  siteContentSave: 'site:content-save',
+  siteContentPull: 'site:content-pull',
+  siteContentPublish: 'site:content-publish',
+  siteContentVersions: 'site:content-versions',
+  siteContentRollback: 'site:content-rollback',
+  siteContentStatus: 'site:content-status',
   runtimesGet: 'rt:get',
   actionRun: 'action:run',
   logsGet: 'logs:get',
@@ -556,4 +673,5 @@ export const IPC = {
   tvServerLogsUpdate: 'tv:server-logs-update',
   tvPublishUpdate: 'tv:publish-update',
   mapPublishUpdate: 'map:publish-update',
+  siteContentStatusUpdate: 'site:content-status-update',
 } as const;

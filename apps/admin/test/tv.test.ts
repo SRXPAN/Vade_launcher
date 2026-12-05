@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   defaultMapLayout,
   defaultSettings,
+  type AppLanguage,
   defaultTvConfig,
   type PcRecord,
   type PcRuntime,
@@ -14,9 +15,28 @@ import {
 } from '@vade/protocol';
 import { buildBackupEntries, validateAndImportBackupZip, writeBackupZip, type BackupStoreLike } from '../src/main/backup';
 import { AdminStore } from '../src/main/store';
-import { TvPublisher } from '../src/main/tvPublisher';
-import { resolveKioskDistDir, TV_SERVER_MAX_LOGS, TV_SERVER_RETRY_DELAYS_MS, TvServer } from '../src/main/tvServer';
-import type { TvServerLogEntry, TvServerStatus } from '../src/shared/api';
+import { FRESH_AFTER_PUBLISH_MS, parseRemoteUpdatedAt, REMOTE_META_MAX_BYTES, TvPublisher } from '../src/main/tvPublisher';
+import {
+  resolveKioskDistDir,
+  TV_SERVER_MAX_LOGS,
+  TV_SERVER_RETRY_DELAYS_MS,
+  TvServer,
+  tvServerErrorCode,
+} from '../src/main/tvServer';
+import {
+  TV_SERVER_LOG_EVENTS,
+  TV_SERVER_LOG_LEVELS,
+  type TvServerLogEntry,
+  type TvServerStatus,
+} from '../src/shared/api';
+import { DICTIONARIES, translate } from '../src/renderer/i18n';
+import {
+  tvLogLevelText,
+  tvLogText,
+  tvPublishErrorText,
+  tvServerErrorText,
+  type TvTranslate,
+} from '../src/renderer/tvText';
 import { TvStore } from '../src/main/tvStore';
 import { writeZipFile } from '../src/main/zip';
 
@@ -324,10 +344,10 @@ describe('TvServer', () => {
     });
 
     const pcs: PcRecord[] = [
-      { id: 1, ip: '10.70.4.11', mac: 'aa:bb:cc:dd:ee:01', zone: 'Regular', name: 'PC-01' },
-      { id: 2, ip: '10.70.4.12', mac: 'aa:bb:cc:dd:ee:02', zone: 'Regular', name: 'PC-02' },
-      { id: 3, ip: '10.70.4.13', mac: 'aa:bb:cc:dd:ee:03', zone: 'Stream', name: 'PC-03', serviceNote: { outOfService: true, text: 'GPU', updatedAt: 1 } },
-      { id: 4, ip: '10.70.4.14', mac: 'aa:bb:cc:dd:ee:04', zone: 'Stream', name: 'PC-04' },
+      { id: 1, ip: '192.0.2.11', mac: '02:00:00:00:00:01', zone: 'Regular', name: 'PC-01' },
+      { id: 2, ip: '192.0.2.12', mac: '02:00:00:00:00:02', zone: 'Regular', name: 'PC-02' },
+      { id: 3, ip: '192.0.2.13', mac: '02:00:00:00:00:03', zone: 'Stream', name: 'PC-03', serviceNote: { outOfService: true, text: 'GPU', updatedAt: 1 } },
+      { id: 4, ip: '192.0.2.14', mac: '02:00:00:00:00:04', zone: 'Stream', name: 'PC-04' },
     ];
     const runtimes = new Map<number, PcRuntime | undefined>([
       [1, makeRuntime(1, 'free')],
@@ -517,7 +537,11 @@ describe('TvServer', () => {
       });
       await conflictingServer.start();
       expect(conflictingServer.status().running).toBe(false);
-      expect(conflictingServer.status().error).toBeTruthy();
+      expect(conflictingServer.status().error).toBe('port_in_use');
+      expect(conflictingServer.status().errorParams).toEqual({ port: st.port, code: 'EADDRINUSE' });
+      const listenErr = conflictingServer.logs().find((l) => l.event === 'listen_error');
+      expect(listenErr?.level).toBe('error');
+      expect(listenErr?.params).toEqual({ port: st.port, code: 'EADDRINUSE' });
       await conflictingServer.stop();
 
       // Reconfigure disables server cleanly
@@ -725,8 +749,8 @@ describe('TvServer', () => {
     try {
       // 1. Failing start logs error + retry
       await server.start();
-      expect(server.logs().some((e) => e.event === 'error' && e.level === 'error')).toBe(true);
-      expect(server.logs().some((e) => e.event === 'retry' && e.level === 'warn')).toBe(true);
+      expect(server.logs().some((e) => e.event === 'listen_error' && e.level === 'error')).toBe(true);
+      expect(server.logs().some((e) => e.event === 'retry_scheduled' && e.level === 'warn')).toBe(true);
 
       // 2. Reconfigure to ephemeral free port -> logs start
       useBlockedPort = false;
@@ -751,8 +775,8 @@ describe('TvServer', () => {
       });
       await new Promise((r) => setTimeout(r, 40));
       expect(server.status().clients).toBe(0);
-      expect(server.logs().filter((e) => e.event === 'client_connect')).toHaveLength(1);
-      expect(server.logs().filter((e) => e.event === 'client_disconnect')).toHaveLength(1);
+      expect(server.logs().filter((e) => e.event === 'client_connected')).toHaveLength(1);
+      expect(server.logs().filter((e) => e.event === 'client_disconnected')).toHaveLength(1);
 
       // 4. Overflow past 200 entries via real restarts -> strict cap of 200 & monotonic IDs
       for (let i = 0; i < 105; i++) {
@@ -839,8 +863,8 @@ describe('TvServer', () => {
       await new Promise((r) => setTimeout(r, 30));
 
       expect(server.status().clients).toBe(0);
-      expect(server.logs().filter((e) => e.event === 'client_connect')).toHaveLength(1);
-      expect(server.logs().filter((e) => e.event === 'client_disconnect')).toHaveLength(1);
+      expect(server.logs().filter((e) => e.event === 'client_connected')).toHaveLength(1);
+      expect(server.logs().filter((e) => e.event === 'client_disconnected')).toHaveLength(1);
 
       // 3. Reconfigure to disabled during an active retry timer clears retry state and error
       useFreePort = false;
@@ -935,7 +959,8 @@ describe('TvPublisher', () => {
     const badRes = await errPublisher.publish();
     expect(badRes.ok).toBe(false);
     expect(badRes.status).toBe(401);
-    expect(badRes.error).toContain('401');
+    expect(badRes.errorCode).toBe('http_error');
+    expect(badRes.errorParams).toEqual({ status: 401 });
 
     const emptyUrlPublisher = new TvPublisher({
       getSiteSettings: () => ({ ...site, url: '' }),
@@ -944,7 +969,7 @@ describe('TvPublisher', () => {
     });
     const noUrlRes = await emptyUrlPublisher.publish();
     expect(noUrlRes.ok).toBe(false);
-    expect(noUrlRes.error).toBeTruthy();
+    expect(noUrlRes.errorCode).toBe('invalid_url');
   });
 
   it('strips lan-only cards, WIFI: payloads, and localServer fields when publishing to website', async () => {
@@ -1091,7 +1116,7 @@ describe('TvPublisher', () => {
     publisher.stop();
   });
 
-  it('retries failed auto-publishes with 30s -> 2m -> 10m backoff, stops after 3 retries, and resets on manual/cancel/stop', async () => {
+  it('retries failed auto-publishes with 30s -> 2m -> 10m backoff, then every 10 min, and resets on manual/cancel/stop', async () => {
     vi.useFakeTimers();
     const store = new TvStore(tmp);
     store.save({ ...defaultTvConfig(), autoPublish: true });
@@ -1140,25 +1165,24 @@ describe('TvPublisher', () => {
     expect(onPublishCalls).toHaveLength(3);
     expect(publisher.status().retryAttempt).toBe(3);
 
-    // Retry #3 after 10 min (600s) -> stops retrying after 3rd retry fails
+    // Retry #3 after 10 min (600s) -> the series keeps going every 10 min
     await vi.advanceTimersByTimeAsync(599_999);
     expect(onPublishCalls).toHaveLength(3);
     await vi.advanceTimersByTimeAsync(1);
     expect(onPublishCalls).toHaveLength(4);
-    expect(publisher.status().pending).toBe(false);
-    expect(publisher.status().nextRetryAt).toBeNull();
+    expect(publisher.status().pending).toBe(true);
+    expect(publisher.status().retryAttempt).toBe(4);
+    expect(publisher.status().nextRetryAt).toBeTruthy();
 
-    // No 4th retry even after long wait
-    await vi.advanceTimersByTimeAsync(1_200_000);
-    expect(onPublishCalls).toHaveLength(4);
-
-    // Manual publish resets retryAttempt and clears pending retry
+    // A new save restarts the series from the first step
     publisher.schedulePublish();
+    expect(publisher.status().retryAttempt).toBe(0);
     await vi.advanceTimersByTimeAsync(3_000);
     expect(onPublishCalls).toHaveLength(5);
     expect(publisher.status().pending).toBe(true);
     expect(publisher.status().retryAttempt).toBe(1);
 
+    // Manual success resets retryAttempt and clears the pending retry
     fail = false;
     const manualRes = await publisher.publish('manual');
     expect(manualRes.ok).toBe(true);
@@ -1244,7 +1268,7 @@ describe('TvPublisher', () => {
     remoteMode = 'networkErr';
     const r4 = await publisher.checkRemote();
     expect(r4.state).toBe('unreachable');
-    expect(r4.error).toContain('ECONNREFUSED');
+    expect(r4.errorCode).toBe('network');
 
     remoteMode = 'badJson';
     const r5 = await publisher.checkRemote();
@@ -1366,6 +1390,744 @@ describe('TvPublisher', () => {
     expect(audited).toHaveLength(auditsBeforeStop);
     const afterStopCheck = await publisher.checkRemote();
     expect(afterStopCheck.state).toBe('unknown');
+  });
+});
+
+describe('TV server log as event codes + params (review fix 05)', () => {
+  const t = (lang: AppLanguage): TvTranslate => (key, params) => translate(lang, key, params);
+
+  it('log entries carry event/params, never ready-made (Ukrainian) text', async () => {
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), localServerEnabled: true });
+    const server = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: 0,
+      retryDelaysMs: [50],
+    });
+    try {
+      await server.start();
+      const port = server.status().port;
+      await server.restart();
+      await new Promise<void>((resolve, reject) => {
+        const req = http.get(`http://127.0.0.1:${server.status().port}/api/events`, async (res) => {
+          await readSseEvent(res, (e) => e === 'status').catch(reject);
+          req.destroy();
+          resolve();
+        });
+        req.on('error', reject);
+      });
+      await new Promise((r) => setTimeout(r, 40));
+      await server.stop();
+
+      const logs = server.logs();
+      for (const entry of logs) {
+        expect(Object.keys(entry).sort()).toEqual(['event', 'id', 'level', 'params', 'ts']);
+        expect((TV_SERVER_LOG_EVENTS as readonly string[]).includes(entry.event)).toBe(true);
+        for (const v of Object.values(entry.params)) expect(['string', 'number']).toContain(typeof v);
+      }
+      expect(JSON.stringify(logs)).not.toMatch(/[А-Яа-яІіЇїЄєҐґ]/);
+      expect(logs.map((l) => l.event)).toEqual([
+        'start',
+        'restart',
+        'start',
+        'client_connected',
+        'client_disconnected',
+        'stop',
+      ]);
+      expect(logs[0].params).toEqual({ port });
+      expect(logs[3].params.remote).toBe('127.0.0.1');
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('maps listen errors to status codes: EADDRINUSE -> port_in_use, EACCES -> port_forbidden, else unknown', async () => {
+    expect(tvServerErrorCode('EADDRINUSE')).toBe('port_in_use');
+    expect(tvServerErrorCode('EACCES')).toBe('port_forbidden');
+    expect(tvServerErrorCode('EADDRNOTAVAIL')).toBe('unknown');
+    expect(tvServerErrorCode(undefined)).toBe('unknown');
+
+    const blocker = http.createServer((_req, res) => res.end('busy'));
+    await new Promise<void>((resolve) => blocker.listen(0, '0.0.0.0', () => resolve()));
+    const addr = blocker.address();
+    const blockedPort = addr && typeof addr === 'object' ? addr.port : 0;
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), localServerEnabled: true });
+    const server = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: blockedPort,
+      retryDelaysMs: [60_000],
+    });
+    try {
+      await server.start();
+      const st = server.status();
+      expect(st.error).toBe('port_in_use');
+      expect(st.errorParams).toEqual({ port: blockedPort, code: 'EADDRINUSE' });
+      const retry = server.logs().find((l) => l.event === 'retry_scheduled');
+      expect(retry).toMatchObject({ level: 'warn', params: { attempt: 1, sec: 60 } });
+
+      expect(tvServerErrorText(t('en'), st)).toBe(`Port ${blockedPort} is already used by another program`);
+      expect(tvServerErrorText(t('pl'), { error: 'port_forbidden', errorParams: { port: 80, code: 'EACCES' } })).toBe(
+        'Brak uprawnień do otwarcia portu 80',
+      );
+      expect(tvServerErrorText(t('uk'), { error: 'unknown', errorParams: { port: 7425, code: 'EINVAL' } })).toContain('EINVAL');
+      expect(tvServerErrorText(t('en'), { error: null, errorParams: null })).toBeNull();
+    } finally {
+      await server.stop();
+      await new Promise<void>((resolve) => blocker.close(() => resolve()));
+    }
+  });
+
+  it('renders known events/levels translated and unknown ones as their code without crashing', () => {
+    for (const lang of ['uk', 'pl', 'en'] as AppLanguage[]) {
+      const text = tvLogText(t(lang), { event: 'start', params: { port: 7425 } });
+      expect(text).toContain('7425');
+      expect(text).not.toContain('tv.log');
+      expect(tvLogLevelText(t(lang), 'warn')).not.toContain('tv.log');
+    }
+    expect(tvLogText(t('en'), { event: 'retry_scheduled', params: { attempt: 2, sec: 30 } })).toBe('Start retry #2 in 30 s');
+
+    const unknown = { event: 'disk_on_fire', params: { x: 1 } } as unknown as TvServerLogEntry;
+    expect(tvLogText(t('uk'), unknown)).toBe('disk_on_fire');
+    expect(tvLogText(t('uk'), { event: 'toString', params: {} } as unknown as TvServerLogEntry)).toBe('toString');
+    expect(tvLogText(t('uk'), { event: 'start', params: undefined } as unknown as TvServerLogEntry)).toBeTypeOf('string');
+    expect(tvLogLevelText(t('uk'), 'debug')).toBe('debug');
+  });
+
+  it('has tv.log.* keys for every event and level in uk, pl and en', () => {
+    for (const lang of ['uk', 'pl', 'en'] as AppLanguage[]) {
+      const dict = DICTIONARIES[lang] as Record<string, string>;
+      for (const ev of TV_SERVER_LOG_EVENTS) expect(dict[`tv.log.${ev}`], `${lang} tv.log.${ev}`).toBeTruthy();
+      for (const lv of TV_SERVER_LOG_LEVELS) expect(dict[`tv.log.level.${lv}`], `${lang} tv.log.level.${lv}`).toBeTruthy();
+      for (const k of ['tv.serverErrPortInUse', 'tv.serverErrPortForbidden', 'tv.serverErrUnknown']) {
+        expect(dict[k], `${lang} ${k}`).toBeTruthy();
+      }
+    }
+  });
+});
+
+const TEST_SITE: SiteSettings = {
+  enabled: true,
+  url: 'https://club.example.test/api/club-status',
+  token: 'TEST-tv-token',
+  heartbeatSec: 600,
+  debounceSec: 2,
+  dailyLimit: 900,
+};
+
+interface FakeSite {
+  posts: number;
+  gets: string[];
+  postStatus: number;
+  /** `updatedAt` returned by GET; a function receives the local value. */
+  remoteUpdatedAt: (local: number) => number | null;
+  fetchImpl: typeof fetch;
+}
+
+function fakeSite(): FakeSite {
+  const site: FakeSite = {
+    posts: 0,
+    gets: [],
+    postStatus: 200,
+    remoteUpdatedAt: (local) => local,
+    fetchImpl: async () => new Response('{}'),
+  };
+  let lastLocal = 0;
+  site.fetchImpl = async (input, init) => {
+    if (init?.method === 'POST') {
+      site.posts++;
+      if (site.postStatus === 200) lastLocal = (JSON.parse(String(init.body)) as { updatedAt: number }).updatedAt;
+      return new Response(site.postStatus === 200 ? '{"ok":true}' : 'nope', { status: site.postStatus });
+    }
+    site.gets.push(String(input));
+    return new Response(JSON.stringify({ updatedAt: site.remoteUpdatedAt(lastLocal) }), { status: 200 });
+  };
+  return site;
+}
+
+describe('TvPublisher retry policy (review fix 04)', () => {
+  function setup(opts: { autoPublish?: boolean; site?: Partial<SiteSettings> } = {}) {
+    vi.useFakeTimers();
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), autoPublish: opts.autoPublish ?? true });
+    const fake = fakeSite();
+    const sources: Array<{ ok: boolean; source: 'manual' | 'auto' }> = [];
+    const publisher = new TvPublisher({
+      getSiteSettings: () => ({ ...TEST_SITE, ...opts.site }),
+      getHydratedConfig: () => store.getHydratedConfig(),
+      userAgent: 'VadeAdmin/test',
+      fetchImpl: fake.fetchImpl,
+      onPublish: (res, source) => sources.push({ ok: res.ok, source }),
+    });
+    return { store, fake, sources, publisher };
+  }
+
+  it('after 3 failed retries tries again 10 min later and then every 10 min; success resets the counter', async () => {
+    const { fake, publisher } = setup();
+    fake.postStatus = 503;
+    publisher.schedulePublish();
+    await vi.advanceTimersByTimeAsync(3_000 + 30_000 + 120_000 + 600_000);
+    expect(fake.posts).toBe(4); // first attempt + 3 retries
+    expect(publisher.status().retryAttempt).toBe(4);
+    expect(publisher.status().pending).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(599_999);
+    expect(fake.posts).toBe(4);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.posts).toBe(5);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(fake.posts).toBe(6);
+    expect(publisher.status().retryAttempt).toBe(6);
+
+    fake.postStatus = 200;
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(fake.posts).toBe(7);
+    expect(publisher.status().lastResult?.ok).toBe(true);
+    expect(publisher.status().retryAttempt).toBe(0);
+    expect(publisher.status().pending).toBe(false);
+    expect(publisher.status().nextRetryAt).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(fake.posts).toBe(7);
+
+    // After the reset a new failure starts again from the first (30 s) step
+    fake.postStatus = 500;
+    publisher.schedulePublish();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(publisher.status().retryAttempt).toBe(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(fake.posts).toBe(9);
+    publisher.stop();
+  });
+
+  it('retries network errors, timeouts, 5xx, 429 and 401/403 but not 400/413/422', async () => {
+    for (const status of [500, 502, 429, 401, 403]) {
+      const { fake, publisher } = setup();
+      fake.postStatus = status;
+      publisher.schedulePublish();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(publisher.status().pending, `HTTP ${status} retried`).toBe(true);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(fake.posts, `HTTP ${status} retried`).toBe(2);
+      publisher.stop();
+      vi.useRealTimers();
+    }
+
+    for (const status of [400, 413, 422]) {
+      const { fake, publisher } = setup();
+      fake.postStatus = status;
+      publisher.schedulePublish();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(fake.posts).toBe(1);
+      expect(publisher.status().lastResult?.status).toBe(status);
+      expect(publisher.status().pending, `HTTP ${status} not retried`).toBe(false);
+      expect(publisher.status().nextRetryAt).toBeNull();
+      expect(publisher.status().retryAttempt).toBe(0);
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      expect(fake.posts, `HTTP ${status} not retried`).toBe(1);
+
+      // Remote checks do not republish the rejected config either; only the next save does
+      fake.remoteUpdatedAt = () => 1;
+      expect((await publisher.checkRemote()).state).toBe('outdated');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fake.posts).toBe(1);
+      publisher.schedulePublish();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(fake.posts).toBe(2);
+      publisher.stop();
+      vi.useRealTimers();
+    }
+
+    // Network error and timeout are retried
+    for (const err of [Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNREFUSED' } }), new DOMException('t', 'TimeoutError')]) {
+      vi.useFakeTimers();
+      const store = new TvStore(tmp);
+      store.save({ ...defaultTvConfig(), autoPublish: true });
+      let posts = 0;
+      const publisher = new TvPublisher({
+        getSiteSettings: () => TEST_SITE,
+        getHydratedConfig: () => store.getHydratedConfig(),
+        userAgent: 'VadeAdmin/test',
+        fetchImpl: async () => {
+          posts++;
+          throw err;
+        },
+      });
+      publisher.schedulePublish();
+      await vi.advanceTimersByTimeAsync(3_000 + 30_000);
+      expect(posts, err.name).toBe(2);
+      publisher.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('a failed manual publish keeps the scheduled auto-retry, or starts a series when there is none', async () => {
+    const { fake, sources, publisher } = setup();
+    fake.postStatus = 500;
+    publisher.schedulePublish();
+    await vi.advanceTimersByTimeAsync(3_000);
+    const scheduledAt = publisher.status().nextRetryAt;
+    expect(scheduledAt).toBeTruthy();
+    expect(publisher.status().retryAttempt).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    const manual = await publisher.publish('manual');
+    expect(manual.ok).toBe(false);
+    expect(publisher.status().pending).toBe(true);
+    expect(publisher.status().nextRetryAt).toBe(scheduledAt);
+
+    // the auto-retry still fires on its original schedule (30 s after the first failure)
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(sources.map((s) => s.source)).toEqual(['auto', 'manual', 'auto']);
+    expect(publisher.status().retryAttempt).toBe(2);
+    publisher.stop();
+    vi.useRealTimers();
+
+    // No series running: a failed manual publish starts one
+    const second = setup();
+    second.fake.postStatus = 502;
+    expect((await second.publisher.publish('manual')).ok).toBe(false);
+    expect(second.publisher.status().pending).toBe(true);
+    expect(second.publisher.status().retryAttempt).toBe(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(second.sources.map((s) => s.source)).toEqual(['manual', 'auto']);
+    second.publisher.stop();
+    vi.useRealTimers();
+
+    // autoPublish off: a failed manual publish is not retried
+    const off = setup({ autoPublish: false });
+    off.fake.postStatus = 502;
+    expect((await off.publisher.publish('manual')).ok).toBe(false);
+    expect(off.publisher.status().pending).toBe(false);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(off.fake.posts).toBe(1);
+    off.publisher.stop();
+  });
+
+  it('does not retry without a site token', async () => {
+    const { fake, publisher } = setup({ site: { token: '  ' } });
+    fake.postStatus = 401;
+    publisher.schedulePublish();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(fake.posts).toBe(1);
+    expect(publisher.status().pending).toBe(false);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(fake.posts).toBe(1);
+    publisher.stop();
+  });
+
+  it('a remote check that finds an older site config schedules a publish; a newer remote is left alone', async () => {
+    const { store, fake, publisher } = setup();
+    const local = store.getHydratedConfig().updatedAt;
+
+    fake.remoteUpdatedAt = () => local + 60_000; // newer remote, e.g. published from another PC
+    expect((await publisher.checkRemote()).state).toBe('outdated');
+    expect(publisher.status().pending).toBe(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fake.posts).toBe(0);
+
+    fake.remoteUpdatedAt = () => local - 60_000; // the site is behind
+    expect((await publisher.checkRemote()).state).toBe('outdated');
+    expect(publisher.status().pending).toBe(true);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(fake.posts).toBe(1);
+    expect(publisher.status().remote.state).toBe('synced');
+    publisher.stop();
+    vi.useRealTimers();
+
+    // autoPublish off -> the check only reports
+    const off = setup({ autoPublish: false });
+    off.fake.remoteUpdatedAt = () => 1;
+    expect((await off.publisher.checkRemote()).state).toBe('outdated');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(off.fake.posts).toBe(0);
+    off.publisher.stop();
+  });
+
+  it('after stop() no timer fires: no retries, no polling, no republish from an in-flight check', async () => {
+    vi.useFakeTimers();
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), autoPublish: true });
+    let posts = 0;
+    let gets = 0;
+    let releaseGet: ((res: Response) => void) | null = null;
+    const publisher = new TvPublisher({
+      getSiteSettings: () => TEST_SITE,
+      getHydratedConfig: () => store.getHydratedConfig(),
+      userAgent: 'VadeAdmin/test',
+      remotePollMs: 60_000,
+      fetchImpl: async (_input, init) => {
+        if (init?.method === 'POST') {
+          posts++;
+          return new Response('down', { status: 503 });
+        }
+        gets++;
+        return new Promise<Response>((r) => {
+          releaseGet = r;
+        });
+      },
+    });
+
+    publisher.schedulePublish();
+    await vi.advanceTimersByTimeAsync(3_000 + 30_000 + 120_000 + 600_000);
+    expect(posts).toBe(4);
+    expect(publisher.status().pending).toBe(true); // the series is still running after 3 retries
+
+    publisher.startRemotePolling();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(gets).toBe(1);
+    publisher.stop();
+    expect(publisher.status().pending).toBe(false);
+    expect(publisher.status().nextRetryAt).toBeNull();
+
+    // the in-flight check resolves after stop with an older remote: nothing gets scheduled
+    releaseGet!(new Response(JSON.stringify({ updatedAt: 1 }), { status: 200 }));
+    await vi.advanceTimersByTimeAsync(0);
+    publisher.schedulePublish();
+    await vi.advanceTimersByTimeAsync(24 * 3_600_000);
+    expect(posts).toBe(4);
+    expect(gets).toBe(1);
+    expect(publisher.status().pending).toBe(false);
+  });
+});
+
+describe('TvPublisher remote check via ?meta=1 (review fix 04)', () => {
+  function setup(respond: (url: string) => Response | Promise<Response>) {
+    const store = new TvStore(tmp);
+    store.save({
+      ...defaultTvConfig(),
+      autoPublish: false,
+      slides: [{ id: 's1', enabled: true, imageDataUrl: PNG_DATA_URL, mode: 'image_only' }],
+    });
+    const getHydratedConfig = vi.fn(() => store.getHydratedConfig());
+    const urls: string[] = [];
+    const publisher = new TvPublisher({
+      getSiteSettings: () => TEST_SITE,
+      getHydratedConfig,
+      getLocalMeta: () => ({ updatedAt: store.getUpdatedAt(), autoPublish: store.isAutoPublish() }),
+      userAgent: 'VadeAdmin/test',
+      fetchImpl: async (input, init) => {
+        if (init?.method === 'POST') return new Response('{"ok":true}', { status: 200 });
+        urls.push(String(input));
+        return respond(String(input));
+      },
+    });
+    return { store, publisher, getHydratedConfig, urls };
+  }
+
+  it('TvStore.getUpdatedAt/isAutoPublish match the stored config without hydrating images', () => {
+    const store = new TvStore(tmp);
+    const saved = store.save({ ...defaultTvConfig(), autoPublish: false });
+    expect(store.getUpdatedAt()).toBe(saved.updatedAt);
+    expect(store.isAutoPublish()).toBe(false);
+    expect(new TvStore(tmp).getUpdatedAt()).toBe(saved.updatedAt);
+  });
+
+  it('asks for ?meta=1 and never hydrates the config (no images loaded) while checking', async () => {
+    const { store, publisher, getHydratedConfig, urls } = setup(
+      () => new Response(JSON.stringify({ updatedAt: store.getUpdatedAt() }), { status: 200 }),
+    );
+    const st = await publisher.checkRemote();
+    expect(st.state).toBe('synced');
+    expect(urls).toHaveLength(1);
+    const u = new URL(urls[0]);
+    expect(u.pathname).toBe('/api/tv-config');
+    expect(u.searchParams.get('meta')).toBe('1');
+    expect(getHydratedConfig).not.toHaveBeenCalled();
+
+    // outdated + periodic polling + status() also stay hydration-free
+    store.save({ ...store.getHydratedConfig(), lang: 'en', autoPublish: true });
+    getHydratedConfig.mockClear();
+    vi.useFakeTimers();
+    publisher.notifyLocalChange();
+    publisher.startRemotePolling();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(urls).toHaveLength(2);
+    publisher.status();
+    expect(getHydratedConfig).not.toHaveBeenCalled();
+    publisher.stop();
+  });
+
+  it('works with an old site that returns the full config (only the numeric updatedAt is used)', async () => {
+    let body = '';
+    // an old site ignores ?meta=1 and answers with the full config
+    const { store, publisher, urls } = setup(() => new Response(body, { status: 200 }));
+    const local = store.getUpdatedAt();
+    const fullConfig = (updatedAt: number, padKb: number) =>
+      JSON.stringify({
+        updatedAt,
+        lang: 'pl',
+        defaultSlideDurationSec: 8,
+        slides: [{ id: 'x', enabled: true, mode: 'image_only', imageDataUrl: `data:image/png;base64,${'A'.repeat(padKb * 1024)}` }],
+        qrCards: [],
+      });
+
+    body = fullConfig(local, 1);
+    expect((await publisher.checkRemote()).state).toBe('synced');
+    body = fullConfig(local - 5, 1);
+    const outdated = await publisher.checkRemote();
+    expect(outdated.state).toBe('outdated');
+    expect(outdated.remoteUpdatedAt).toBe(local - 5);
+
+    // Old site with large images (> 64 KB): the leading updatedAt is still read
+    body = fullConfig(local, 300);
+    const big = await publisher.checkRemote();
+    expect(big.state).toBe('synced');
+    expect(big.remoteUpdatedAt).toBe(local);
+
+    // String updatedAt is accepted as a number; new site with an empty D1 -> null -> outdated
+    body = JSON.stringify({ updatedAt: String(local) });
+    expect((await publisher.checkRemote()).state).toBe('synced');
+    body = JSON.stringify({ updatedAt: null });
+    const empty = await publisher.checkRemote();
+    expect(empty.state).toBe('outdated');
+    expect(empty.remoteUpdatedAt).toBeNull();
+    expect(urls.every((u) => u.endsWith('/api/tv-config?meta=1'))).toBe(true);
+  });
+
+  it('a response over 64 KB that is not an old full config is a bad response, not a crash', async () => {
+    const huge = JSON.stringify({ lang: 'pl', pad: 'x'.repeat(REMOTE_META_MAX_BYTES + 10), updatedAt: 1 });
+    const { publisher } = setup(() => new Response(huge, { status: 200 }));
+    const st = await publisher.checkRemote();
+    expect(st.state).toBe('unreachable');
+    expect(st.remoteUpdatedAt).toBeNull();
+    expect(st.errorCode).toBe('bad_response');
+
+    expect(parseRemoteUpdatedAt('{"updatedAt":5}', false)).toBe(5);
+    expect(parseRemoteUpdatedAt('{"updatedAt":null}', false)).toBeNull();
+    expect(parseRemoteUpdatedAt('{"nope":1}', false)).toBe('bad');
+    expect(parseRemoteUpdatedAt('[1]', false)).toBe('bad');
+    expect(parseRemoteUpdatedAt('not json', false)).toBe('bad');
+    expect(parseRemoteUpdatedAt('{"updatedAt":-1}', false)).toBe('bad');
+    expect(parseRemoteUpdatedAt('{"updatedAt":{"x":1}}', false)).toBe('bad');
+    expect(parseRemoteUpdatedAt('{"lang":"pl","updatedAt":5', true)).toBe('bad');
+    expect(parseRemoteUpdatedAt('{"updatedAt":5,"lang":"p', true)).toBe(5);
+  });
+
+  it('treats the site as up to date for 30 s after a successful publish without asking it', async () => {
+    vi.useFakeTimers();
+    const { store, publisher, urls } = setup(() => new Response(JSON.stringify({ updatedAt: 1 }), { status: 200 }));
+    expect((await publisher.publish('manual')).ok).toBe(true);
+    const st = await publisher.checkRemote();
+    expect(urls).toHaveLength(0);
+    expect(st.state).toBe('synced');
+    expect(st.remoteUpdatedAt).toBe(store.getUpdatedAt());
+
+    await vi.advanceTimersByTimeAsync(FRESH_AFTER_PUBLISH_MS);
+    expect((await publisher.checkRemote()).state).toBe('outdated');
+    expect(urls).toHaveLength(1);
+
+    // A local change inside the window is checked right away
+    await publisher.publish('manual');
+    await vi.advanceTimersByTimeAsync(10);
+    store.save({ ...store.getHydratedConfig(), lang: 'en' });
+    publisher.notifyLocalChange();
+    await publisher.checkRemote();
+    expect(urls).toHaveLength(2);
+    publisher.stop();
+  });
+});
+
+describe('TvPublisher error codes (review fix 04)', () => {
+  const SECRET_URL = 'https://club.example.test/api/club-status?key=TEST-url-secret';
+
+  function make(fetchImpl: typeof fetch, site: Partial<SiteSettings> = {}) {
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), autoPublish: false });
+    return new TvPublisher({
+      getSiteSettings: () => ({ ...TEST_SITE, ...site }),
+      getHydratedConfig: () => store.getHydratedConfig(),
+      userAgent: 'VadeAdmin/test',
+      timeoutMs: 15_000,
+      fetchImpl,
+    });
+  }
+
+  const leakyError = () =>
+    Object.assign(new Error(`connect failed for ${SECRET_URL} with Bearer TEST-tv-token`), {
+      cause: { code: 'ECONNREFUSED' },
+    });
+
+  it('returns an errorCode (+ params) on every publish and check failure path, without token or URL', async () => {
+    const results: Array<{ errorCode?: string; errorParams?: Record<string, string | number> }> = [];
+    const expectCode = (
+      r: { ok?: boolean; state?: string; errorCode?: string; errorParams?: Record<string, string | number> },
+      code: string,
+      params?: Record<string, string | number>,
+    ) => {
+      expect(r.errorCode).toBe(code);
+      if (params) expect(r.errorParams).toEqual(params);
+      expect(r).not.toHaveProperty('error');
+      results.push(r);
+    };
+
+    // publish
+    expectCode(await make(async () => new Response('x', { status: 500 })).publish(), 'http_error', { status: 500 });
+    expectCode(await make(async () => new Response('x', { status: 400 })).publish(), 'http_error', { status: 400 });
+    expectCode(await make(async () => new Response('x'), { url: '' }).publish(), 'invalid_url');
+    expectCode(
+      await make(async () => {
+        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      }).publish(),
+      'timeout',
+      { sec: 15 },
+    );
+    expectCode(
+      await make(async () => {
+        throw leakyError();
+      }, { url: SECRET_URL }).publish(),
+      'network',
+      { code: 'ECONNREFUSED' },
+    );
+    expectCode(
+      await make(async () => {
+        throw new TypeError('fetch failed: weird thing');
+      }).publish(),
+      'network',
+      {},
+    );
+    const stopped = make(async () => new Response('{}'));
+    stopped.stop();
+    expectCode(await stopped.publish(), 'stopped');
+
+    // remote check
+    expectCode(await make(async () => new Response('x', { status: 503 })).checkRemote(), 'http_error', { status: 503 });
+    expectCode(await make(async () => new Response('<html>')).checkRemote(), 'bad_response');
+    expectCode(await make(async () => new Response('x'), { url: 'not a url' }).checkRemote(), 'invalid_url');
+    expectCode(
+      await make(async () => {
+        throw new DOMException('t', 'TimeoutError');
+      }).checkRemote(),
+      'timeout',
+      { sec: 15 },
+    );
+    expectCode(
+      await make(async () => {
+        throw leakyError();
+      }, { url: SECRET_URL }).checkRemote(),
+      'network',
+      { code: 'ECONNREFUSED' },
+    );
+
+    const blob = JSON.stringify(results);
+    expect(blob).not.toContain('TEST-tv-token');
+    expect(blob).not.toContain('TEST-url-secret');
+    expect(blob).not.toMatch(/[А-Яа-яІіЇїЄєҐґ]/);
+    const errorFields = JSON.stringify(results.map((r) => [r.errorCode, r.errorParams]));
+    expect(errorFields).not.toContain('://');
+    expect(errorFields).not.toContain('club.example.test');
+  });
+
+  it('renderer translates every publish error code in uk/pl/en', () => {
+    const codes = ['stopped', 'bad_response', 'timeout', 'invalid_url', 'http_error', 'network'] as const;
+    for (const lang of ['uk', 'pl', 'en'] as AppLanguage[]) {
+      const tl: TvTranslate = (key, params) => translate(lang, key, params);
+      for (const code of codes) {
+        const text = tvPublishErrorText(tl, { errorCode: code, errorParams: { sec: 20, status: 502 } });
+        expect(text, `${lang} ${code}`).not.toMatch(/^tv\./);
+        expect(text).not.toContain('{');
+      }
+      expect(tvPublishErrorText(tl, { errorCode: 'http_error', errorParams: { status: 502 } })).toContain('502');
+      expect(tvPublishErrorText(tl, { errorCode: 'timeout', errorParams: { sec: 20 } })).toContain('20');
+      expect(tvPublishErrorText(tl, { errorCode: 'network', errorParams: { code: 'ECONNRESET' } })).toContain('ECONNRESET');
+    }
+    expect(tvPublishErrorText((k) => translate('en', k), {})).toBe('Unknown publish error');
+  });
+});
+
+describe('TvPublisher after website settings change (review fix 04)', () => {
+  function setup(autoPublish: boolean) {
+    vi.useFakeTimers();
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), autoPublish });
+    let site: SiteSettings = { ...TEST_SITE, token: 'TEST-old-token' };
+    const calls: Array<{ method: string; auth?: string }> = [];
+    let postStatus = 200;
+    const publisher = new TvPublisher({
+      getSiteSettings: () => site,
+      getHydratedConfig: () => store.getHydratedConfig(),
+      getLocalMeta: () => ({ updatedAt: store.getUpdatedAt(), autoPublish: store.isAutoPublish() }),
+      userAgent: 'VadeAdmin/test',
+      fetchImpl: async (_input, init) => {
+        const method = String(init?.method ?? 'GET');
+        calls.push({ method, auth: (init?.headers as Record<string, string> | undefined)?.Authorization });
+        if (method === 'POST') return new Response('nope', { status: postStatus });
+        return new Response(JSON.stringify({ updatedAt: store.getUpdatedAt() }), { status: 200 });
+      },
+    });
+    const change = (patch: Partial<SiteSettings>) => {
+      const prev = site;
+      site = { ...site, ...patch };
+      publisher.onSiteSettingsChanged(prev, site);
+    };
+    return {
+      publisher,
+      calls,
+      change,
+      setPostStatus: (s: number) => {
+        postStatus = s;
+      },
+    };
+  }
+
+  it('token change with autoPublish on: resets the retry counter and publishes with the new token', async () => {
+    const { publisher, calls, change, setPostStatus } = setup(true);
+    setPostStatus(401); // old token rejected -> retry series
+    publisher.schedulePublish();
+    await vi.advanceTimersByTimeAsync(3_000 + 30_000);
+    expect(publisher.status().retryAttempt).toBe(2);
+    calls.length = 0;
+
+    setPostStatus(200);
+    change({ token: 'TEST-new-token' });
+    expect(publisher.status().retryAttempt).toBe(0);
+    expect(publisher.status().pending).toBe(true);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(calls).toEqual([{ method: 'POST', auth: 'Bearer TEST-new-token' }]);
+    expect(publisher.status().lastResult?.ok).toBe(true);
+    expect(publisher.status().retryAttempt).toBe(0);
+    publisher.stop();
+  });
+
+  it('token change with autoPublish off only checks the site', async () => {
+    const { publisher, calls, change } = setup(false);
+    change({ token: 'TEST-new-token' });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls.map((c) => c.method)).toEqual(['GET']);
+    expect(publisher.status().remote.state).toBe('synced');
+    publisher.stop();
+  });
+
+  it('a non-credential site change only checks; clearing the URL cancels everything', async () => {
+    const { publisher, calls, change } = setup(true);
+    change({ heartbeatSec: 900 });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls.map((c) => c.method)).toEqual(['GET']);
+
+    change({ url: 'https://other.example.test/api/club-status' });
+    expect(publisher.status().remote.state).toBe('unknown');
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(calls.map((c) => c.method)).toEqual(['GET', 'POST']);
+
+    publisher.schedulePublish();
+    change({ url: '' });
+    expect(publisher.status().pending).toBe(false);
+    expect(publisher.status().remote.state).toBe('unknown');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls).toHaveLength(2);
+    publisher.stop();
   });
 });
 

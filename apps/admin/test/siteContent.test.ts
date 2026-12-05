@@ -1,0 +1,763 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  defaultMapLayout,
+  defaultSiteContent,
+  MAX_SITE_CONTENT_BYTES,
+  type SiteContent,
+  type SiteSettings,
+} from '@vade/protocol';
+import {
+  buildBackupEntries,
+  validateAndImportBackupZip,
+  writeBackupZip,
+  type BackupStoreLike,
+} from '../src/main/backup';
+import { createSiteContentIpcHandlers } from '../src/main/siteContentIpc';
+import { SiteContentPublisher, siteContentAuditDetails } from '../src/main/siteContentPublisher';
+import { SiteContentStore } from '../src/main/siteContentStore';
+import { AdminStore } from '../src/main/store';
+import { readZipFile, writeZipFile } from '../src/main/zip';
+import { RoleController } from '../src/shared/access';
+import { IPC, type SiteContentPublishResult, type SiteContentRollbackResult, type SiteContentStatus } from '../src/shared/api';
+
+let tmp: string;
+
+beforeEach(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vade-site-content-'));
+});
+
+afterEach(() => {
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+/** A store that has already been pulled from the site once (publishing allowed). */
+const BASELINE = '2026-12-01T10:00:00.000Z';
+const baselined = { getBaselinePulledAt: () => BASELINE };
+
+function makeSite(over: Partial<SiteSettings> = {}): SiteSettings {
+  return {
+    enabled: true,
+    url: 'https://club.vade.gg/api/club-status',
+    token: '  TEST-admin-token  ',
+    heartbeatSec: 600,
+    debounceSec: 2,
+    dailyLimit: 900,
+    ...over,
+  };
+}
+
+describe('SiteContentStore', () => {
+  it('initializes defaults, saves atomically with .bak, and recovers from .bak on corruption', () => {
+    const store = new SiteContentStore(tmp);
+    expect(store.contentFile).toBe(path.join(tmp, 'site_content.json'));
+    expect(fs.existsSync(store.contentFile)).toBe(false);
+    expect(store.get()).toEqual(defaultSiteContent());
+
+    const first = store.save({
+      ...defaultSiteContent(),
+      games: ['CS2', 'Valorant'],
+      booking: { url: 'tel:+48515588475', title: 'Book' },
+    });
+    expect(first.games).toEqual(['CS2', 'Valorant']);
+    expect(fs.existsSync(store.contentFile)).toBe(true);
+    expect(fs.existsSync(`${store.contentFile}.bak`)).toBe(false);
+
+    const second = store.save({
+      ...first,
+      games: ['Dota 2'],
+    });
+    expect(second.games).toEqual(['Dota 2']);
+    expect(fs.existsSync(`${store.contentFile}.bak`)).toBe(true);
+
+    // Corrupt main file -> reloadFromDisk() recovers previous valid .bak
+    fs.writeFileSync(store.contentFile, '{not-valid-json', 'utf8');
+    const recovered = store.reloadFromDisk();
+    expect(recovered.games).toEqual(['CS2', 'Valorant']);
+
+    // Mutating returned object does not mutate store state
+    recovered.games?.push('Mutated');
+    expect(store.get().games).toEqual(['CS2', 'Valorant']);
+  });
+
+  it('rejects invalid payloads and payloads exceeding 64 KB', () => {
+    const store = new SiteContentStore(tmp);
+    expect(() => store.save({ schemaVersion: 2 })).toThrow();
+    expect(() => store.save('not-an-object')).toThrow();
+
+    const oversized: SiteContent = {
+      ...defaultSiteContent(),
+      faq: Array.from({ length: 30 }, (_, i) => ({
+        q: `Question ${i} ${'Q'.repeat(180)}`,
+        a: {
+          pl: 'P'.repeat(1000),
+          en: 'E'.repeat(1000),
+          uk: 'U'.repeat(1000),
+          ru: 'R'.repeat(1000),
+        },
+      })),
+    };
+    expect(Buffer.byteLength(JSON.stringify(oversized), 'utf8')).toBeGreaterThan(MAX_SITE_CONTENT_BYTES);
+    expect(() => store.save(oversized)).toThrow();
+  });
+});
+
+describe('SiteContentPublisher', () => {
+  it('pull() merges content.default.json and /api/site-content and saves to store', async () => {
+    const store = new SiteContentStore(tmp);
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const statuses: SiteContentStatus[] = [];
+
+    const publisher = new SiteContentPublisher({
+      getSiteSettings: () => makeSite(),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        calls.push({ url, init: init ?? {} });
+        if (url.endsWith('/content.default.json')) {
+          return new Response(
+            JSON.stringify({
+              schemaVersion: 1,
+              hours: { mon: '12:00-00:00', fri: '12:00-06:00', exceptions: [] },
+              games: ['CS2', 'Valorant'],
+              booking: { url: 'tel:+48515588475', title: { pl: 'Zarezerwuj', en: 'Book' } },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            schemaVersion: 1,
+            updatedAt: 1700000001234,
+            hours: { fri: '12:00-07:00' },
+            booking: { title: { en: 'Book now' } },
+          }),
+          { status: 200 },
+        );
+      },
+    });
+    publisher.on('status', (s) => statuses.push(s));
+
+    const res = await publisher.pull();
+    expect(res.ok).toBe(true);
+    expect(res.hasDefaults).toBe(true);
+    expect(res.hasRemote).toBe(true);
+    expect(res.updatedAt).toBe(1700000001234);
+    expect(res.content?.hours).toEqual({ mon: '12:00-00:00', fri: '12:00-07:00', exceptions: [] });
+    expect(res.content?.games).toEqual(['CS2', 'Valorant']);
+    expect(res.content?.booking).toEqual({
+      url: 'tel:+48515588475',
+      title: { pl: 'Zarezerwuj', en: 'Book now' },
+    });
+
+    expect(store.get().hours?.fri).toBe('12:00-07:00');
+    expect(calls).toHaveLength(2);
+    for (const c of calls) {
+      expect(c.init.cache).toBe('no-store');
+      const headers = c.init.headers as Record<string, string>;
+      expect(headers.Authorization).toBeUndefined();
+    }
+
+    expect(statuses[0].busy).toBe(true);
+    expect(statuses.at(-1)?.busy).toBe(false);
+    expect(statuses.at(-1)?.remoteUpdatedAt).toBe(1700000001234);
+    expect(statuses.at(-1)?.lastPullAt).toBeTruthy();
+    expect(statuses.at(-1)?.lastError).toBeNull();
+  });
+
+  it('pull() handles empty remote { updatedAt: 0 } cleanly without losing defaults', async () => {
+    const store = new SiteContentStore(tmp);
+    const publisher = new SiteContentPublisher({
+      getSiteSettings: () => makeSite(),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      fetchImpl: async (input) => {
+        if (String(input).endsWith('/content.default.json')) {
+          return new Response(JSON.stringify({ schemaVersion: 1, games: ['CS2', 'Dota 2'] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ schemaVersion: 1, updatedAt: 0 }), { status: 200 });
+      },
+    });
+
+    const res = await publisher.pull();
+    expect(res.ok).toBe(true);
+    expect(res.updatedAt).toBe(0);
+    expect(res.hasDefaults).toBe(true);
+    expect(res.hasRemote).toBe(true);
+    expect(res.content?.games).toEqual(['CS2', 'Dota 2']);
+    expect(publisher.status().remoteUpdatedAt).toBe(0);
+  });
+
+  it('publish() sends Bearer token and note, enforces 64 KB limit, and triggers onPublish', async () => {
+    const store = new SiteContentStore(tmp);
+    store.save({ ...defaultSiteContent(), games: ['CS2'] });
+    const audited: Array<{ ok: boolean; note: string }> = [];
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+
+    const publisher = new SiteContentPublisher({
+      getSiteSettings: () => makeSite(),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      ...baselined,
+      onPublish: (r, note) => audited.push({ ok: r.ok, note }),
+      fetchImpl: async (input, init) => {
+        calls.push({ url: String(input), init: init ?? {} });
+        return new Response(JSON.stringify({ ok: true, updatedAt: 1700000009999, bytes: 120 }), { status: 200 });
+      },
+    });
+
+    const res = await publisher.publish('  Updated   games\x07  ');
+    expect(res.ok).toBe(true);
+    expect(res.url).toBe('https://club.vade.gg/api/site-content');
+    expect(res.updatedAt).toBe(1700000009999);
+    expect(res.bytes).toBe(120);
+    expect(calls).toHaveLength(1);
+
+    const headers = calls[0].init.headers as Record<string, string>;
+    expect(headers.Authorization).toBe('Bearer TEST-admin-token');
+    expect(headers['Content-Type']).toBe('application/json');
+    const sent = JSON.parse(String(calls[0].init.body)) as Record<string, unknown>;
+    expect(sent.note).toBe('Updated   games');
+    expect(sent.games).toEqual(['CS2']);
+
+    expect(audited).toEqual([{ ok: true, note: 'Updated   games' }]);
+    expect(publisher.status().lastPublishAt).toBeTruthy();
+    expect(publisher.status().remoteUpdatedAt).toBe(1700000009999);
+
+    // Oversized content is rejected before calling fetch
+    const hugeContent: SiteContent = {
+      ...defaultSiteContent(),
+      faq: Array.from({ length: 30 }, (_, i) => ({
+        q: `Question ${i}`,
+        a: { pl: 'P'.repeat(800), en: 'E'.repeat(800), uk: 'U'.repeat(800) },
+      })),
+    };
+    let fetchCalledForHuge = false;
+    const hugePublisher = new SiteContentPublisher({
+      getSiteSettings: () => makeSite(),
+      getContent: () => hugeContent,
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      ...baselined,
+      fetchImpl: async () => {
+        fetchCalledForHuge = true;
+        return new Response('{}', { status: 200 });
+      },
+    });
+    const overRes = await hugePublisher.publish();
+    expect(overRes.ok).toBe(false);
+    expect(overRes.bytes).toBeGreaterThan(MAX_SITE_CONTENT_BYTES);
+    expect(fetchCalledForHuge).toBe(false);
+    expect(hugePublisher.status().busy).toBe(false);
+  });
+
+  it('listVersions() and rollback(id) handle success, onRollback, and transient GET failure', async () => {
+    const store = new SiteContentStore(tmp);
+    store.save({ ...defaultSiteContent(), games: ['OldGame'] });
+    const rollbacks: Array<{ ok: boolean; id: number }> = [];
+    let failGet = false;
+
+    const publisher = new SiteContentPublisher({
+      getSiteSettings: () => makeSite(),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      onRollback: (r, id) => rollbacks.push({ ok: r.ok, id }),
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        if (url.endsWith('/api/site-content/versions')) {
+          expect(headers.Authorization).toBe('Bearer TEST-admin-token');
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              versions: [{ id: 7, createdAt: 1700000005000, note: 'before edit', bytes: 512 }],
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/site-content/rollback')) {
+          expect(headers.Authorization).toBe('Bearer TEST-admin-token');
+          expect(JSON.parse(String(init?.body))).toEqual({ id: 7 });
+          return new Response(
+            JSON.stringify({ ok: true, rolledBackTo: 7, updatedAt: 1700000007777, bytes: 512 }),
+            { status: 200 },
+          );
+        }
+        if (failGet) {
+          throw new Error('temporary network outage');
+        }
+        if (url.endsWith('/content.default.json')) {
+          return new Response(JSON.stringify({ schemaVersion: 1, games: ['DefaultGame'] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ schemaVersion: 1, updatedAt: 1700000007777, games: ['RestoredGame'] }), {
+          status: 200,
+        });
+      },
+    });
+
+    const versionsRes = await publisher.listVersions();
+    expect(versionsRes.ok).toBe(true);
+    expect(versionsRes.versions).toEqual([{ id: 7, createdAt: 1700000005000, note: 'before edit', bytes: 512 }]);
+
+    const rbOk = await publisher.rollback(7);
+    expect(rbOk.ok).toBe(true);
+    expect(rbOk.rolledBackTo).toBe(7);
+    expect(rbOk.updatedAt).toBe(1700000007777);
+    expect(store.get().games).toEqual(['RestoredGame']);
+    expect(rollbacks).toEqual([{ ok: true, id: 7 }]);
+
+    // Even if subsequent GET fails, rollback stays ok: true and lastError stays null
+    failGet = true;
+    const rbResilient = await publisher.rollback(7);
+    expect(rbResilient.ok).toBe(true);
+    expect(publisher.status().lastError).toBeNull();
+    expect(publisher.status().busy).toBe(false);
+  });
+
+  it('handles missing URL, HTTP errors, network failures, and resets busy in finally', async () => {
+    const store = new SiteContentStore(tmp);
+    const noUrlPub = new SiteContentPublisher({
+      getSiteSettings: () => makeSite({ url: '' }),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+    });
+
+    expect((await noUrlPub.pull()).ok).toBe(false);
+    expect((await noUrlPub.publish()).ok).toBe(false);
+    expect((await noUrlPub.listVersions()).ok).toBe(false);
+    expect((await noUrlPub.rollback(1)).ok).toBe(false);
+    expect(noUrlPub.status().busy).toBe(false);
+
+    const errPub = new SiteContentPublisher({
+      getSiteSettings: () => makeSite(),
+      getContent: () => store.get(),
+      saveContent: () => {
+        throw new Error('disk full');
+      },
+      userAgent: 'VadeLauncher/0.6.0',
+      ...baselined,
+      fetchImpl: async () => new Response(JSON.stringify({ ok: false, message: 'Forbidden' }), { status: 403 }),
+    });
+
+    const pullFail = await errPub.pull();
+    expect(pullFail.ok).toBe(false);
+    expect(pullFail.error).toContain('403');
+    expect(errPub.status().busy).toBe(false);
+
+    const pubFail = await errPub.publish();
+    expect(pubFail.ok).toBe(false);
+    expect(pubFail.error).toBe('Forbidden');
+    expect(errPub.status().busy).toBe(false);
+
+    const rbBadId = await errPub.rollback(0);
+    expect(rbBadId.ok).toBe(false);
+    expect(errPub.status().busy).toBe(false);
+  });
+
+  it('preserves store on partial pull() failure, rejects non-object proxy responses, and serializes concurrent calls', async () => {
+    const store = new SiteContentStore(tmp);
+    store.save({ ...defaultSiteContent(), games: ['PreservedGame'] });
+
+    // 1. Partial failure: content.default.json returns 200, /api/site-content returns 500 -> store NOT overwritten
+    const partialPub = new SiteContentPublisher({
+      getSiteSettings: () => makeSite(),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      fetchImpl: async (input) => {
+        if (String(input).endsWith('/content.default.json')) {
+          return new Response(JSON.stringify({ schemaVersion: 1, games: ['DefaultOnly'] }), { status: 200 });
+        }
+        return new Response('Internal Error', { status: 500 });
+      },
+    });
+    const partialRes = await partialPub.pull();
+    expect(partialRes.ok).toBe(false);
+    expect(partialRes.error).toContain('500');
+    expect(store.get().games).toEqual(['PreservedGame']);
+    expect(partialPub.status().lastError).toContain('500');
+
+    // 2. Non-object JSON response (e.g., proxy returning 200 []) fails cleanly on publish and rollback
+    const proxyPub = new SiteContentPublisher({
+      getSiteSettings: () => makeSite(),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      ...baselined,
+      fetchImpl: async () => new Response('[]', { status: 200 }),
+    });
+    const badPubRes = await proxyPub.publish();
+    expect(badPubRes.ok).toBe(false);
+    expect(badPubRes.error).toBe('Некоректна відповідь сайту');
+    const badRbRes = await proxyPub.rollback(1);
+    expect(badRbRes.ok).toBe(false);
+    expect(badRbRes.error).toBe('Некоректна відповідь сайту');
+
+    // 3. Serialization + note pushing payload just over 64 KB + TimeoutError message
+    const seqOrder: string[] = [];
+    const seqPub = new SiteContentPublisher({
+      getSiteSettings: () => makeSite(),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      timeoutMs: 2_000,
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.endsWith('/content.default.json')) {
+          await new Promise((r) => setTimeout(r, 20));
+          seqOrder.push('pull:default');
+          return new Response(JSON.stringify({ schemaVersion: 1, games: ['A'] }), { status: 200 });
+        }
+        if (url.endsWith('/api/site-content')) {
+          seqOrder.push('api');
+          return new Response(JSON.stringify({ ok: true, schemaVersion: 1, updatedAt: 100 }), { status: 200 });
+        }
+        seqOrder.push('versions');
+        return new Response(JSON.stringify({ ok: true, versions: [] }), { status: 200 });
+      },
+    });
+    const [rPull, rPublish, rVersions] = await Promise.all([
+      seqPub.pull(),
+      seqPub.publish('ok'),
+      seqPub.listVersions(),
+    ]);
+    expect(rPull.ok).toBe(true);
+    expect(rPublish.ok).toBe(true);
+    expect(rVersions.ok).toBe(true);
+    expect(seqPub.status().busy).toBe(false);
+    expect(seqOrder.indexOf('pull:default')).toBeLessThan(seqOrder.indexOf('versions'));
+
+    // TimeoutError formatting
+    const timeoutPub = new SiteContentPublisher({
+      getSiteSettings: () => makeSite(),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      ...baselined,
+      timeoutMs: 3_000,
+      fetchImpl: async () => {
+        const err = new Error('Timed out');
+        err.name = 'TimeoutError';
+        throw err;
+      },
+    });
+    const toRes = await timeoutPub.publish();
+    expect(toRes.ok).toBe(false);
+    expect(toRes.error).toContain('3 с');
+  });
+
+  it('enforces the Owner role in the real IPC handlers (save, pull, publish, versions, rollback)', async () => {
+    const role = new RoleController({
+      isPinEnabled: () => true,
+      verifyPin: (p) => p === '1234',
+      getSessionMin: () => 20,
+    });
+    const store = new SiteContentStore(tmp);
+    const audit: Array<{ action: string; details?: string }> = [];
+    let fetches = 0;
+    const publisher = new SiteContentPublisher({
+      getSiteSettings: () => makeSite(),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      ...baselined,
+      onPublish: (r, note) => audit.push({ action: 'site.content_publish', details: siteContentAuditDetails(r, note) }),
+      onRollback: (r, id) => audit.push({ action: 'site.content_rollback', details: siteContentAuditDetails(r, `v${id}`) }),
+      fetchImpl: async (input) => {
+        fetches += 1;
+        const url = String(input);
+        if (url.endsWith('/api/site-content/versions')) return new Response(JSON.stringify({ ok: true, versions: [] }), { status: 200 });
+        if (url.endsWith('/api/site-content/rollback')) return new Response(JSON.stringify({ ok: true, rolledBackTo: 3 }), { status: 200 });
+        if (url.endsWith('/api/site-content')) return new Response(JSON.stringify({ ok: true, schemaVersion: 1, updatedAt: 5 }), { status: 200 });
+        return new Response(JSON.stringify({ schemaVersion: 1, games: ['CS2'] }), { status: 200 });
+      },
+    });
+    const handlers = createSiteContentIpcHandlers({
+      requireOwner: (feature) => role.requireOwner(feature),
+      recordAudit: (action, _targets, details) => audit.push({ action, details }),
+      store,
+      publisher,
+    });
+    const content = { ...defaultSiteContent(), games: ['Dota 2'] };
+    const writes: Array<[string, unknown[]]> = [
+      [IPC.siteContentSave, [content]],
+      [IPC.siteContentPull, []],
+      [IPC.siteContentPublish, ['note']],
+      [IPC.siteContentVersions, []],
+      [IPC.siteContentRollback, [3]],
+    ];
+
+    // Operator: every write handler throws before touching the store or the network
+    for (const [channel, args] of writes) {
+      expect(() => handlers[channel](...args), channel).toThrow();
+    }
+    expect(fetches).toBe(0);
+    expect(store.hasLocalFile()).toBe(false);
+    expect(audit).toEqual([]);
+    // Reading the status stays available to operators
+    expect((handlers[IPC.siteContentStatus]() as SiteContentStatus).busy).toBe(false);
+
+    // Owner: the same handlers run and are audited
+    expect(role.unlock('1234').ok).toBe(true);
+    for (const [channel, args] of writes) {
+      const res = (await handlers[channel](...args)) as { ok?: boolean };
+      if (channel !== IPC.siteContentSave) expect(res.ok, channel).toBe(true);
+    }
+    expect(audit.map((e) => e.action)).toEqual(['site.content_save', 'site.content_publish', 'site.content_rollback']);
+    expect(audit[1].details).toBe('ok note');
+    expect(audit[2].details).toBe('ok v3');
+  });
+
+  it('a fresh store refuses to publish with needs_pull until a successful pull (persisted baselinePulledAt)', async () => {
+    const store = new SiteContentStore(tmp);
+    const published: SiteContentPublishResult[] = [];
+    let posts = 0;
+    let pullOk = false;
+    const make = (s: SiteContentStore) =>
+      new SiteContentPublisher({
+        getSiteSettings: () => makeSite(),
+        getContent: () => s.get(),
+        saveContent: (c) => s.save(c),
+        userAgent: 'VadeLauncher/0.6.0',
+        getBaselinePulledAt: () => s.getBaselinePulledAt(),
+        setBaselinePulledAt: (iso) => s.setBaselinePulledAt(iso),
+        onPublish: (r) => published.push(r),
+        fetchImpl: async (input, init) => {
+          if (init?.method === 'POST') {
+            posts += 1;
+            return new Response(JSON.stringify({ ok: true, updatedAt: 9 }), { status: 200 });
+          }
+          if (!pullOk) return new Response('down', { status: 503 });
+          if (String(input).endsWith('/content.default.json')) {
+            return new Response(JSON.stringify({ schemaVersion: 1, games: ['CS2'], faq: [{ q: 'Q?', a: 'A' }] }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ schemaVersion: 1, updatedAt: 7, booking: { url: 'https://vade.pl/book' } }), { status: 200 });
+        },
+      });
+    const publisher = make(store);
+
+    expect(store.getBaselinePulledAt()).toBeNull();
+    expect(publisher.status().baselinePulledAt).toBeNull();
+    const refused = await publisher.publish('first');
+    expect(refused).toMatchObject({ ok: false, code: 'needs_pull' });
+    expect(posts).toBe(0);
+    expect(published.map((r) => r.code)).toEqual(['needs_pull']);
+    expect(siteContentAuditDetails(refused, 'first')).toBe('fail code=needs_pull first');
+
+    // A failed pull does not unlock publishing
+    expect((await publisher.pull()).ok).toBe(false);
+    expect((await publisher.publish()).code).toBe('needs_pull');
+    expect(posts).toBe(0);
+
+    pullOk = true;
+    const pulled = await publisher.pull();
+    expect(pulled.ok).toBe(true);
+    const baseline = store.getBaselinePulledAt();
+    expect(baseline).toBeTruthy();
+    expect(publisher.status().baselinePulledAt).toBe(baseline);
+    expect(store.get().faq).toHaveLength(1);
+
+    const ok = await publisher.publish('second');
+    expect(ok.ok).toBe(true);
+    expect(posts).toBe(1);
+
+    // Persisted: a new store/publisher (app restart) can publish without pulling again; the first time stays
+    const reopened = new SiteContentStore(tmp);
+    expect(reopened.getBaselinePulledAt()).toBe(baseline);
+    reopened.setBaselinePulledAt('2030-01-01T00:00:00.000Z');
+    expect(reopened.getBaselinePulledAt()).toBe(baseline);
+    expect((await make(reopened).publish()).ok).toBe(true);
+  });
+
+  it('opening the tab pulls the live content when site_content.json is missing, and only then', async () => {
+    const store = new SiteContentStore(tmp);
+    const urls: string[] = [];
+    const publisher = new SiteContentPublisher({
+      getSiteSettings: () => makeSite(),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      getBaselinePulledAt: () => store.getBaselinePulledAt(),
+      setBaselinePulledAt: (iso) => store.setBaselinePulledAt(iso),
+      fetchImpl: async (input) => {
+        urls.push(String(input));
+        if (String(input).endsWith('/content.default.json')) {
+          return new Response(JSON.stringify({ schemaVersion: 1, games: ['LiveGame'] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ schemaVersion: 1, updatedAt: 3 }), { status: 200 });
+      },
+    });
+    const role = new RoleController({ isPinEnabled: () => true, verifyPin: () => false, getSessionMin: () => 20 });
+    const handlers = createSiteContentIpcHandlers({
+      requireOwner: (feature) => role.requireOwner(feature),
+      recordAudit: () => undefined,
+      store,
+      publisher,
+    });
+
+    const first = (await handlers[IPC.siteContentGet]()) as SiteContent;
+    expect(first.games).toEqual(['LiveGame']);
+    expect(urls).toHaveLength(2);
+    expect(store.hasLocalFile()).toBe(true);
+    expect(store.getBaselinePulledAt()).toBeTruthy();
+
+    await handlers[IPC.siteContentGet]();
+    expect(urls).toHaveLength(2);
+  });
+
+  it('audits publish and rollback failures with their error code', async () => {
+    const store = new SiteContentStore(tmp);
+    const details: string[] = [];
+    const publisher = new SiteContentPublisher({
+      getSiteSettings: () => makeSite(),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      ...baselined,
+      onPublish: (r: SiteContentPublishResult, note) => details.push(siteContentAuditDetails(r, note)),
+      onRollback: (r: SiteContentRollbackResult, id) => details.push(siteContentAuditDetails(r, `v${id}`)),
+      fetchImpl: async (input) => {
+        if (String(input).endsWith('/rollback')) {
+          const err = new Error('Timed out');
+          err.name = 'TimeoutError';
+          throw err;
+        }
+        return new Response(JSON.stringify({ ok: false, error: 'unauthorized' }), { status: 401 });
+      },
+    });
+    expect((await publisher.publish('n')).code).toBe('http_401');
+    expect((await publisher.rollback(4)).code).toBe('timeout');
+    expect((await publisher.rollback(0)).code).toBe('invalid_id');
+    const noUrl = new SiteContentPublisher({
+      getSiteSettings: () => makeSite({ url: '' }),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      ...baselined,
+      onPublish: (r, note) => details.push(siteContentAuditDetails(r, note)),
+    });
+    await noUrl.publish();
+    expect(details).toEqual(['fail code=http_401 n', 'fail code=timeout v4', 'fail code=invalid_id v0', 'fail code=no_site_url']);
+  });
+});
+
+describe('Backup integration with site_content.json', () => {
+  function makeBackupStore(dir: string): BackupStoreLike & { siteContentReloads: number } {
+    const admin = new AdminStore(dir);
+    const s = structuredClone(admin.settings);
+    s.security.clubKey = 'club-secret-key-0123456789abcdef';
+    admin.settings = s;
+    fs.writeFileSync(admin.settingsFile, JSON.stringify(s, null, 2));
+    admin.pcs = [{ id: 1, ip: '192.0.2.101', mac: '02:00:00:00:00:01', zone: 'Regular' }];
+    fs.writeFileSync(admin.pcsFile, JSON.stringify(admin.pcs, null, 2));
+    admin.saveMapLayout(defaultMapLayout());
+
+    return {
+      dir: admin.dir,
+      settings: admin.settings,
+      pcs: admin.pcs,
+      mapLayout: admin.mapLayout,
+      settingsFile: admin.settingsFile,
+      pcsFile: admin.pcsFile,
+      mapFile: admin.mapFile,
+      siteContentReloads: 0,
+      reloadFromDisk() {
+        const r = new AdminStore(this.dir);
+        this.settings = r.settings;
+        this.pcs = r.pcs;
+        this.mapLayout = r.mapLayout;
+      },
+      siteContentReloadFromDisk() {
+        this.siteContentReloads++;
+      },
+    };
+  }
+
+  it('packs, validates, restores site_content.json and calls siteContentReloadFromDisk()', async () => {
+    const srcDir = path.join(tmp, 'src');
+    const dstDir = path.join(tmp, 'dst');
+    const srcStore = makeBackupStore(srcDir);
+    const srcContent = new SiteContentStore(srcDir);
+    srcContent.save({
+      ...defaultSiteContent(),
+      games: ['CS2', 'Fortnite'],
+      booking: { url: 'https://vade.club/book', title: 'Book now' },
+    });
+
+    const zipPath = path.join(tmp, 'with-site-content.zip');
+    await writeBackupZip(zipPath, srcStore, '0.6.0');
+    const entries = await readZipFile(zipPath);
+    expect(entries.has('site_content.json')).toBe(true);
+    const manifest = JSON.parse(entries.get('manifest.json')!.toString('utf8')) as { files: string[] };
+    expect(manifest.files).toContain('site_content.json');
+
+    const dstStore = makeBackupStore(dstDir);
+    const dstContent = new SiteContentStore(dstDir);
+    dstContent.save({ ...defaultSiteContent(), games: ['OldGame'] });
+
+    const res = await validateAndImportBackupZip(zipPath, dstStore);
+    expect(dstStore.siteContentReloads).toBe(1);
+    const restored = JSON.parse(fs.readFileSync(path.join(dstDir, 'site_content.json'), 'utf8')) as SiteContent;
+    expect(restored.games).toEqual(['CS2', 'Fortnite']);
+    expect(restored.booking?.url).toBe('https://vade.club/book');
+
+    // Pre-import safety copy has old site_content.json
+    const preContent = JSON.parse(fs.readFileSync(path.join(res.preBackupDir, 'site_content.json'), 'utf8')) as SiteContent;
+    expect(preContent.games).toEqual(['OldGame']);
+  });
+
+  it('rejects invalid site_content.json inside backup ZIP without modifying disk', async () => {
+    const dstDir = path.join(tmp, 'bad-dst');
+    const dstStore = makeBackupStore(dstDir);
+    const dstContent = new SiteContentStore(dstDir);
+    dstContent.save({ ...defaultSiteContent(), games: ['KeepMe'] });
+    const beforeRaw = fs.readFileSync(dstContent.contentFile, 'utf8');
+
+    const baseEntries = buildBackupEntries(dstStore, '0.6.0').filter((e) => e.name !== 'site_content.json');
+    const badZip = path.join(tmp, 'bad-site-content.zip');
+    await writeZipFile(badZip, [
+      ...baseEntries,
+      { name: 'site_content.json', data: JSON.stringify({ schemaVersion: 99 }) },
+    ]);
+
+    await expect(validateAndImportBackupZip(badZip, dstStore)).rejects.toThrow(/site_content\.json/);
+    expect(dstStore.siteContentReloads).toBe(0);
+    expect(fs.readFileSync(dstContent.contentFile, 'utf8')).toBe(beforeRaw);
+  });
+
+  it('rejects oversized (>64 KB) site_content.json in backup ZIP and preserves existing file on legacy ZIP without site_content.json', async () => {
+    const dstDir = path.join(tmp, 'legacy-dst');
+    const dstStore = makeBackupStore(dstDir);
+    const dstContent = new SiteContentStore(dstDir);
+    dstContent.save({ ...defaultSiteContent(), games: ['KeepExistingContent'] });
+
+    const baseEntries = buildBackupEntries(dstStore, '0.6.0').filter((e) => e.name !== 'site_content.json');
+
+    // Oversized valid-structure site_content.json (> 64 KB) must fail backup validation
+    const hugeContent: SiteContent = {
+      ...defaultSiteContent(),
+      faq: Array.from({ length: 30 }, (_, i) => ({
+        q: `Question ${i}`,
+        a: { pl: 'P'.repeat(1000), en: 'E'.repeat(1000), uk: 'U'.repeat(1000) },
+      })),
+    };
+    const hugeZip = path.join(tmp, 'huge-site-content.zip');
+    await writeZipFile(hugeZip, [...baseEntries, { name: 'site_content.json', data: JSON.stringify(hugeContent) }]);
+    await expect(validateAndImportBackupZip(hugeZip, dstStore)).rejects.toThrow(/64 КБ/);
+
+    // Legacy backup ZIP without site_content.json restores cleanly and keeps existing site_content.json
+    const legacyZip = path.join(tmp, 'legacy-no-site-content.zip');
+    await writeZipFile(legacyZip, baseEntries);
+    await validateAndImportBackupZip(legacyZip, dstStore);
+    const kept = JSON.parse(fs.readFileSync(dstContent.contentFile, 'utf8')) as SiteContent;
+    expect(kept.games).toEqual(['KeepExistingContent']);
+  });
+});

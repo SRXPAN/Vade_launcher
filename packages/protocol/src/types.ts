@@ -318,6 +318,9 @@ export type AuditAction =
   | 'tv.publish'
   | 'tv.server_toggle'
   | 'tv.server_restart'
+  | 'site.content_save'
+  | 'site.content_publish'
+  | 'site.content_rollback'
   | (string & {});
 
 export interface AuditEntry {

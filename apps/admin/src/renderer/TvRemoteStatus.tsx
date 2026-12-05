@@ -4,6 +4,7 @@ import type { TvPublishStatus, TvRemoteSyncState } from '../shared/api';
 import { api, errorText } from './api';
 import { fmtDateTime } from './format';
 import { useI18n, type I18nKey } from './i18n';
+import { tvPublishErrorText } from './tvText';
 import { useToast } from './ui';
 
 const REMOTE_BADGE: Record<TvRemoteSyncState, { cls: string; key: I18nKey }> = {
@@ -123,9 +124,9 @@ export function TvRemoteStatusBox({ publishStatus, hasEndpoint, checking, onChec
         </button>
       </div>
 
-      {state === 'unreachable' && remote?.error && (
+      {state === 'unreachable' && remote?.errorCode && (
         <div className="s-error" style={{ fontSize: 12 }}>
-          {remote.error}
+          {tvPublishErrorText(t, remote)}
         </div>
       )}
 

@@ -1,7 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { BrowserWindow, ipcMain, Menu, nativeTheme, shell, Tray } from 'electron';
-import { deriveTvConfigUrl, sanitizeMapLayout, type AppSettings, type AuditAction, type DiagNotifyArgs, type PcRecord, type RestartLauncherApp, type ThemeMode, type TvDisplayConfig } from '@vade/protocol';
+import {
+  deriveTvConfigUrl,
+  sanitizeMapLayout,
+  type AppSettings,
+  type AuditAction,
+  type DiagNotifyArgs,
+  type PcRecord,
+  type RestartLauncherApp,
+  type ThemeMode,
+  type TvDisplayConfig,
+} from '@vade/protocol';
 import { app, dialog } from 'electron';
 import { requiresOwnerForAction, RoleController } from '../shared/access';
 import {
@@ -28,6 +38,9 @@ import { MaintenanceQueue } from './maintenanceQueue';
 import { localIpv4, scanNetwork } from './scanner';
 import { MapPublisher, mapPublishAuditDetails } from './mapPublisher';
 import { WolScheduler } from './scheduler';
+import { registerSiteContentIpc, createSiteContentIpcHandlers } from './siteContentIpc';
+import { SiteContentPublisher, siteContentAuditDetails } from './siteContentPublisher';
+import { SiteContentStore } from './siteContentStore';
 import { SitePublisher } from './sitePublisher';
 import { AdminStore } from './store';
 import { TvPublisher } from './tvPublisher';
@@ -108,6 +121,7 @@ function start(): void {
     audit.record({ role: st.role, operatorName: st.operatorName, action, targets, details });
   };
   const tvStore = new TvStore(store.dir);
+  const siteContentStore = new SiteContentStore(store.dir);
   const hub = new AgentHub(store);
   const tvServer = new TvServer({
     getConfig: () => tvStore.getHydratedConfig(),
@@ -139,6 +153,7 @@ function start(): void {
       tvStore.reloadFromDisk();
       void tvServer.reconfigure();
     },
+    siteContentReloadFromDisk: () => siteContentStore.reloadFromDisk(),
   };
   const autoBackup = new AutoBackupScheduler(backupStore, app.getVersion(), (iso) => {
     store.setLastAutoBackupAt(iso);
@@ -179,11 +194,12 @@ function start(): void {
   const tvPublisher = new TvPublisher({
     getSiteSettings: () => store.settings.site,
     getHydratedConfig: () => tvStore.getHydratedConfig(),
+    getLocalMeta: () => ({ updatedAt: tvStore.getUpdatedAt(), autoPublish: tvStore.isAutoPublish() }),
     userAgent: `VadeLauncher/${app.getVersion()}`,
     onPublish: (res, source) => {
       const summary = res.ok
         ? `${source} · ${res.url ?? 'ok'}`
-        : `${source} · ${res.error ?? `HTTP ${res.status ?? 'error'}`}`;
+        : `${source} · ${res.errorCode ?? 'error'}${res.status ? ` ${res.status}` : ''}`;
       recordAudit('tv.publish', [], summary);
     },
   });
@@ -194,6 +210,17 @@ function start(): void {
     userAgent: `VadeLauncher/${app.getVersion()}`,
     // every attempt (auto and manual, success and failure) lands in the audit log
     onAttempt: (r) => recordAudit('map.publish', [], mapPublishAuditDetails(r)),
+  });
+  const siteContentPublisher = new SiteContentPublisher({
+    getSiteSettings: () => store.settings.site,
+    getContent: () => siteContentStore.get(),
+    saveContent: (content) => siteContentStore.save(content),
+    userAgent: `VadeLauncher/${app.getVersion()}`,
+    getBaselinePulledAt: () => siteContentStore.getBaselinePulledAt(),
+    setBaselinePulledAt: (iso) => siteContentStore.setBaselinePulledAt(iso),
+    // every attempt (success and failure, with its error code) lands in the audit log
+    onPublish: (res, note) => recordAudit('site.content_publish', [], siteContentAuditDetails(res, note)),
+    onRollback: (res, id) => recordAudit('site.content_rollback', [], siteContentAuditDetails(res, `v${id}`)),
   });
   const icon = appIcon(32);
 
@@ -216,6 +243,9 @@ function start(): void {
   });
   tvPublisher.on('status', (s) => win?.webContents.send(IPC.tvPublishUpdate, s));
   mapPublisher.on('status', (st) => win?.webContents.send(IPC.mapPublishUpdate, st));
+  siteContentPublisher.on('status', (s) => {
+    if (win && !win.isDestroyed()) win.webContents.send(IPC.siteContentStatusUpdate, s);
+  });
   queue.on('status', (s) => win?.webContents.send(IPC.queueUpdate, s));
   updater.on('status', (s) => win?.webContents.send(IPC.agentUpdateUpdate, s));
   deploy.on('status', (s) => win?.webContents.send(IPC.deployUpdate, s));
@@ -241,12 +271,7 @@ function start(): void {
     // Only site settings changes force a new request; other edits must not spend the daily budget.
     if (JSON.stringify(prev.site) !== JSON.stringify(saved.site)) {
       site.reconfigure();
-      if (!deriveTvConfigUrl(saved.site.url)) {
-        tvPublisher.cancelPending();
-        tvPublisher.resetRemote();
-      } else {
-        void tvPublisher.checkRemote();
-      }
+      tvPublisher.onSiteSettingsChanged(prev.site, saved.site);
     }
     if (prev.site.url !== saved.site.url || prev.site.token !== saved.site.token || prev.site.enabled !== saved.site.enabled) {
       mapPublisher.schedulePublish();
@@ -348,6 +373,15 @@ function start(): void {
     return mapPublisher.publish();
   });
   ipcMain.handle(IPC.mapPublishStatus, () => mapPublisher.status());
+  registerSiteContentIpc(
+    ipcMain,
+    createSiteContentIpcHandlers({
+      requireOwner: (feature) => role.requireOwner(feature),
+      recordAudit,
+      store: siteContentStore,
+      publisher: siteContentPublisher,
+    }),
+  );
   ipcMain.handle(IPC.mapExport, async (_e, layout: unknown) => {
     if (!win) return { ok: false };
     try {
@@ -566,7 +600,7 @@ function start(): void {
           tvPublisher.cancelPending();
           tvPublisher.resetRemote();
         } else {
-          if (tvStore.getHydratedConfig().autoPublish === false) {
+          if (!tvStore.isAutoPublish()) {
             tvPublisher.cancelPending();
           } else {
             tvPublisher.schedulePublish();
@@ -641,7 +675,8 @@ function start(): void {
   ipcMain.handle(IPC.tvOpenPreview, async () => {
     const st = tvServer.status();
     if (!st.running) {
-      return { ok: false, error: st.error || 'Локальний TV-сервер вимкнено або не запущений' };
+      // error is a code; the renderer shows the translated server status
+      return { ok: false, error: st.error ?? 'not_running' };
     }
     const url = st.urls[0] ?? `http://127.0.0.1:${st.port}/`;
     await shell.openExternal(url);

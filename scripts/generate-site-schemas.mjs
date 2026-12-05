@@ -42,15 +42,17 @@ async function bundleEntry(entryRelativePath) {
   return full;
 }
 
-/** Bundles site-safe TV and Map schema JS modules from `@vade/protocol`. */
+/** Bundles site-safe TV, Map, and Site Content schema JS modules from `@vade/protocol`. */
 export async function buildSiteSchemaOutputs() {
-  const [tvSchema, mapSchema] = await Promise.all([
+  const [tvSchema, mapSchema, siteContentSchema] = await Promise.all([
     bundleEntry('packages/protocol/src/site-tv-schema.entry.ts'),
     bundleEntry('packages/protocol/src/site-map-schema.entry.ts'),
+    bundleEntry('packages/protocol/src/site-content-schema.entry.ts'),
   ]);
   return {
     'tv-schema.js': tvSchema,
     'map-schema.js': mapSchema,
+    'site-content-schema.js': siteContentSchema,
   };
 }
 

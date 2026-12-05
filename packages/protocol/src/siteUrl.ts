@@ -6,10 +6,11 @@ export function deriveSiteEndpointUrl(siteStatusUrl: string, apiPath: string): s
     const u = new URL(raw);
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
     const normalized = apiPath.startsWith('/') ? apiPath : `/${apiPath}`;
-    if (/\/api\/[^/]*$/i.test(u.pathname)) {
-      u.pathname = u.pathname.replace(/\/api\/[^/]*$/i, normalized);
+    const trimmedPath = u.pathname.replace(/\/+$/, '');
+    if (/\/api(?:\/.*)?$/i.test(trimmedPath)) {
+      u.pathname = trimmedPath.replace(/\/api(?:\/.*)?$/i, normalized);
     } else {
-      u.pathname = normalized;
+      u.pathname = trimmedPath ? `${trimmedPath}${normalized}` : normalized;
     }
     u.search = '';
     u.hash = '';

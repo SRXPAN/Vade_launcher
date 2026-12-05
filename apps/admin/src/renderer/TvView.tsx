@@ -38,10 +38,11 @@ import {
   type TvSlide,
   type TvSlideMode,
 } from '@vade/protocol';
-import type { TvServerLogEntry, TvServerStatus } from '../shared/api';
+import { TV_SERVER_MAX_LOGS, type TvServerLogEntry, type TvServerStatus } from '../shared/api';
 import { api, errorText } from './api';
 import { fmtDateTime } from './format';
 import { useI18n } from './i18n';
+import { tvLogLevelText, tvLogText, tvPublishErrorText, tvServerErrorText } from './tvText';
 import {
   buildWifiQrString,
   estimateDataUrlBytes,
@@ -407,7 +408,7 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
           if (res.ok) {
             toast('ok', tr('tv.publishOkToast'));
           } else {
-            toast('error', res.error ?? `HTTP ${res.status ?? 'error'}`);
+            toast('error', tvPublishErrorText(t, res));
           }
           void api.getTvPublishStatus().then(setPublishStatus).catch(() => undefined);
         } catch (e) {
@@ -434,7 +435,7 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
     void api
       .openTvPreview()
       .then((res) => {
-        if (!res.ok && res.error) toast('error', res.error);
+        if (!res.ok) toast('error', tvServerErrorText(t, serverStatus) ?? tr('tv.previewNotRunning'));
       })
       .catch((e) => toast('error', errorText(e)));
   };
@@ -449,7 +450,7 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
           if (st.running) {
             toast('ok', tr('tv.serverRestartOk'));
           } else if (st.error) {
-            toast('error', st.error);
+            toast('error', tvServerErrorText(t, st) ?? st.error);
           }
         } catch (e) {
           toast('error', errorText(e));
@@ -610,6 +611,7 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
   const serverRunning = Boolean(serverStatus?.running);
   const serverClients = serverStatus?.clients ?? 0;
   const serverUrls = serverStatus?.urls ?? [];
+  const serverErrorText = tvServerErrorText(t, serverStatus);
 
   return (
     <div className="page tv-page">
@@ -739,9 +741,9 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
             </div>
           </div>
 
-          {serverStatus?.error && (
+          {serverErrorText && (
             <div className="errors" style={{ marginTop: 10, marginBottom: 0 }}>
-              {serverStatus.error}
+              {serverErrorText}
             </div>
           )}
 
@@ -817,7 +819,7 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
             <div className="tv-server-logs-head">
               <label>{tr('tv.serverLogsTitle')}</label>
               <span className="dim" style={{ fontSize: 11.5 }}>
-                {orderedServerLogs.length} / 200
+                {orderedServerLogs.length} / {TV_SERVER_MAX_LOGS}
               </span>
             </div>
             {orderedServerLogs.length > 0 ? (
@@ -825,8 +827,8 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
                 {orderedServerLogs.map((entry) => (
                   <div key={entry.id} className="tv-server-log-row">
                     <span className="tv-server-log-ts">{fmtLogTime(entry.ts, locale)}</span>
-                    <span className={`tv-server-log-lvl lv-${entry.level}`}>{entry.level}</span>
-                    <span className="tv-server-log-msg">{entry.message}</span>
+                    <span className={`tv-server-log-lvl lv-${entry.level}`}>{tvLogLevelText(t, entry.level)}</span>
+                    <span className="tv-server-log-msg">{tvLogText(t, entry)}</span>
                   </div>
                 ))}
               </div>
@@ -956,7 +958,7 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
                     : tr('tv.publishOkStatus', {
                         time: lastPubAt ? fmtDateTime(lastPubAt, locale, tr('common.todayTime')) : '—',
                       })
-                  : tr('tv.publishFailStatus', { error: lastPub.error ?? `HTTP ${lastPub.status ?? ''}` })}
+                  : tr('tv.publishFailStatus', { error: tvPublishErrorText(t, lastPub) })}
               </span>
             ) : (
               <span className="dim">{tr('tv.neverPublished')}</span>

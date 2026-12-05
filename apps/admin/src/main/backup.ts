@@ -4,7 +4,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { dialog, shell, type BrowserWindow } from 'electron';
-import { defaultTvConfig, sanitizeMapLayout, sanitizeTvConfig, type AppSettings, type MapLayout, type PcRecord } from '@vade/protocol';
+import {
+  defaultTvConfig,
+  MAX_SITE_CONTENT_BYTES,
+  sanitizeMapLayout,
+  sanitizeSiteContent,
+  sanitizeTvConfig,
+  type AppSettings,
+  type MapLayout,
+  type PcRecord,
+} from '@vade/protocol';
 import type { BackupStatus } from '../shared/api';
 import { preprocessTvRefsForSanitize } from './tvStore';
 import { readZipFile, writeZipFile, type ZipEntry } from './zip';
@@ -19,6 +28,7 @@ export interface BackupStoreLike {
   mapFile: string;
   reloadFromDisk?: () => void;
   tvReloadFromDisk?: () => void;
+  siteContentReloadFromDisk?: () => void;
 }
 
 export interface BackupManifest {
@@ -154,6 +164,12 @@ export function buildBackupEntries(store: BackupStoreLike, appVersion: string, n
         });
       }
     }
+  }
+
+  const siteContentFile = path.join(store.dir, 'site_content.json');
+  if (fs.existsSync(siteContentFile)) {
+    packedFiles.push('site_content.json');
+    entries.push({ name: 'site_content.json', data: fs.readFileSync(siteContentFile), mtime: now });
   }
 
   const manifest: BackupManifest = {
@@ -294,12 +310,27 @@ export async function validateAndImportBackupZip(
     restoredTvConfigBuf = mapTvLocalUrlsToAssetRefs(rawTv);
   }
 
+  let restoredSiteContentBuf: Buffer | null = null;
+  if (entries.has('site_content.json')) {
+    const { value: rawSiteContent } = parseJsonEntry(entries, 'site_content.json');
+    const cleanSiteContent = sanitizeSiteContent(rawSiteContent);
+    if (!cleanSiteContent) {
+      throw new Error('Некоректний файл site_content.json у резервній копії');
+    }
+    const compactBytes = Buffer.byteLength(JSON.stringify(cleanSiteContent), 'utf8');
+    if (compactBytes > MAX_SITE_CONTENT_BYTES) {
+      throw new Error('Розмір site_content.json у резервній копії перевищує ліміт 64 КБ');
+    }
+    restoredSiteContentBuf = Buffer.from(JSON.stringify(cleanSiteContent, null, 2), 'utf8');
+  }
+
   // 5. All checks passed: snapshot current files before overwriting
   const tvConfigFile = path.join(store.dir, 'tv-config.json');
   const tvAssetsDir = path.join(store.dir, 'tv-assets');
+  const siteContentFile = path.join(store.dir, 'site_content.json');
   const preBackupDir = uniquePreBackupDir(store.dir, new Date());
   fs.mkdirSync(preBackupDir, { recursive: true });
-  for (const src of [store.settingsFile, store.pcsFile, store.mapFile, tvConfigFile]) {
+  for (const src of [store.settingsFile, store.pcsFile, store.mapFile, tvConfigFile, siteContentFile]) {
     if (fs.existsSync(src)) {
       fs.copyFileSync(src, path.join(preBackupDir, path.basename(src)));
     }
@@ -347,11 +378,18 @@ export async function validateAndImportBackupZip(
     }
   }
 
+  if (restoredSiteContentBuf !== null) {
+    writeAtomicWithBak(siteContentFile, restoredSiteContentBuf);
+  }
+
   if ('reloadFromDisk' in store && typeof store.reloadFromDisk === 'function') {
     store.reloadFromDisk();
   }
   if ('tvReloadFromDisk' in store && typeof store.tvReloadFromDisk === 'function') {
     store.tvReloadFromDisk();
+  }
+  if ('siteContentReloadFromDisk' in store && typeof store.siteContentReloadFromDisk === 'function') {
+    store.siteContentReloadFromDisk();
   }
 
   return { preBackupDir, manifest };
