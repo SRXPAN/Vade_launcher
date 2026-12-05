@@ -586,8 +586,9 @@ describe('Pure-TS ISO/IEC 18004 QR encoder', () => {
       { id: 'bar-2', name: 'Бар', sceneId: 'map_promo' },
     ]);
 
+    // Public payload: ids + scenes only, names never leave the LAN (review 12).
     const pub = toPublicTvConfig(clean);
-    expect(pub.screens).toEqual(clean.screens);
+    expect(pub.screens).toEqual(clean.screens.map(({ id, sceneId }) => ({ id, sceneId })));
 
     // Enforces TV_LIMITS.maxScreens cap
     const many = sanitizeTvConfig({

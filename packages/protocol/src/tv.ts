@@ -3,6 +3,7 @@ import { deriveSiteEndpointUrl } from './siteUrl';
 import { sanitizeTimestampIso } from './warsawTime';
 import type {
   PublicTvDisplayConfig,
+  PublicTvScreenConfig,
   TvDisplayConfig,
   TvLang,
   TvQrBgType,
@@ -407,7 +408,8 @@ export function sanitizePublicTvConfig(raw: unknown, fallbackUpdatedAt?: number)
     Array.isArray(src.qrCards) ? src.qrCards : [],
     { isValidImage: isSafePublicTvCardImageRef, publicOnly: true },
   );
-  const screens = sanitizeScreens(src.screens);
+  // Public payload: screen ids (the site's heartbeat allow-list) and scenes only — names stay in the LAN.
+  const screens: PublicTvScreenConfig[] = sanitizeScreens(src.screens).map(({ id, sceneId }) => ({ id, sceneId }));
 
   return {
     schemaVersion: TV_SCHEMA_VERSION,

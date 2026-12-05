@@ -173,6 +173,31 @@ describe('public status for the website', () => {
     expect(pub.qrCards.map((c) => c.id)).toEqual(['pub-card']);
   });
 
+  it('publishes TV screens as {id, sceneId} only — never their names (review 12)', () => {
+    const local = {
+      ...defaultTvConfig(),
+      screens: [
+        { id: 'lobby-1', name: 'Фойє біля каси Івана', sceneId: 'map_promo' },
+        { id: 'bar', name: 'Bar 192.0.2.10', sceneId: 'map_promo' },
+        { id: 'bad id!', name: 'x', sceneId: 'map_promo' },
+      ],
+    };
+    const pub = toPublicTvConfig(local);
+    // Screens ARE published: the site accepts heartbeats only for ids listed here.
+    expect(pub.screens).toEqual([
+      { id: 'lobby-1', sceneId: 'map_promo' },
+      { id: 'bar', sceneId: 'map_promo' },
+    ]);
+    const json = JSON.stringify(pub);
+    expect(json).not.toContain('Фойє');
+    expect(json).not.toContain('192.0.2.10');
+    expect(json).not.toMatch(/"name"/);
+
+    // The public sanitizer (also generated for the site) drops names from a raw payload too.
+    const raw = { ...pub, screens: [{ id: 'lobby-1', name: 'Secret name', sceneId: 'map_promo', ip: '192.0.2.5' }] };
+    expect(sanitizePublicTvConfig(raw).screens).toEqual([{ id: 'lobby-1', sceneId: 'map_promo' }]);
+  });
+
   it('strips IPs, MACs, PC names, and service notes from public map layout', () => {
     const res = toPublicMapLayout({
       version: 1,
@@ -507,6 +532,12 @@ describe('generated site schema bundles', () => {
       expect(siteTv.TV_LIMITS).toEqual(TV_LIMITS);
       expect(siteTv.TV_PUBLIC_MAX_BODY_BYTES).toBe(TV_PUBLIC_MAX_BODY_BYTES);
       expect(siteTv.defaultPublicTvConfig()).toEqual(defaultPublicTvConfig());
+      const withScreens = {
+        ...defaultPublicTvConfig(),
+        screens: [{ id: 'lobby-1', name: 'Secret name', sceneId: 'map_promo' }, { id: '../x' }],
+      };
+      expect(siteTv.sanitizePublicTvConfig(withScreens)).toEqual(sanitizePublicTvConfig(withScreens));
+      expect(siteTv.sanitizePublicTvConfig(withScreens).screens).toEqual([{ id: 'lobby-1', sceneId: 'map_promo' }]);
 
       const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
       const svg = 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=';

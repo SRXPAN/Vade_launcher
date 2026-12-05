@@ -770,4 +770,12 @@ export interface TvDisplayConfig {
   screens: TvScreenConfig[];
 }
 
-export type PublicTvDisplayConfig = Omit<TvDisplayConfig, 'localServerEnabled' | 'localServerPort' | 'autoPublish'>;
+/** A screen as published to the website: only the id (heartbeat allow-list) and its scene — never the name. */
+export interface PublicTvScreenConfig {
+  id: string;
+  sceneId: string;
+}
+
+export type PublicTvDisplayConfig = Omit<TvDisplayConfig, 'localServerEnabled' | 'localServerPort' | 'autoPublish' | 'screens'> & {
+  screens?: PublicTvScreenConfig[];
+};
