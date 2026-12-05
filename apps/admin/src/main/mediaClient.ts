@@ -15,6 +15,32 @@ import {
 import type { MediaDeleteResult, MediaListResult, MediaUploadResult } from '../shared/api';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
+/** A 404 for a /media/ key is remembered this long, so a dead URL does not hit the site on every kiosk request. */
+export const MEDIA_NEGATIVE_CACHE_MS = 5 * 60_000;
+
+/** Local copy of an R2 file, verified (signature + sha256 prefix = key) before it was written. */
+export interface CachedMediaFile {
+  filePath: string;
+  contentType: string;
+  size: number;
+}
+
+const CONTENT_TYPE_BY_EXT: Record<string, string> = {
+  webp: 'image/webp',
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+};
+
+/** The key is `<sha256 prefix>.<ext>`: the bytes must hash to that prefix and carry that format. */
+export function mediaBytesMatchKey(key: string, bytes: Uint8Array): boolean {
+  const m = /^([a-f0-9]{16,64}).([a-z0-9]+)$/.exec(key.toLowerCase());
+  if (!m) return false;
+  const sig = detectMediaSignature(bytes);
+  if (!sig || sig.ext !== m[2] || bytes.byteLength > sig.maxBytes) return false;
+  return crypto.createHash('sha256').update(bytes).digest('hex').startsWith(m[1]);
+}
 const INSECURE_URL_ERROR = 'Токен передається лише через https:// (http — тільки для localhost)';
 
 export interface MediaClientDeps {
@@ -58,6 +84,9 @@ export class MediaClient {
   readonly localBlobDir: string;
   private hashCache: Record<string, MediaItem> = {};
   private uploadInFlight = new Map<string, Promise<MediaUploadResult>>();
+  private resolveInFlight = new Map<string, Promise<CachedMediaFile | null>>();
+  /** key -> time until which a 404 from the site is trusted. */
+  private notFoundUntil = new Map<string, number>();
 
   constructor(private readonly d: MediaClientDeps) {
     fs.mkdirSync(d.dataDir, { recursive: true });
@@ -110,8 +139,8 @@ export class MediaClient {
     return this.hashCache[this.cacheKey(apiUrl, sha256.toLowerCase())]?.key ?? null;
   }
 
-  private persistLocalBlob(key: string, bytes: Buffer): void {
-    if (!MEDIA_KEY_RE.test(key)) return;
+  private persistLocalBlob(key: string, bytes: Uint8Array): void {
+    if (!MEDIA_KEY_RE.test(key) || !mediaBytesMatchKey(key, bytes)) return;
     try {
       fs.mkdirSync(this.localBlobDir, { recursive: true });
       const target = path.join(this.localBlobDir, key);
@@ -356,49 +385,99 @@ export class MediaClient {
     }
   }
 
-  /** Resolves `/media/<key>` bytes from local cache or fetches them once from the website R2 endpoint for LAN kiosks. */
-  async resolveCachedMedia(rawKey: string): Promise<{ bytes: Buffer; contentType: string } | null> {
+  /**
+   * LAN `/media/<key>` proxy for kiosks: serves the local verified copy, or downloads the file
+   * once from the website. The download is streamed with a 30 MB cap, must carry a known media
+   * signature matching the key's extension, and its sha256 must start with the key BEFORE it is
+   * written to disk. A 404 is remembered for 5 minutes.
+   */
+  async resolveCachedMedia(rawKey: string): Promise<CachedMediaFile | null> {
     const key = extractMediaKey(rawKey);
     if (!key) return null;
-
-    const ext = key.split('.').pop()?.toLowerCase() ?? '';
-    const contentType =
-      ext === 'webp'
-        ? 'image/webp'
-        : ext === 'jpg'
-          ? 'image/jpeg'
-          : ext === 'png'
-            ? 'image/png'
-            : ext === 'mp4'
-              ? 'video/mp4'
-              : ext === 'webm'
-                ? 'video/webm'
-                : 'application/octet-stream';
+    const ext = key.split('.').pop() ?? '';
+    const contentType = CONTENT_TYPE_BY_EXT[ext];
+    if (!contentType) return null;
 
     const localPath = path.join(this.localBlobDir, key);
-    if (fs.existsSync(localPath)) {
-      try {
-        return { bytes: fs.readFileSync(localPath), contentType };
-      } catch {
-        // fall through to fetch
-      }
+    try {
+      const st = fs.statSync(localPath);
+      if (st.isFile() && st.size > 0) return { filePath: localPath, contentType, size: st.size };
+    } catch {
+      // not cached yet
     }
 
+    const now = Date.now();
+    const until = this.notFoundUntil.get(key);
+    if (until !== undefined) {
+      if (until > now) return null;
+      this.notFoundUntil.delete(key);
+    }
+
+    const active = this.resolveInFlight.get(key);
+    if (active) return active;
+    const promise = this.downloadVerified(key, localPath, contentType).finally(() => {
+      this.resolveInFlight.delete(key);
+    });
+    this.resolveInFlight.set(key, promise);
+    return promise;
+  }
+
+  private async downloadVerified(key: string, localPath: string, contentType: string): Promise<CachedMediaFile | null> {
     const fileUrl = deriveMediaFileUrl(this.d.getSiteSettings().url, key);
     if (!fileUrl) return null;
 
+    let res: Response;
     try {
-      const res = await (this.d.fetchImpl ?? fetch)(fileUrl, {
+      res = await (this.d.fetchImpl ?? fetch)(fileUrl, {
         method: 'GET',
         signal: AbortSignal.timeout(this.d.timeoutMs ?? DEFAULT_TIMEOUT_MS),
       });
-      if (!res.ok) return null;
-      const bytes = Buffer.from(await res.arrayBuffer());
-      if (bytes.length === 0) return null;
-      this.persistLocalBlob(key, bytes);
-      return { bytes, contentType };
     } catch {
       return null;
     }
+    if (res.status === 404) {
+      this.notFoundUntil.set(key, Date.now() + MEDIA_NEGATIVE_CACHE_MS);
+      await res.body?.cancel().catch(() => undefined);
+      return null;
+    }
+    if (!res.ok || !res.body) {
+      await res.body?.cancel().catch(() => undefined);
+      return null;
+    }
+    const declared = Number(res.headers.get('content-length') ?? '');
+    if (Number.isFinite(declared) && declared > MEDIA_MAX_VIDEO_BYTES) {
+      await res.body.cancel().catch(() => undefined);
+      return null;
+    }
+
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MEDIA_MAX_VIDEO_BYTES) {
+          await reader.cancel().catch(() => undefined);
+          return null;
+        }
+        chunks.push(value);
+      }
+    } catch {
+      return null;
+    }
+    const bytes = Buffer.concat(chunks);
+    if (bytes.length === 0 || !mediaBytesMatchKey(key, bytes)) return null;
+
+    try {
+      fs.mkdirSync(this.localBlobDir, { recursive: true });
+      const tmp = `${localPath}.tmp-${process.pid}-${crypto.randomUUID()}`;
+      fs.writeFileSync(tmp, bytes);
+      fs.renameSync(tmp, localPath);
+    } catch {
+      return null;
+    }
+    return { filePath: localPath, contentType, size: bytes.length };
   }
 }

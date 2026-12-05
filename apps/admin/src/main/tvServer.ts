@@ -40,7 +40,8 @@ export interface TvServerDeps {
   getConfig: () => TvDisplayConfig;
   getServedConfig: () => TvDisplayConfig;
   resolveAsset: (name: string) => { filePath: string; contentType: string } | null;
-  resolveRemoteMedia?: (key: string) => Promise<{ bytes: Buffer; contentType: string } | null>;
+  /** Verified local copy of an R2 `/media/<key>` file (see MediaClient.resolveCachedMedia). */
+  resolveRemoteMedia?: (key: string) => Promise<{ filePath: string; contentType: string; size: number } | null>;
   getPcs: () => PcRecord[];
   getRuntime: (id: number) => PcRuntime | undefined;
   getMapLayout: () => MapLayout;
@@ -627,12 +628,7 @@ export class TvServer extends EventEmitter<{ status: [TvServerStatus]; logs: [Tv
             res.end('Not Found');
             return;
           }
-          res.writeHead(200, {
-            'Content-Type': media.contentType,
-            'Content-Length': String(media.bytes.length),
-            'Cache-Control': 'public, max-age=31536000, immutable',
-          });
-          res.end(req.method === 'HEAD' ? undefined : media.bytes);
+          sendMediaFile(req, res, media);
         })
         .catch(() => {
           if (res.writableEnded) return;
@@ -801,4 +797,61 @@ export function resolveKioskDistDir(override?: string): string | null {
     }
   }
   return null;
+}
+
+/**
+ * Parses a single `Range: bytes=a-b` header against `size`. Returns `null` for no/unsupported
+ * range (serve the whole file) and `'invalid'` for an unsatisfiable one (416).
+ */
+export function parseByteRange(header: string | undefined, size: number): { start: number; end: number } | null | 'invalid' {
+  if (!header) return null;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!m || (m[1] === '' && m[2] === '')) return null;
+  let start: number;
+  let end: number;
+  if (m[1] === '') {
+    const suffix = Number(m[2]);
+    if (suffix === 0) return 'invalid';
+    start = Math.max(0, size - suffix);
+    end = size - 1;
+  } else {
+    start = Number(m[1]);
+    end = m[2] === '' ? size - 1 : Math.min(Number(m[2]), size - 1);
+  }
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= size || start > end) return 'invalid';
+  return { start, end };
+}
+
+/** Streams a verified media file with `nosniff`, immutable caching and single-range (video seek) support. */
+function sendMediaFile(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  media: { filePath: string; contentType: string; size: number },
+): void {
+  const base = {
+    'Content-Type': media.contentType,
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    'Accept-Ranges': 'bytes',
+  };
+  const range = parseByteRange(typeof req.headers.range === 'string' ? req.headers.range : undefined, media.size);
+  if (range === 'invalid') {
+    res.writeHead(416, { ...base, 'Content-Range': `bytes */${media.size}` });
+    res.end();
+    return;
+  }
+  const start = range ? range.start : 0;
+  const end = range ? range.end : media.size - 1;
+  res.writeHead(range ? 206 : 200, {
+    ...base,
+    'Content-Length': String(end - start + 1),
+    ...(range ? { 'Content-Range': `bytes ${start}-${end}/${media.size}` } : {}),
+  });
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  const stream = fs.createReadStream(media.filePath, { start, end });
+  stream.on('error', () => res.destroy());
+  stream.pipe(res);
 }
