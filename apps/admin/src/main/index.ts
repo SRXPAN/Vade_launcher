@@ -26,7 +26,7 @@ import { AgentHub } from './hub';
 import { appIcon } from './icon';
 import { MaintenanceQueue } from './maintenanceQueue';
 import { localIpv4, scanNetwork } from './scanner';
-import { MapPublisher } from './mapPublisher';
+import { MapPublisher, mapPublishAuditDetails } from './mapPublisher';
 import { WolScheduler } from './scheduler';
 import { SitePublisher } from './sitePublisher';
 import { AdminStore } from './store';
@@ -184,7 +184,10 @@ function start(): void {
   const mapPublisher = new MapPublisher({
     getSiteSettings: () => store.settings.site,
     getMapLayout: () => store.mapLayout,
-    userAgent: `VadeAdmin/${app.getVersion()}`,
+    stateFile: path.join(store.dir, 'map-publish.json'),
+    userAgent: `VadeLauncher/${app.getVersion()}`,
+    // every attempt (auto and manual, success and failure) lands in the audit log
+    onAttempt: (r) => recordAudit('map.publish', [], mapPublishAuditDetails(r)),
   });
   const icon = appIcon(32);
 
@@ -226,6 +229,9 @@ function start(): void {
     discovery.reconfigure();
     // Only site settings changes force a new request; other edits must not spend the daily budget.
     if (JSON.stringify(prev.site) !== JSON.stringify(saved.site)) site.reconfigure();
+    if (prev.site.url !== saved.site.url || prev.site.token !== saved.site.token || prev.site.enabled !== saved.site.enabled) {
+      mapPublisher.schedulePublish();
+    }
     if (JSON.stringify(prev.backup) !== JSON.stringify(saved.backup)) autoBackup.reconfigure();
     if (prev.security.ownerSessionMin !== saved.security.ownerSessionMin) role.syncPinConfig();
     recordAudit('settings.save');
@@ -317,11 +323,10 @@ function start(): void {
     mapPublisher.schedulePublish();
     return saved;
   });
-  ipcMain.handle(IPC.mapPublish, async () => {
+  ipcMain.handle(IPC.mapPublish, () => {
     role.requireOwner('map.edit');
-    const res = await mapPublisher.publish();
-    if (res.ok) recordAudit('map.publish', [], res.url);
-    return res;
+    // audited by mapPublisher.onAttempt
+    return mapPublisher.publish();
   });
   ipcMain.handle(IPC.mapPublishStatus, () => mapPublisher.status());
   ipcMain.handle(IPC.mapExport, async (_e, layout: unknown) => {

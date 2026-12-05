@@ -23,7 +23,7 @@
 | --- | --- | --- | --- | --- |
 | 01 | Розвідка і чекліст | `готово` | `feat/01-recon`, launcher #1 | Код не змінювався, лише цей файл |
 | 02 | Wi-Fi лише в LAN | `готово` | `feat/02-wifi-lan-only`, launcher #2, site #5 | Wi-Fi-картки, картки «лише в залі» і `localServer*` не йдуть на сайт ні з лаунчера, ні через `GET` (включно зі старими записами в D1). Лишилось окремим завданням: `IPC.tvConfigGet` не вимагає ролі «Власник», тож оператор бачить `qrText` з паролем у лаунчері (лише локально) |
-| 03 | Одна карта залу | `готово` | `feat/03-map-publish`, launcher #3, site #6 | `MapLayout` і санітайзер у `@vade/protocol` (`64×64`, `500` ПК — Р4 закрито), `MapPublisher` (debounce 5 с), `/api/map-layout` (D1 `map_layout`, `Cache-Control: public, max-age=60`, ліміт 256 КБ) і `vade/club-map.js` із fallback на `SLOTS` |
+| 03 | Одна карта залу | `готово` | `feat/02-wifi-lan-only`: launcher #4, site #7 (03 + правки рецензії) | `MapLayout` і санітайзер у `@vade/protocol` (локально до `80×64`, на сайт — `64×64`, `500` ПК; ширша карта стискається або публікація відмовляє з `map_too_large`), `MapPublisher` (debounce 5 с, автоповтор, аудит кожної спроби), `/api/map-layout` (D1 `map_layout`, `max-age=60`, ліміт 256 КБ, лише геометрія й номери столів) і `vade/club-map.js` із fallback на `SLOTS` |
 | 04 | Автопублікація TV | `не почато` | — | Р9 |
 | 05 | Надійний TV-сервер | `не почато` | — | Р8 |
 | 06 | Один кіоск і одна схема | `не почато` | — | Р2, Р3. Обмеження `security/hardening`: CSP без `'unsafe-inline'` у `style-src`; `tests/web-security.test.mjs` забороняє inline `style=` у `tv.js` і посилання на cdnjs |
@@ -146,9 +146,7 @@
 
 ## Потрібно від власника
 
-1. **`security/hardening`** (перед злиттям site #5): гілку запушено, PR сайту 02 і 03 стоять на ній. Потрібна її PR у `main` і злиття першою. Під час злиття за `docs/HUMAN_ACTIONS.md` цієї гілки:
-   - додати в Cloudflare нові секрети;
-   - якщо `VADE_TOKEN` генерується заново — одразу вписати його в лаунчер («Інтеграція з сайтом» → токен).
+1. **`security/hardening`** злито в `main` сайту (#8). Перевірити в Cloudflare → Settings → Variables, що змінної `LEGACY_TOKENS` немає; заповнити заглушки `[NIP]`, `[EMAIL]` тощо у `vade/privacy.html` (4 мови).
 2. **GitHub CLI**: `winget install GitHub.cli`, потім `gh auth login` — або відкривати PR вручну за посиланням із звіту.
 3. **Після кожного завдання**: переглянути й змерджити PR, задеплоїти сайт.
 4. **02**, після деплою сайту:
@@ -158,14 +156,15 @@
    - телевізори в залі, що відкривають `/tv` із сайту, а не LAN-кіоск, картку Wi-Fi більше не покажуть.
 
    До деплою не натискати публікацію TV.
-5. **11**: створити R2-бакет і прив'язати його до проєкту Pages як `MEDIA`.
-6. **17**: доступ до SENET API, якщо він є.
-7. **18**: моделі телевізорів; чи є міні-ПК і USB-CEC адаптер.
-8. **19**: Telegram-бот (токен і chat id) або Discord-вебхук.
-9. **22**: сертифікат підпису коду або акаунт Azure Trusted Signing.
-10. **23**: секрет `OWNER_TOKEN` у Cloudflare.
-11. **27–28**: ключ Anthropic API і вибір моделі.
-12. **29**: список схвалених акцій із цінами; за бажанням — доступ до GA4.
+5. **03**, після злиття launcher #4 і site #7 та деплою сайту: у редакторі карти натиснути «Опублікувати карту» (заповнить таблицю `map_layout` у D1). Перевірити на сайті, що карта збігається з лаунчером. Якщо карта ширша за 64 клітинки, а щось стоїть правіше, лаунчер покаже «карта завелика для сайту» — пересунути або зменшити.
+6. **11**: створити R2-бакет і прив'язати його до проєкту Pages як `MEDIA`.
+7. **17**: доступ до SENET API, якщо він є.
+8. **18**: моделі телевізорів; чи є міні-ПК і USB-CEC адаптер.
+9. **19**: Telegram-бот (токен і chat id) або Discord-вебхук.
+10. **22**: сертифікат підпису коду або акаунт Azure Trusted Signing.
+11. **23**: секрет `OWNER_TOKEN` у Cloudflare.
+12. **27–28**: ключ Anthropic API і вибір моделі.
+13. **29**: список схвалених акцій із цінами; за бажанням — доступ до GA4.
 
 ## Журнал планів
 
@@ -212,3 +211,10 @@
 - **Тести**: `packages/protocol/test/mapLayout.test.ts`, `packages/protocol/test/site.test.ts`, `apps/admin/test/mapLayout.test.ts`, `apps/admin/test/mapPublisher.test.ts`, `VADE_Cyber_Club/tests/map-layout.test.mjs` + перевірка `npx wrangler pages dev` для `/` та `/tv`.
 - **Гілки**: `feat/03-map-publish` (від `feat/02-wifi-lan-only` в обох репозиторіях).
 - **Результат**: `npm run typecheck` (0 помилок), `npm test` у launcher (`23/23` файлів, `192/192` тестів; 2 NTFS-junction тести в `agent.test.ts` проходять поза пісочницею), `node --test` (`44/44`) + `check-headers` / `check-xss-lint` / `secret-scan` у site, а також `npx wrangler pages dev` (`POST /api/map-layout` 200 → `GET /api/map-layout` 200 з `Cache-Control: public, max-age=60` і рендер карти з лаунчера для `/` та `/tv`). Виправлено знахідки рецензента: flex-контейнер `.map-toprow` і коректний `fit()`, серіалізація паралельних викликів `MapPublisher.publish()`, `requireOwner` при прив'язці слота у view-режимі, `AbortController` таймаут + порядок запитів у `loadRemoteLayout()`, виклик `mapPublisher.schedulePublish()` після імпорту бекапу, перевірка `club-map.js` у `web-security.test.mjs` і тести D1 `503` у `map-layout.test.mjs`.
+- **Незалежна рецензія 03** (після злиття 02/03): блокер — `secret-scan` падав на тестових заглушках `admin-tok`; серйозне — ліміт `80→64` без міграції (широкі карти втрачали дані); приватність — у публічній карті були id, вільні тексти й орієнтир сервера; у тестах — схожі на справжні IP/MAC клубу; i18n, аудит автопублікацій, повтори, стан після перезапуску, перепублікація після зміни налаштувань, понад 100 ПК, гонки в `club-map.js`, форма GET.
+- **Виправлено** (у `feat/02-wifi-lan-only`, PR launcher #4 / site #7):
+  - launcher: локальні ліміти знову `80×64`; `PUBLIC_MAP_LIMITS` `64×64`; `toPublicMapLayout` → `{ok, layout} | {ok:false, code:'map_too_large'}` (стискає, якщо вміст вміщається, інакше нічого не надсилає); публічно лише `{id,x,y}` ПК (id 1..99999), без id у стінах/орієнтирах/підписах/зонах, без `server`, підписи з Wi-Fi/паролем відкидаються, тексти без невидимих символів (той самий набір, що на сайті), ≤ 40;
+  - `MapPublisher`: коди помилок замість тексту (uk/pl/en), автоповтор 30 с → 2 хв → 10 хв, стан у `map-publish.json` (без токена), аудит кожної спроби, перепублікація після зміни адреси/токена сайту, попередження про > 100 ПК, User-Agent `VadeLauncher/<версія>`;
+  - site: ті самі правила в `functions/api/map-layout.js` (спільний `functions/_lib/wifi.js`), GET завжди `{ok, updatedAt, layout|null}`, `club-map.js` без гонок і мерехтіння (`layoutReady`, головна й `/tv` чекають ≤ 1,5 с), підписи орієнтирів pl/en/uk/ru, тестові токени/IP/MAC замінено, спільна фікстура `PARITY_MAP` в обох репо.
+- **Перевірка після виправлень**: launcher `typecheck` зелений, 213/213; site 56/56, `secret-scan` (з історією), `check-xss-lint`, `check-headers` зелені; `wrangler pages dev` 26/26 (шкідливий POST з IP/MAC/іменами/сервером/Wi-Fi/XSS → у GET лише геометрія; 401 без токена; 400 на `version: 2`; 413 > 256 КБ; `/`, `/tv`, `/api/status`, `/api/tv-config` працюють).
+- **Лишилось**: старі українські написи в `ClubMap.tsx`, що були до 03 («Редагувати карту» тощо), — окремим дрібним завданням.

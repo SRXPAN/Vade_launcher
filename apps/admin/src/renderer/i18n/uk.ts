@@ -544,6 +544,16 @@ export const uk = {
   'map.publishOkStatus': 'Опубліковано {time}',
   'map.publishFailStatus': 'Помилка: {error}',
   'map.publishNoUrl': 'Спочатку вкажіть URL сайту у вкладці «Інтеграція з сайтом»',
+  'map.publishErrNoUrl': 'URL сайту не вказано або він некоректний',
+  'map.publishErrMapTooLarge': 'Карта не вміщується в {cols}×{rows} клітинок, дозволених на сайті: перенесіть елементи ближче до лівого верхнього кута',
+  'map.publishErrPayloadTooLarge': 'Дані карти завеликі для сайту ({kb} КБ)',
+  'map.publishErrTimeout': 'Сайт не відповів вчасно',
+  'map.publishErrNetwork': 'Немає з’єднання з сайтом',
+  'map.publishErrHttp': 'Сайт відповів помилкою HTTP {status}',
+  'map.publishErrUnknown': 'Невідома помилка публікації',
+  'map.publishRetryAt': 'Повторна спроба о {time}',
+  'map.publishAutoOff': 'Синхронізацію з сайтом вимкнено: карта не публікується автоматично, лише кнопкою «Опублікувати карту»',
+  'map.publishWarnStatusCap': 'На карті понад {cap} ПК: сайт показує живі статуси лише для перших {cap}',
 } as const;
 
 export type I18nKey = keyof typeof uk;
