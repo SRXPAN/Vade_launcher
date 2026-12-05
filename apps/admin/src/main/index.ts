@@ -9,7 +9,6 @@ import {
   type DiagNotifyArgs,
   type PcRecord,
   type RestartLauncherApp,
-  type SiteContent,
   type ThemeMode,
   type TvDisplayConfig,
 } from '@vade/protocol';
@@ -39,7 +38,8 @@ import { MaintenanceQueue } from './maintenanceQueue';
 import { localIpv4, scanNetwork } from './scanner';
 import { MapPublisher, mapPublishAuditDetails } from './mapPublisher';
 import { WolScheduler } from './scheduler';
-import { SiteContentPublisher } from './siteContentPublisher';
+import { registerSiteContentIpc, createSiteContentIpcHandlers } from './siteContentIpc';
+import { SiteContentPublisher, siteContentAuditDetails } from './siteContentPublisher';
 import { SiteContentStore } from './siteContentStore';
 import { SitePublisher } from './sitePublisher';
 import { AdminStore } from './store';
@@ -216,12 +216,11 @@ function start(): void {
     getContent: () => siteContentStore.get(),
     saveContent: (content) => siteContentStore.save(content),
     userAgent: `VadeLauncher/${app.getVersion()}`,
-    onPublish: (res, note) => {
-      if (res.ok) recordAudit('site.content_publish', [], note || res.url);
-    },
-    onRollback: (res, id) => {
-      if (res.ok) recordAudit('site.content_rollback', [], `v${id}`);
-    },
+    getBaselinePulledAt: () => siteContentStore.getBaselinePulledAt(),
+    setBaselinePulledAt: (iso) => siteContentStore.setBaselinePulledAt(iso),
+    // every attempt (success and failure, with its error code) lands in the audit log
+    onPublish: (res, note) => recordAudit('site.content_publish', [], siteContentAuditDetails(res, note)),
+    onRollback: (res, id) => recordAudit('site.content_rollback', [], siteContentAuditDetails(res, `v${id}`)),
   });
   const icon = appIcon(32);
 
@@ -374,28 +373,15 @@ function start(): void {
     return mapPublisher.publish();
   });
   ipcMain.handle(IPC.mapPublishStatus, () => mapPublisher.status());
-  ipcMain.handle(IPC.siteContentGet, () => siteContentStore.get());
-  ipcMain.handle(IPC.siteContentSave, (_e, content: SiteContent) => {
-    role.requireOwner('site.content');
-    return siteContentStore.save(content);
-  });
-  ipcMain.handle(IPC.siteContentPull, () => {
-    role.requireOwner('site.content');
-    return siteContentPublisher.pull();
-  });
-  ipcMain.handle(IPC.siteContentPublish, (_e, note?: string) => {
-    role.requireOwner('site.content');
-    return siteContentPublisher.publish(note);
-  });
-  ipcMain.handle(IPC.siteContentVersions, () => {
-    role.requireOwner('site.content');
-    return siteContentPublisher.listVersions();
-  });
-  ipcMain.handle(IPC.siteContentRollback, (_e, id: number) => {
-    role.requireOwner('site.content');
-    return siteContentPublisher.rollback(Number(id));
-  });
-  ipcMain.handle(IPC.siteContentStatus, () => siteContentPublisher.status());
+  registerSiteContentIpc(
+    ipcMain,
+    createSiteContentIpcHandlers({
+      requireOwner: (feature) => role.requireOwner(feature),
+      recordAudit,
+      store: siteContentStore,
+      publisher: siteContentPublisher,
+    }),
+  );
   ipcMain.handle(IPC.mapExport, async (_e, layout: unknown) => {
     if (!win) return { ok: false };
     try {

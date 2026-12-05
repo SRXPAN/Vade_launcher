@@ -398,8 +398,26 @@ export interface SiteContentVersion {
   bytes: number;
 }
 
+/**
+ * Machine-readable failure reason of a site content operation (also written to the audit log).
+ * `needs_pull`: publishing is refused until the content has been pulled from the site at least once,
+ * so a fresh (default) store can never wipe the live website.
+ */
+export type SiteContentErrorCode =
+  | 'needs_pull'
+  | 'no_site_url'
+  | 'invalid_content'
+  | 'too_large'
+  | 'invalid_id'
+  | 'bad_response'
+  | 'save_failed'
+  | 'timeout'
+  | 'network'
+  | `http_${number}`;
+
 export interface SiteContentPublishResult {
   ok: boolean;
+  code?: SiteContentErrorCode;
   url?: string;
   status?: number;
   updatedAt?: number;
@@ -410,6 +428,7 @@ export interface SiteContentPublishResult {
 
 export interface SiteContentPullResult {
   ok: boolean;
+  code?: SiteContentErrorCode;
   content?: SiteContent;
   updatedAt?: number | null;
   hasDefaults?: boolean;
@@ -420,6 +439,7 @@ export interface SiteContentPullResult {
 
 export interface SiteContentVersionsResult {
   ok: boolean;
+  code?: SiteContentErrorCode;
   versions: SiteContentVersion[];
   status?: number;
   error?: string;
@@ -428,6 +448,7 @@ export interface SiteContentVersionsResult {
 
 export interface SiteContentRollbackResult {
   ok: boolean;
+  code?: SiteContentErrorCode;
   rolledBackTo?: number;
   updatedAt?: number;
   bytes?: number;
@@ -439,6 +460,8 @@ export interface SiteContentRollbackResult {
 export interface SiteContentStatus {
   busy: boolean;
   lastPullAt: string | null;
+  /** When the content was first pulled from the site (persisted); publishing is refused while null. */
+  baselinePulledAt: string | null;
   lastPublishAt: string | null;
   lastResult: SiteContentPublishResult | null;
   remoteUpdatedAt: number | null;

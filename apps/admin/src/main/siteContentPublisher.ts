@@ -12,6 +12,7 @@ import {
   type SiteSettings,
 } from '@vade/protocol';
 import type {
+  SiteContentErrorCode,
   SiteContentPublishResult,
   SiteContentPullResult,
   SiteContentRollbackResult,
@@ -31,7 +32,22 @@ export interface SiteContentPublisherDeps {
   timeoutMs?: number;
   onPublish?: (result: SiteContentPublishResult, note: string) => void;
   onRollback?: (result: SiteContentRollbackResult, versionId: number) => void;
+  /** Persisted time of the first successful pull (SiteContentStore); kept in memory when omitted. */
+  getBaselinePulledAt?: () => string | null;
+  setBaselinePulledAt?: (iso: string) => void;
 }
+
+/** Audit log details for a publish / rollback attempt: success or failure with its error code. */
+export function siteContentAuditDetails(
+  r: SiteContentPublishResult | SiteContentRollbackResult,
+  extra: string,
+): string {
+  const parts = r.ok ? ['ok'] : ['fail', `code=${r.code ?? 'unknown'}`];
+  if (extra) parts.push(extra);
+  return parts.join(' ');
+}
+
+const httpCode = (status: number): SiteContentErrorCode => `http_${status}`;
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -48,6 +64,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
   private lastResult: SiteContentPublishResult | null = null;
   private remoteUpdatedAt: number | null = null;
   private lastError: string | null = null;
+  private baselineMem: string | null = null;
   private pendingOp: Promise<void> = Promise.resolve();
 
   constructor(private readonly d: SiteContentPublisherDeps) {
@@ -59,6 +76,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
     return {
       busy: this.busy,
       lastPullAt: this.lastPullAt,
+      baselinePulledAt: this.baselinePulledAt(),
       lastPublishAt: this.lastPublishAt,
       lastResult: this.lastResult ? { ...this.lastResult } : null,
       remoteUpdatedAt: this.remoteUpdatedAt,
@@ -71,7 +89,24 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
     return this.runSerialized(() => this.pullOnce());
   }
 
-  /** Sanitizes local content and POSTs it to `/api/site-content` with optional version note. */
+  /** When the content was first pulled from the site; null = never (publishing is refused). */
+  baselinePulledAt(): string | null {
+    return this.d.getBaselinePulledAt ? this.d.getBaselinePulledAt() : this.baselineMem;
+  }
+
+  /**
+   * Opening the Site → Content tab: when there is no local `site_content.json` yet, pull the live content
+   * first so the editor (and a later publish) starts from what the website shows, not from empty defaults.
+   */
+  async ensureBaseline(hasLocalFile: boolean): Promise<SiteContentPullResult | null> {
+    if (hasLocalFile) return null;
+    return this.pull();
+  }
+
+  /**
+   * Sanitizes local content and POSTs it to `/api/site-content` with optional version note.
+   * Refused with `needs_pull` until the content was pulled from the site at least once.
+   */
   publish(note?: string): Promise<SiteContentPublishResult> {
     return this.runSerialized(() => this.publishOnce(note));
   }
@@ -113,7 +148,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
     if (!defaultUrl || !apiUrl) {
       const error = 'URL сайту не вказано або некоректний';
       if (!opts?.preserveErrorOnFail) this.lastError = error;
-      return { ok: false, error, ms: Date.now() - started };
+      return { ok: false, code: 'no_site_url', error, ms: Date.now() - started };
     }
 
     const timeoutMs = this.d.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -123,9 +158,10 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
     ]);
 
     if (!defRes.ok || !apiRes.ok) {
-      const error = (!apiRes.ok ? apiRes.error : undefined) || (!defRes.ok ? defRes.error : undefined) || 'Не вдалося завантажити контент із сайту';
+      const failed = !apiRes.ok ? apiRes : !defRes.ok ? defRes : null;
+      const error = failed?.error || 'Не вдалося завантажити контент із сайту';
       if (!opts?.preserveErrorOnFail) this.lastError = error;
-      return { ok: false, error, ms: Date.now() - started };
+      return { ok: false, code: failed?.code ?? 'bad_response', error, ms: Date.now() - started };
     }
 
     const defJson = defRes.data;
@@ -140,6 +176,10 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
           : null;
 
       this.lastPullAt = new Date().toISOString();
+      if (!this.baselinePulledAt()) {
+        this.baselineMem = this.lastPullAt;
+        this.d.setBaselinePulledAt?.(this.lastPullAt);
+      }
       if (rawUpdatedAt !== null) {
         this.remoteUpdatedAt = rawUpdatedAt;
       }
@@ -156,7 +196,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e);
       if (!opts?.preserveErrorOnFail) this.lastError = error;
-      return { ok: false, error, ms: Date.now() - started };
+      return { ok: false, code: 'save_failed', error, ms: Date.now() - started };
     }
   }
 
@@ -166,9 +206,23 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
     const apiUrl = deriveSiteContentUrl(site.url);
     const cleanNote = cleanVersionNote(note);
 
+    if (!this.baselinePulledAt()) {
+      const res: SiteContentPublishResult = {
+        ok: false,
+        code: 'needs_pull',
+        error: 'Спершу завантажте контент із сайту: публікація замінює весь контент сайту',
+        ms: Date.now() - started,
+      };
+      this.lastResult = res;
+      this.lastError = res.error ?? null;
+      this.d.onPublish?.(res, cleanNote);
+      return res;
+    }
+
     if (!apiUrl) {
       const res: SiteContentPublishResult = {
         ok: false,
+        code: 'no_site_url',
         error: 'URL сайту не вказано або некоректний',
         ms: Date.now() - started,
       };
@@ -183,6 +237,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
       const res: SiteContentPublishResult = {
         ok: false,
         url: apiUrl,
+        code: 'invalid_content',
         error: 'Некоректний контент сайту',
         ms: Date.now() - started,
       };
@@ -202,6 +257,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
       const res: SiteContentPublishResult = {
         ok: false,
         url: apiUrl,
+        code: 'too_large',
         error: `Розмір контенту (${Math.ceil(bytes / 1024)} КБ) перевищує ліміт ${Math.round(MAX_SITE_CONTENT_BYTES / 1024)} КБ`,
         ms: Date.now() - started,
         bytes,
@@ -250,7 +306,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
         ...(updatedAt !== undefined ? { updatedAt } : {}),
         bytes: respBytes,
         ms: Date.now() - started,
-        ...(ok ? {} : { error: errDetail }),
+        ...(ok ? {} : { code: res.ok ? 'bad_response' : httpCode(res.status), error: errDetail }),
       };
 
       this.lastResult = result;
@@ -267,6 +323,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
       const result: SiteContentPublishResult = {
         ok: false,
         url: apiUrl,
+        code: this.fetchErrorCode(e),
         error: this.formatFetchError(e, timeoutMs),
         ms: Date.now() - started,
         bytes,
@@ -286,6 +343,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
     if (!apiUrl) {
       return {
         ok: false,
+        code: 'no_site_url',
         versions: [],
         error: 'URL сайту не вказано або некоректний',
         ms: Date.now() - started,
@@ -314,6 +372,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
         const error = this.extractErrorText(parsed) || `HTTP ${res.status} ${res.statusText}`.trim();
         return {
           ok: false,
+          code: res.ok ? 'bad_response' : httpCode(res.status),
           versions: [],
           status: res.status,
           error,
@@ -324,6 +383,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
       if (!parsed || !Array.isArray(parsed.versions)) {
         return {
           ok: false,
+          code: 'bad_response',
           versions: [],
           status: res.status,
           error: 'Некоректна відповідь сайту',
@@ -353,6 +413,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
     } catch (e) {
       return {
         ok: false,
+        code: this.fetchErrorCode(e),
         versions: [],
         error: this.formatFetchError(e, timeoutMs),
         ms: Date.now() - started,
@@ -363,11 +424,14 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
   private async rollbackOnce(id: number): Promise<SiteContentRollbackResult> {
     const started = Date.now();
     if (!Number.isInteger(id) || id <= 0) {
-      return {
+      const res: SiteContentRollbackResult = {
         ok: false,
+        code: 'invalid_id',
         error: 'Некоректний ідентифікатор версії',
         ms: Date.now() - started,
       };
+      this.d.onRollback?.(res, id);
+      return res;
     }
 
     const site = this.d.getSiteSettings();
@@ -375,6 +439,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
     if (!apiUrl) {
       const res: SiteContentRollbackResult = {
         ok: false,
+        code: 'no_site_url',
         error: 'URL сайту не вказано або некоректний',
         ms: Date.now() - started,
       };
@@ -409,6 +474,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
         this.lastError = error;
         const failRes: SiteContentRollbackResult = {
           ok: false,
+          code: res.ok ? 'bad_response' : httpCode(res.status),
           status: res.status,
           error,
           ms: Date.now() - started,
@@ -454,6 +520,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
       this.lastError = error;
       const failRes: SiteContentRollbackResult = {
         ok: false,
+        code: this.fetchErrorCode(e),
         error,
         ms: Date.now() - started,
       };
@@ -465,7 +532,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
   private async fetchJsonObject(
     url: string,
     timeoutMs: number,
-  ): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; error: string }> {
+  ): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; code: SiteContentErrorCode; error: string }> {
     try {
       const res = await (this.d.fetchImpl ?? fetch)(url, {
         method: 'GET',
@@ -480,17 +547,17 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
 
       if (!res.ok) {
         await res.arrayBuffer().catch(() => undefined);
-        return { ok: false, error: `HTTP ${res.status} ${res.statusText}`.trim() };
+        return { ok: false, code: httpCode(res.status), error: `HTTP ${res.status} ${res.statusText}`.trim() };
       }
 
       const data = (await res.json().catch(() => null)) as unknown;
       if (!isPlainObject(data)) {
-        return { ok: false, error: 'Некоректна JSON-відповідь сайту' };
+        return { ok: false, code: 'bad_response', error: 'Некоректна JSON-відповідь сайту' };
       }
 
       return { ok: true, data };
     } catch (e) {
-      return { ok: false, error: this.formatFetchError(e, timeoutMs) };
+      return { ok: false, code: this.fetchErrorCode(e), error: this.formatFetchError(e, timeoutMs) };
     }
   }
 
@@ -499,6 +566,10 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
     if (typeof parsed.message === 'string' && parsed.message.trim()) return parsed.message.trim();
     if (typeof parsed.error === 'string' && parsed.error.trim()) return parsed.error.trim();
     return '';
+  }
+
+  private fetchErrorCode(e: unknown): SiteContentErrorCode {
+    return (e as Error | null)?.name === 'TimeoutError' ? 'timeout' : 'network';
   }
 
   private formatFetchError(e: unknown, timeoutMs: number): string {

@@ -15,12 +15,13 @@ import {
   writeBackupZip,
   type BackupStoreLike,
 } from '../src/main/backup';
-import { SiteContentPublisher } from '../src/main/siteContentPublisher';
+import { createSiteContentIpcHandlers } from '../src/main/siteContentIpc';
+import { SiteContentPublisher, siteContentAuditDetails } from '../src/main/siteContentPublisher';
 import { SiteContentStore } from '../src/main/siteContentStore';
 import { AdminStore } from '../src/main/store';
 import { readZipFile, writeZipFile } from '../src/main/zip';
 import { RoleController } from '../src/shared/access';
-import type { SiteContentStatus } from '../src/shared/api';
+import { IPC, type SiteContentPublishResult, type SiteContentRollbackResult, type SiteContentStatus } from '../src/shared/api';
 
 let tmp: string;
 
@@ -32,11 +33,15 @@ afterEach(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+/** A store that has already been pulled from the site once (publishing allowed). */
+const BASELINE = '2026-12-01T10:00:00.000Z';
+const baselined = { getBaselinePulledAt: () => BASELINE };
+
 function makeSite(over: Partial<SiteSettings> = {}): SiteSettings {
   return {
     enabled: true,
     url: 'https://club.vade.gg/api/club-status',
-    token: '  secret-admin-token  ',
+    token: '  TEST-admin-token  ',
     heartbeatSec: 600,
     debounceSec: 2,
     dailyLimit: 900,
@@ -199,6 +204,7 @@ describe('SiteContentPublisher', () => {
       getContent: () => store.get(),
       saveContent: (c) => store.save(c),
       userAgent: 'VadeLauncher/0.6.0',
+      ...baselined,
       onPublish: (r, note) => audited.push({ ok: r.ok, note }),
       fetchImpl: async (input, init) => {
         calls.push({ url: String(input), init: init ?? {} });
@@ -214,7 +220,7 @@ describe('SiteContentPublisher', () => {
     expect(calls).toHaveLength(1);
 
     const headers = calls[0].init.headers as Record<string, string>;
-    expect(headers.Authorization).toBe('Bearer secret-admin-token');
+    expect(headers.Authorization).toBe('Bearer TEST-admin-token');
     expect(headers['Content-Type']).toBe('application/json');
     const sent = JSON.parse(String(calls[0].init.body)) as Record<string, unknown>;
     expect(sent.note).toBe('Updated   games');
@@ -238,6 +244,7 @@ describe('SiteContentPublisher', () => {
       getContent: () => hugeContent,
       saveContent: (c) => store.save(c),
       userAgent: 'VadeLauncher/0.6.0',
+      ...baselined,
       fetchImpl: async () => {
         fetchCalledForHuge = true;
         return new Response('{}', { status: 200 });
@@ -266,7 +273,7 @@ describe('SiteContentPublisher', () => {
         const url = String(input);
         const headers = (init?.headers ?? {}) as Record<string, string>;
         if (url.endsWith('/api/site-content/versions')) {
-          expect(headers.Authorization).toBe('Bearer secret-admin-token');
+          expect(headers.Authorization).toBe('Bearer TEST-admin-token');
           return new Response(
             JSON.stringify({
               ok: true,
@@ -276,7 +283,7 @@ describe('SiteContentPublisher', () => {
           );
         }
         if (url.endsWith('/api/site-content/rollback')) {
-          expect(headers.Authorization).toBe('Bearer secret-admin-token');
+          expect(headers.Authorization).toBe('Bearer TEST-admin-token');
           expect(JSON.parse(String(init?.body))).toEqual({ id: 7 });
           return new Response(
             JSON.stringify({ ok: true, rolledBackTo: 7, updatedAt: 1700000007777, bytes: 512 }),
@@ -336,6 +343,7 @@ describe('SiteContentPublisher', () => {
         throw new Error('disk full');
       },
       userAgent: 'VadeLauncher/0.6.0',
+      ...baselined,
       fetchImpl: async () => new Response(JSON.stringify({ ok: false, message: 'Forbidden' }), { status: 403 }),
     });
 
@@ -383,6 +391,7 @@ describe('SiteContentPublisher', () => {
       getContent: () => store.get(),
       saveContent: (c) => store.save(c),
       userAgent: 'VadeLauncher/0.6.0',
+      ...baselined,
       fetchImpl: async () => new Response('[]', { status: 200 }),
     });
     const badPubRes = await proxyPub.publish();
@@ -432,6 +441,7 @@ describe('SiteContentPublisher', () => {
       getContent: () => store.get(),
       saveContent: (c) => store.save(c),
       userAgent: 'VadeLauncher/0.6.0',
+      ...baselined,
       timeoutMs: 3_000,
       fetchImpl: async () => {
         const err = new Error('Timed out');
@@ -444,15 +454,198 @@ describe('SiteContentPublisher', () => {
     expect(toRes.error).toContain('3 с');
   });
 
-  it('enforces Owner role protection on site.content', () => {
+  it('enforces the Owner role in the real IPC handlers (save, pull, publish, versions, rollback)', async () => {
     const role = new RoleController({
       isPinEnabled: () => true,
       verifyPin: (p) => p === '1234',
       getSessionMin: () => 20,
     });
-    expect(() => role.requireOwner('site.content')).toThrow();
+    const store = new SiteContentStore(tmp);
+    const audit: Array<{ action: string; details?: string }> = [];
+    let fetches = 0;
+    const publisher = new SiteContentPublisher({
+      getSiteSettings: () => makeSite(),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      ...baselined,
+      onPublish: (r, note) => audit.push({ action: 'site.content_publish', details: siteContentAuditDetails(r, note) }),
+      onRollback: (r, id) => audit.push({ action: 'site.content_rollback', details: siteContentAuditDetails(r, `v${id}`) }),
+      fetchImpl: async (input) => {
+        fetches += 1;
+        const url = String(input);
+        if (url.endsWith('/api/site-content/versions')) return new Response(JSON.stringify({ ok: true, versions: [] }), { status: 200 });
+        if (url.endsWith('/api/site-content/rollback')) return new Response(JSON.stringify({ ok: true, rolledBackTo: 3 }), { status: 200 });
+        if (url.endsWith('/api/site-content')) return new Response(JSON.stringify({ ok: true, schemaVersion: 1, updatedAt: 5 }), { status: 200 });
+        return new Response(JSON.stringify({ schemaVersion: 1, games: ['CS2'] }), { status: 200 });
+      },
+    });
+    const handlers = createSiteContentIpcHandlers({
+      requireOwner: (feature) => role.requireOwner(feature),
+      recordAudit: (action, _targets, details) => audit.push({ action, details }),
+      store,
+      publisher,
+    });
+    const content = { ...defaultSiteContent(), games: ['Dota 2'] };
+    const writes: Array<[string, unknown[]]> = [
+      [IPC.siteContentSave, [content]],
+      [IPC.siteContentPull, []],
+      [IPC.siteContentPublish, ['note']],
+      [IPC.siteContentVersions, []],
+      [IPC.siteContentRollback, [3]],
+    ];
+
+    // Operator: every write handler throws before touching the store or the network
+    for (const [channel, args] of writes) {
+      expect(() => handlers[channel](...args), channel).toThrow();
+    }
+    expect(fetches).toBe(0);
+    expect(store.hasLocalFile()).toBe(false);
+    expect(audit).toEqual([]);
+    // Reading the status stays available to operators
+    expect((handlers[IPC.siteContentStatus]() as SiteContentStatus).busy).toBe(false);
+
+    // Owner: the same handlers run and are audited
     expect(role.unlock('1234').ok).toBe(true);
-    expect(() => role.requireOwner('site.content')).not.toThrow();
+    for (const [channel, args] of writes) {
+      const res = (await handlers[channel](...args)) as { ok?: boolean };
+      if (channel !== IPC.siteContentSave) expect(res.ok, channel).toBe(true);
+    }
+    expect(audit.map((e) => e.action)).toEqual(['site.content_save', 'site.content_publish', 'site.content_rollback']);
+    expect(audit[1].details).toBe('ok note');
+    expect(audit[2].details).toBe('ok v3');
+  });
+
+  it('a fresh store refuses to publish with needs_pull until a successful pull (persisted baselinePulledAt)', async () => {
+    const store = new SiteContentStore(tmp);
+    const published: SiteContentPublishResult[] = [];
+    let posts = 0;
+    let pullOk = false;
+    const make = (s: SiteContentStore) =>
+      new SiteContentPublisher({
+        getSiteSettings: () => makeSite(),
+        getContent: () => s.get(),
+        saveContent: (c) => s.save(c),
+        userAgent: 'VadeLauncher/0.6.0',
+        getBaselinePulledAt: () => s.getBaselinePulledAt(),
+        setBaselinePulledAt: (iso) => s.setBaselinePulledAt(iso),
+        onPublish: (r) => published.push(r),
+        fetchImpl: async (input, init) => {
+          if (init?.method === 'POST') {
+            posts += 1;
+            return new Response(JSON.stringify({ ok: true, updatedAt: 9 }), { status: 200 });
+          }
+          if (!pullOk) return new Response('down', { status: 503 });
+          if (String(input).endsWith('/content.default.json')) {
+            return new Response(JSON.stringify({ schemaVersion: 1, games: ['CS2'], faq: [{ q: 'Q?', a: 'A' }] }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ schemaVersion: 1, updatedAt: 7, booking: { url: 'https://vade.pl/book' } }), { status: 200 });
+        },
+      });
+    const publisher = make(store);
+
+    expect(store.getBaselinePulledAt()).toBeNull();
+    expect(publisher.status().baselinePulledAt).toBeNull();
+    const refused = await publisher.publish('first');
+    expect(refused).toMatchObject({ ok: false, code: 'needs_pull' });
+    expect(posts).toBe(0);
+    expect(published.map((r) => r.code)).toEqual(['needs_pull']);
+    expect(siteContentAuditDetails(refused, 'first')).toBe('fail code=needs_pull first');
+
+    // A failed pull does not unlock publishing
+    expect((await publisher.pull()).ok).toBe(false);
+    expect((await publisher.publish()).code).toBe('needs_pull');
+    expect(posts).toBe(0);
+
+    pullOk = true;
+    const pulled = await publisher.pull();
+    expect(pulled.ok).toBe(true);
+    const baseline = store.getBaselinePulledAt();
+    expect(baseline).toBeTruthy();
+    expect(publisher.status().baselinePulledAt).toBe(baseline);
+    expect(store.get().faq).toHaveLength(1);
+
+    const ok = await publisher.publish('second');
+    expect(ok.ok).toBe(true);
+    expect(posts).toBe(1);
+
+    // Persisted: a new store/publisher (app restart) can publish without pulling again; the first time stays
+    const reopened = new SiteContentStore(tmp);
+    expect(reopened.getBaselinePulledAt()).toBe(baseline);
+    reopened.setBaselinePulledAt('2030-01-01T00:00:00.000Z');
+    expect(reopened.getBaselinePulledAt()).toBe(baseline);
+    expect((await make(reopened).publish()).ok).toBe(true);
+  });
+
+  it('opening the tab pulls the live content when site_content.json is missing, and only then', async () => {
+    const store = new SiteContentStore(tmp);
+    const urls: string[] = [];
+    const publisher = new SiteContentPublisher({
+      getSiteSettings: () => makeSite(),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      getBaselinePulledAt: () => store.getBaselinePulledAt(),
+      setBaselinePulledAt: (iso) => store.setBaselinePulledAt(iso),
+      fetchImpl: async (input) => {
+        urls.push(String(input));
+        if (String(input).endsWith('/content.default.json')) {
+          return new Response(JSON.stringify({ schemaVersion: 1, games: ['LiveGame'] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ schemaVersion: 1, updatedAt: 3 }), { status: 200 });
+      },
+    });
+    const role = new RoleController({ isPinEnabled: () => true, verifyPin: () => false, getSessionMin: () => 20 });
+    const handlers = createSiteContentIpcHandlers({
+      requireOwner: (feature) => role.requireOwner(feature),
+      recordAudit: () => undefined,
+      store,
+      publisher,
+    });
+
+    const first = (await handlers[IPC.siteContentGet]()) as SiteContent;
+    expect(first.games).toEqual(['LiveGame']);
+    expect(urls).toHaveLength(2);
+    expect(store.hasLocalFile()).toBe(true);
+    expect(store.getBaselinePulledAt()).toBeTruthy();
+
+    await handlers[IPC.siteContentGet]();
+    expect(urls).toHaveLength(2);
+  });
+
+  it('audits publish and rollback failures with their error code', async () => {
+    const store = new SiteContentStore(tmp);
+    const details: string[] = [];
+    const publisher = new SiteContentPublisher({
+      getSiteSettings: () => makeSite(),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      ...baselined,
+      onPublish: (r: SiteContentPublishResult, note) => details.push(siteContentAuditDetails(r, note)),
+      onRollback: (r: SiteContentRollbackResult, id) => details.push(siteContentAuditDetails(r, `v${id}`)),
+      fetchImpl: async (input) => {
+        if (String(input).endsWith('/rollback')) {
+          const err = new Error('Timed out');
+          err.name = 'TimeoutError';
+          throw err;
+        }
+        return new Response(JSON.stringify({ ok: false, error: 'unauthorized' }), { status: 401 });
+      },
+    });
+    expect((await publisher.publish('n')).code).toBe('http_401');
+    expect((await publisher.rollback(4)).code).toBe('timeout');
+    expect((await publisher.rollback(0)).code).toBe('invalid_id');
+    const noUrl = new SiteContentPublisher({
+      getSiteSettings: () => makeSite({ url: '' }),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      ...baselined,
+      onPublish: (r, note) => details.push(siteContentAuditDetails(r, note)),
+    });
+    await noUrl.publish();
+    expect(details).toEqual(['fail code=http_401 n', 'fail code=timeout v4', 'fail code=invalid_id v0', 'fail code=no_site_url']);
   });
 });
 
@@ -463,7 +656,7 @@ describe('Backup integration with site_content.json', () => {
     s.security.clubKey = 'club-secret-key-0123456789abcdef';
     admin.settings = s;
     fs.writeFileSync(admin.settingsFile, JSON.stringify(s, null, 2));
-    admin.pcs = [{ id: 1, ip: '10.70.4.101', mac: '30:56:0f:3e:93:88', zone: 'Regular' }];
+    admin.pcs = [{ id: 1, ip: '192.0.2.101', mac: '02:00:00:00:00:01', zone: 'Regular' }];
     fs.writeFileSync(admin.pcsFile, JSON.stringify(admin.pcs, null, 2));
     admin.saveMapLayout(defaultMapLayout());
 

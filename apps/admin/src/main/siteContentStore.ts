@@ -31,13 +31,34 @@ function readJsonSafe(file: string): unknown | null {
  */
 export class SiteContentStore {
   readonly contentFile: string;
+  /** Sync metadata (not part of backups): when the content was first pulled from the site. */
+  readonly metaFile: string;
   private content: SiteContent;
 
   constructor(readonly dataDir: string) {
     fs.mkdirSync(dataDir, { recursive: true });
     this.contentFile = path.join(dataDir, 'site_content.json');
+    this.metaFile = path.join(dataDir, 'site_content.meta.json');
     this.content = defaultSiteContent();
     this.reloadFromDisk();
+  }
+
+  /** True when `site_content.json` exists (the owner has pulled or saved content at least once). */
+  hasLocalFile(): boolean {
+    return fs.existsSync(this.contentFile);
+  }
+
+  /** ISO time of the first successful pull from the site, or null when the content was never pulled. */
+  getBaselinePulledAt(): string | null {
+    const meta = readJsonSafe(this.metaFile);
+    const v = meta && typeof meta === 'object' ? (meta as Record<string, unknown>).baselinePulledAt : null;
+    return typeof v === 'string' && v && !Number.isNaN(Date.parse(v)) ? v : null;
+  }
+
+  /** Persists the time of a successful pull (the first one stays; later pulls keep it). */
+  setBaselinePulledAt(iso: string): void {
+    if (this.getBaselinePulledAt()) return;
+    writeAtomicWithBak(this.metaFile, JSON.stringify({ baselinePulledAt: iso }, null, 2));
   }
 
   /** Reloads `site_content.json` (falling back to `.bak` or defaults) without modifying disk. */
