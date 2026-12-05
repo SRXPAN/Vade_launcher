@@ -15,13 +15,16 @@ import {
   writeBackupZip,
   type BackupStoreLike,
 } from '../src/main/backup';
-import { createSiteContentIpcHandlers } from '../src/main/siteContentIpc';
+import { clampLiveHours, createSiteContentIpcHandlers } from '../src/main/siteContentIpc';
 import { SiteContentPublisher, siteContentAuditDetails } from '../src/main/siteContentPublisher';
 import { SiteContentStore } from '../src/main/siteContentStore';
 import { AdminStore } from '../src/main/store';
 import { readZipFile, writeZipFile } from '../src/main/zip';
 import { RoleController } from '../src/shared/access';
-import { IPC, type SiteContentPublishResult, type SiteContentRollbackResult, type SiteContentStatus } from '../src/shared/api';
+import {
+  IPC,
+  type SiteContentLiveResult,
+  type SiteContentPublishResult, type SiteContentRollbackResult, type SiteContentStatus } from '../src/shared/api';
 import {
   buildPromoTvSlide,
   computeStreamAutoOffIso,
@@ -911,5 +914,82 @@ describe('SiteContentPublisher remote sync state & renderer helpers (task 10)', 
     });
     expect(missing.promo).toBe(3);
     expect(missing.reviewsFaq).toBe(5);
+  });
+});
+
+describe('"We are live" saves and publishes in one action (review 10)', () => {
+  it('owner-only; computes autoOffAt in main at publish time; refuses needs_pull / non-https before saving', async () => {
+    const role = new RoleController({ isPinEnabled: () => true, verifyPin: (p) => p === '1234', getSessionMin: () => 20 });
+    const store = new SiteContentStore(tmp);
+    let baseline: string | null = null;
+    const posted: Array<Record<string, unknown>> = [];
+    const audit: string[] = [];
+    let nowMs = Date.parse('2026-12-05T18:00:00Z');
+    const publisher = new SiteContentPublisher({
+      getSiteSettings: () => makeSite(),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      getBaselinePulledAt: () => baseline,
+      onPublish: (r, note) => audit.push(`publish ${siteContentAuditDetails(r, note)}`),
+      fetchImpl: async (_input, init) => {
+        posted.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return new Response(JSON.stringify({ ok: true, updatedAt: 1 }), { status: 200 });
+      },
+    });
+    const handlers = createSiteContentIpcHandlers({
+      requireOwner: (feature) => role.requireOwner(feature),
+      recordAudit: (action, _t, details) => audit.push(`${action} ${details ?? ''}`.trim()),
+      store,
+      publisher,
+      now: () => nowMs,
+    });
+    const draft: SiteContent = {
+      ...defaultSiteContent(),
+      games: ['CS2'],
+      liveStream: { active: false, url: 'https://twitch.tv/vade', autoOffAt: null, text: 'Live' },
+    };
+
+    await expect(Promise.resolve().then(() => handlers[IPC.siteContentSetLive](draft, { active: true, autoOffHours: 2 }))).rejects.toThrow();
+    expect(store.hasLocalFile()).toBe(false);
+    expect(role.unlock('1234').ok).toBe(true);
+
+    // Fresh store: refused before anything is saved or sent
+    const fresh = (await handlers[IPC.siteContentSetLive](draft, { active: true, autoOffHours: 2 })) as SiteContentLiveResult;
+    expect(fresh).toMatchObject({ ok: false, code: 'needs_pull' });
+    expect(store.hasLocalFile()).toBe(false);
+    expect(posted).toHaveLength(0);
+
+    baseline = '2026-12-01T00:00:00.000Z';
+    const noUrl = (await handlers[IPC.siteContentSetLive](
+      { ...draft, liveStream: { ...draft.liveStream!, url: 'http://twitch.tv/vade' } },
+      { active: true },
+    )) as SiteContentLiveResult;
+    expect(noUrl).toMatchObject({ ok: false, code: 'invalid_content' });
+    expect(posted).toHaveLength(0);
+
+    nowMs = Date.parse('2026-12-05T19:30:00Z');
+    const live = (await handlers[IPC.siteContentSetLive](draft, { active: true, autoOffHours: 2 })) as SiteContentLiveResult;
+    expect(live.ok).toBe(true);
+    expect(live.autoOffAt).toBe('2026-12-05T21:30:00.000Z');
+    expect(store.get().liveStream).toMatchObject({ active: true, autoOffAt: '2026-12-05T21:30:00.000Z' });
+    expect(store.get().games).toEqual(['CS2']);
+    expect(live.content?.liveStream?.active).toBe(true);
+    expect(posted).toHaveLength(1);
+    expect(posted[0].liveStream).toMatchObject({ active: true, autoOffAt: '2026-12-05T21:30:00.000Z' });
+
+    const off = (await handlers[IPC.siteContentSetLive](live.content, { active: false })) as SiteContentLiveResult;
+    expect(off.ok).toBe(true);
+    expect(off.autoOffAt).toBeNull();
+    expect(posted[1].liveStream).toMatchObject({ active: false, autoOffAt: null });
+    expect(audit).toEqual([
+      'site.content_save live on',
+      'publish ok live on',
+      'site.content_save live off',
+      'publish ok live off',
+    ]);
+    expect(clampLiveHours(100)).toBe(48);
+    expect(clampLiveHours(0.1)).toBe(0.5);
+    expect(clampLiveHours('x')).toBe(4);
   });
 });

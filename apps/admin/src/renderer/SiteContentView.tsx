@@ -24,7 +24,12 @@ import {
   type PcRuntime,
   type SiteContent,
 } from '@vade/protocol';
-import type { SiteContentStatus, SiteContentSyncState, SiteContentVersion } from '../shared/api';
+import type {
+  SiteContentErrorCode,
+  SiteContentStatus,
+  SiteContentSyncState,
+  SiteContentVersion,
+} from '../shared/api';
 import { api, errorText } from './api';
 import { fmtDateTime } from './format';
 import { useI18n, type I18nKey } from './i18n';
@@ -58,6 +63,17 @@ const SYNC_BADGE: Record<SiteContentSyncState, { cls: string; key: I18nKey }> = 
   unknown: { cls: 'st-offline', key: 'siteContent.syncUnknown' },
 };
 
+/** Localized text for a failed site content operation: known codes get a translated hint. */
+function siteContentErrorText(
+  t: (key: I18nKey, params?: Record<string, string | number>) => string,
+  res: { code?: SiteContentErrorCode; error?: string },
+  fallbackKey: I18nKey,
+): string {
+  if (res.code === 'needs_pull') return t('siteContent.errNeedsPull');
+  if (res.code === 'invalid_content') return t('siteContent.errInvalidContent');
+  return res.error || t(fallbackKey);
+}
+
 const SECTIONS: Array<{ id: ContentSectionId; labelKey: I18nKey; icon: typeof CalendarClock }> = [
   { id: 'hours', labelKey: 'siteContent.tabHours', icon: CalendarClock },
   { id: 'pricing', labelKey: 'siteContent.tabPricing', icon: Coins },
@@ -90,6 +106,8 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
   const [versionsError, setVersionsError] = useState<string | null>(null);
   const [confirmRollbackId, setConfirmRollbackId] = useState<number | null>(null);
   const [rollingBack, setRollingBack] = useState(false);
+  const [liveBusy, setLiveBusy] = useState(false);
+  const [confirmLive, setConfirmLive] = useState<{ active: boolean; hours: number } | null>(null);
 
   const siteEndpointUrl = deriveSiteContentUrl(settings.site.url);
 
@@ -188,7 +206,7 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
             setPublishNote('');
             toast('ok', t('siteContent.publishSuccess', { kb: Math.max(1, Math.round((res.bytes ?? 0) / 1024)) }));
           } else {
-            toast('error', res.error || t('siteContent.publishFailed'));
+            toast('error', siteContentErrorText(t, res, 'siteContent.publishFailed'));
           }
         } catch (e) {
           toast('error', errorText(e));
@@ -196,6 +214,33 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
           setPublishing(false);
         }
       })();
+    });
+  };
+
+  // "We are live" / "End stream": the main process saves the draft with the stream switched and publishes it,
+  // computing autoOffAt at publish time. With other unsaved edits in the draft the owner confirms first.
+  const performSetLive = async (active: boolean, hours: number) => {
+    setConfirmLive(null);
+    setLiveBusy(true);
+    try {
+      const res = await api.siteContentSetLive(draft, { active, autoOffHours: hours });
+      if (res.content) setSavedContent(res.content);
+      if (res.ok) {
+        toast('ok', active ? t('siteContent.streamStartedToast', { hours }) : t('siteContent.streamStoppedToast'));
+      } else {
+        toast('error', siteContentErrorText(t, res, 'siteContent.publishFailed'));
+      }
+    } catch (e) {
+      toast('error', errorText(e));
+    } finally {
+      setLiveBusy(false);
+    }
+  };
+
+  const handleSetLive = (active: boolean, hours: number) => {
+    requireOwner(t('siteContent.unlockHint'), () => {
+      if (dirty) setConfirmLive({ active, hours });
+      else void performSetLive(active, hours);
     });
   };
 
@@ -235,7 +280,7 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
         toast('ok', t('siteContent.rollbackSuccess', { id: versionId }));
         void loadVersions();
       } else {
-        toast('error', res.error || t('siteContent.rollbackFailed'));
+        toast('error', siteContentErrorText(t, res, 'siteContent.rollbackFailed'));
       }
     } catch (e) {
       toast('error', errorText(e));
@@ -390,7 +435,15 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
           {activeSection === 'promo' && (
             <PromoEditor draft={draft} mutate={mutate} readOnly={!isOwner} onOpenTvTab={onOpenTvTab} />
           )}
-          {activeSection === 'stream' && <StreamEditor draft={draft} mutate={mutate} readOnly={!isOwner} />}
+          {activeSection === 'stream' && (
+            <StreamEditor
+              draft={draft}
+              mutate={mutate}
+              readOnly={!isOwner}
+              onSetLive={handleSetLive}
+              liveBusy={liveBusy || publishing}
+            />
+          )}
           {activeSection === 'bookingGames' && (
             <BookingGamesEditor
               draft={draft}
@@ -515,10 +568,24 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
         </Modal>
       )}
 
+      {confirmLive && (
+        <ConfirmDialog
+          title={t('siteContent.liveConfirmTitle')}
+          text={t('siteContent.liveConfirmText')}
+          confirmLabel={t('siteContent.liveConfirmBtn')}
+          onConfirm={() => void performSetLive(confirmLive.active, confirmLive.hours)}
+          onClose={() => setConfirmLive(null)}
+        />
+      )}
+
       {confirmRollbackId !== null && (
         <ConfirmDialog
           title={t('siteContent.rollbackConfirmTitle', { id: confirmRollbackId })}
-          text={t('siteContent.rollbackConfirmText', { id: confirmRollbackId })}
+          text={
+            dirty
+              ? `${t('siteContent.rollbackConfirmText', { id: confirmRollbackId })} ${t('siteContent.rollbackDirtyWarn')}`
+              : t('siteContent.rollbackConfirmText', { id: confirmRollbackId })
+          }
           confirmLabel={t('siteContent.rollbackBtn')}
           danger
           onConfirm={() => void handleRollback(confirmRollbackId)}

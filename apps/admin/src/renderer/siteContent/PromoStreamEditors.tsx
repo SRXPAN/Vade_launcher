@@ -205,6 +205,12 @@ interface StreamEditorProps {
   draft: SiteContent;
   mutate: (fn: (d: SiteContent) => void) => void;
   readOnly: boolean;
+  /**
+   * "We are live" / "End stream": save the draft with the stream switched and publish it at once
+   * (the main process computes autoOffAt at publish time).
+   */
+  onSetLive: (active: boolean, autoOffHours: number) => void;
+  liveBusy?: boolean;
 }
 
 const DEFAULT_STREAM = {
@@ -215,8 +221,8 @@ const DEFAULT_STREAM = {
   subtitle: { pl: 'Oglądaj teraz', uk: 'Дивитися зараз', en: 'Watch now', ru: 'Смотреть сейчас' },
 };
 
-/** Edits `liveStream` with quick "Ми в ефірі" (+N hours autoOffAt) and "Завершити" actions. */
-export function StreamEditor({ draft, mutate, readOnly }: StreamEditorProps) {
+/** Edits `liveStream`; "Ми в ефірі" (+N hours autoOffAt) and "Завершити" save and publish at once. */
+export function StreamEditor({ draft, mutate, readOnly, onSetLive, liveBusy = false }: StreamEditorProps) {
   const { t } = useI18n();
   const toast = useToast();
   const [autoOffHours, setAutoOffHours] = useState(4);
@@ -230,25 +236,11 @@ export function StreamEditor({ draft, mutate, readOnly }: StreamEditorProps) {
       toast('warn', t('siteContent.streamNeedHttpsUrl'));
       return;
     }
-    const autoOffIso = computeStreamAutoOffIso(autoOffHours);
-    mutate((d) => {
-      d.liveStream = {
-        ...(d.liveStream ?? DEFAULT_STREAM),
-        active: true,
-        autoOffAt: autoOffIso,
-      };
-    });
-    toast('ok', t('siteContent.streamStartedToast', { hours: autoOffHours }));
+    onSetLive(true, autoOffHours);
   };
 
   const stopStream = () => {
-    mutate((d) => {
-      d.liveStream = {
-        ...(d.liveStream ?? DEFAULT_STREAM),
-        active: false,
-        autoOffAt: null,
-      };
-    });
+    onSetLive(false, autoOffHours);
   };
 
   return (
@@ -292,13 +284,16 @@ export function StreamEditor({ draft, mutate, readOnly }: StreamEditorProps) {
               {h}h
             </button>
           ))}
-          <button type="button" className="btn primary" disabled={readOnly} onClick={goLive}>
-            <Radio size={15} /> {t('siteContent.streamGoLive')}
+          <button type="button" className="btn primary" disabled={readOnly || liveBusy} onClick={goLive}>
+            {liveBusy ? <LoaderCircle size={15} className="spin" /> : <Radio size={15} />} {t('siteContent.streamGoLive')}
           </button>
-          <button type="button" className="btn danger" disabled={readOnly || !stream.active} onClick={stopStream}>
+          <button type="button" className="btn danger" disabled={readOnly || liveBusy || !stream.active} onClick={stopStream}>
             <StopCircle size={15} /> {t('siteContent.streamStop')}
           </button>
         </div>
+      </div>
+      <div className="hint" style={{ marginTop: 6 }}>
+        {t('siteContent.streamLiveHint')}
       </div>
 
       <div className="form-grid" style={{ marginTop: 10 }}>
