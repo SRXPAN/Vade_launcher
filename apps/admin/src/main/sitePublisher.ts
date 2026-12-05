@@ -36,8 +36,8 @@ const utcDay = (d = new Date()) => d.toISOString().slice(0, 10);
  * Sends the public PC map to the club website:
  *  - when the public status of any PC changes (changes within `debounceSec` are merged into one request),
  *  - and as a heartbeat when nothing was sent for `heartbeatSec`.
- * Only successful requests count toward `dailyLimit` (UTC day), so the site stays within
- * Cloudflare KV Free (1000 writes/day). Test requests are not counted.
+ * Only successful requests count toward `dailyLimit` (UTC day), keeping Cloudflare D1
+ * writes within budget. Test requests are not counted.
  */
 export class SitePublisher extends EventEmitter<{ status: [SiteStatus] }> {
   private lastSentSig: string | null = null;

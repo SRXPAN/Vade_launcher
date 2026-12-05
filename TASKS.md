@@ -50,7 +50,7 @@
 | 27 | LLM-рядок команд | `не почато` | — | Ключ Anthropic API і модель — від власника |
 | 28 | Помічник контенту | `не почато` | — | Той самий ключ, що для 27 |
 | 29 | Динамічне промо й аналітика | `не почато` | — | Список схвалених акцій; опційно доступ до GA4 |
-| 30 | Фінал і реліз | `не почато` | — | Р5, Р7 |
+| 30 | Фінал і реліз | `готово` | `feat/30-e2e-docs-release` (лаунчер + сайт) | Dev-стенд E2E + аудит приватності, документація та `DEPLOY_CHECKLIST.md`, виправлено Р5 і Р7, версія `0.7.0`, `CHANGELOG.md`, збірка інсталятора |
 
 ## Звірка тверджень аудиту
 
@@ -121,15 +121,9 @@
   - 500 ПК — більше за `MAX_PCS = 100` у `club-status.js` на `security/hardening`.
 
   У 03 спершу перенести `MAP_LIMITS` у `packages/protocol`, а ліміти сайту брати звідти.
-- **Р5. Застарілі згадки KV замість D1.** Зустрічаються в:
-  - `apps/admin/src/main/sitePublisher.ts:38`;
-  - `packages/protocol/src/defaults.ts:177`, `types.ts:259`;
-  - `apps/admin/src/renderer/SiteView.tsx:126`, `:257`;
-  - `docs/ARCHITECTURE.md:149`, `docs/SITE_INTEGRATION.md` (приклад Worker + KV).
-
-  Сайт працює на D1 (`vade-pcs`).
+- **Р5. Застарілі згадки KV замість D1 (виправлено у 30).** Оновлено коментарі, UI (`SiteView.tsx`), `types.ts`, `defaults.ts`, `docs/ARCHITECTURE.md` і `docs/SITE_INTEGRATION.md` під Cloudflare Pages + D1 (`DB`) + R2 (`MEDIA`).
 - **Р6. Наявні секрети не шифруються.** `safeStorage` ніде не використовується. `site.token` і `security.clubKey` лежать у `settings.json` відкритим текстом. ZIP-бекап містить увесь `settings.json` без змін: `clubKey`, `pinHash`, `site.token` (`backup.ts:124-134`). Кожен ігровий ПК теж тримає `clubKey` відкритим текстом в `agent.json`. Правило «секрети — через safeStorage» поки порушене. Окремого завдання на це немає: пропоную додати в 19 (там safeStorage уже потрібен для токенів Telegram/Discord) або виділити окреме завдання.
-- **Р7. CI не збере агента.** `.github/workflows/release.yml` ставить Node 22, а `apps/agent/scripts/build.mjs` викликає `node --build-sea` — цього прапорця в Node 22 немає (локально Node 26). Реліз через GitHub Actions, найімовірніше, впаде на `npm run dist`. Виправити в 22 або 30.
+- **Р7. CI не збере агента (виправлено у 30).** У `.github/workflows/release.yml` оновлено `node-version: 22` → `26` (підтримка `node --build-sea`) і ввімкнено `draft: true` для `softprops/action-gh-release@v2`.
 - **Р8. TV-сервер** не «назавжди з помилкою»: автоповтору немає, але `reconfigure()` (збереження TV-конфігу, перемикач сервера) пробує запуститись знову.
 - **Р9. `AuditAction 'tv.publish'`** уже існує і пишеться лише при успішній публікації (для 04).
 - **Р10. TikTok Pixel і Microsoft Clarity блокуватиме CSP.** `vade/app.js` уміє їх завантажувати, але CSP у `vade/_headers` (на обох гілках) не дозволяє `analytics.tiktok.com` і `clarity.ms`. Поки їхні ID у `config.js` порожні, це не проявляється (для 08: подія `promo_click` у TikTok).
@@ -368,3 +362,20 @@
 - **Тести і перевірки**:
   - `packages/protocol/test/rules.test.ts` (3 тести), `apps/admin/test/rules.test.ts` (3 тести: `RulesStore` + `.bak`, `cooldownMin`, `dryRun`, ліміт `20/хв`, глобальний вимикач і всі 5 вбудованих правил), `apps/admin/test/newModules.test.ts` (паритет `uk/pl/en` і відсутність сирої кирилиці в `RulesView.tsx`).
   - **Результат**: `npm run typecheck` — exit 0; `npm run build:kiosk` & `npm run build:admin` — exit 0; `npm test` (усі файли включно з `rules.test.ts`, `agent.test.ts` і `siteSync.test.ts`) — **34/34 файли, 280/280 тестів** зелені.
+
+### 30 — Наскрізна перевірка, документація та реліз 0.7.0
+
+- **Гілки**: `feat/30-e2e-docs-release` у `Vade_Launcher` та `VADE_Cyber_Club` (НЕ злито в `main`, теги не пушились).
+- **Dev-стенд і сценарій (E2E)**:
+  - `apps/agent/scripts/dev.mjs`: додано `--port`, `--data`, `--role gaming|display`, `--screen <id>` для запуску кількох фейкових `dry-run` ПК на окремих портах.
+  - Прогін проти `wrangler pages dev` (локальні D1 і R2 на `:18788`), 3 фейкових агентів (`:17421`, `:17422`, дисплей `:17423`) та `TvServer`/видавців/рушія правил:
+    - **PASS**: 0 (Wrangler D1+R2 + 3x агент), 1 (відкриття залу), 2 (зміна статусу ПК #1 → `occupied`, ПК #2 → `free`), 3 (синхронізація сайту й LAN-кіоску, виключення дисплей-ПК #91), 4 (публікація карти), 5 (ціна 19 + `promoBar` у D1), 6 (банер із датами + R2 завантаження `63ef318d96b5d0d0ceba6e04.png` з `Cache-Control: immutable`), 7 (розклад сцени `prices`), 8 (екстрене оголошення через LAN SSE + `/api/tv-config`), 9 (турнір: сітка, резервація `reserved`, звільнення після фінішу), 10 (закриття залу: очищено вільного, зайнятого пропущено, нічна сцена `night`, TV вимкнено).
+    - **DEFERRED (очікувано)**: крок 11 («Ранковий звіт» — відкладене Завдання 20), крок 12 («Пропозиція агента і підтвердження» — відкладене Завдання 26).
+    - **Аудит приватності (крок 13 — PASS)**: усі 7 публічних GET-маршрутів сайту (`/api/status`, `/api/map-layout`, `/api/tv-config`, `/api/site-content`, `/`, `/tv`, `/content.default.json`) не містять IP, MAC, імен ПК, імен гравців, приватних приміток, `WIFI:` чи токенів; захищені маршрути повертають `401` без токена.
+- **Документація та реліз**:
+  - `Vade_Launcher`: оновлено `README.md`, `docs/ARCHITECTURE.md`, `docs/PROTOCOL.md`, `docs/SITE_INTEGRATION.md`, створено `docs/DEPLOY_CHECKLIST.md` (порядок **Сайт → Лаунчер → Агенти по LAN**) та `CHANGELOG.md`; виправлено Р5 і Р7 (`.github/workflows/release.yml`: Node 26 + `draft: true`); версію піднято `0.6.0` → `0.7.0`.
+  - `VADE_Cyber_Club`: створено кореневий `README.md` та оновлено `vade/README.md`.
+- **Перевірки та збірка**:
+  - `VADE_Cyber_Club`: `node --test tests\*.test.mjs` — **56/56** зелені; `check-headers.mjs` і `check-xss-lint.mjs` (33 файли) — OK.
+  - `Vade_Launcher`: `npm run typecheck` — exit 0; `npm test` (поза sandbox, без пропусків) — **34/34 файли, 280/280 тестів** зелені; `npm run dist` — exit 0 (`VadeAgent.exe` 96.0 MB, `apps/admin/release/VadeLauncher-Setup-0.7.0.exe` ~148.5 MB / 155,763,225 байтів, `latest.yml`, `VadeLauncher-Setup-0.7.0.exe.blockmap`).
+- **Відкладені завдання (залишено `не почато`)**: `19–24` та `26–29`.

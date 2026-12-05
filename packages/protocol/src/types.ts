@@ -256,7 +256,7 @@ export interface SiteSettings {
   heartbeatSec: number;
   /** Status changes are collected for this long before one request is sent */
   debounceSec: number;
-  /** Max successful requests per UTC day (Cloudflare KV Free: 1000 writes/day). 0 = unlimited */
+  /** Max successful requests per UTC day (guards Cloudflare D1 writes / site quota). 0 = unlimited */
   dailyLimit: number;
 }
 

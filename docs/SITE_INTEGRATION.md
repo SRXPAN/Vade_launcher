@@ -1,153 +1,44 @@
-# Інтеграція з сайтом клубу (карта бронювання)
+# Інтеграція з сайтом (Cloudflare Pages + D1 + R2)
 
-Адмінка на головному ПК надсилає на сайт **публічні** статуси столів. Налаштування — вкладка
-«Інтеграція з сайтом». Код — [`apps/admin/src/main/sitePublisher.ts`](../apps/admin/src/main/sitePublisher.ts).
+Лаунчер інтегрується з сайтом клубу (`VADE_Cyber_Club`), розгорнутим на **Cloudflare Pages** із базою **D1 (`DB`)** і сховищем медіафайлів **R2 (`MEDIA`)**. Застарілий приклад Worker + KV більше не використовується.
 
-## Запит
+## 1. Аутентифікація і токени
 
-```
-POST https://our-site.com/api/club-status
-Content-Type: application/json
-Authorization: Bearer <API Secret із налаштувань>
-X-Vade-Event: change | heartbeat | test
-X-Vade-Heartbeat: 600
-User-Agent: VadeLauncher/<версія>
-```
+Усі захищені маршрути вимагають заголовок `Authorization: Bearer <token>`:
+- **Адміністративні / лаунчерні ендпоінти**: `VADE_TOKEN` або `ADMIN_TOKEN` (в адмін-панелі лаунчера токен вводиться у «Інтеграція з сайтом»).
+- **Репорти окремих ПК (`POST /api/report`)**: per-PC HMAC-SHA256 токен через `AGENT_MASTER` або fallback `AGENT_TOKEN`/`VADE_TOKEN` (коли `LEGACY_TOKENS === "true"`).
+- **Експорт/керування бронюваннями (`/api/admin/bookings`)**: `BOOKING_ADMIN_TOKEN`, `ADMIN_TOKEN` або `VADE_TOKEN`.
 
-`X-Vade-Heartbeat` — поточний `heartbeatSec`. Усі ПК приходять одним запитом, тож приймач за ним відрізняє «нічого не змінилось»
-від «головний ПК зник»: якщо запитів немає довше за ~2 heartbeat, усі ПК варто показувати вимкненими.
+Спроби підбору токена обмежуються по IP (HTTP `429`).
 
-```json
-{
-  "updatedAt": "2026-11-21T14:30:00.000Z",
-  "pcs": [
-    { "id": 1, "zone": "Regular", "status": "free" },
-    { "id": 2, "zone": "Regular", "status": "occupied" },
-    { "id": 3, "zone": "Regular", "status": "maintenance" },
-    { "id": 18, "zone": "Stream", "status": "offline" }
-  ]
-}
-```
+## 2. Ендпоінти сайту
 
-Передаються **лише** номер столу, зона і статус. IP, MAC-адреси, назви ПК, ключ клубу, логи, імена гравців
-і заголовки вікон на сайт не потрапляють (це перевіряє тест `packages/protocol/test/site.test.ts`).
-
-| `status` | Значення |
+### Публічні GET-маршрути (без токена, із жорсткою санітизацією)
+| Маршрут | Опис |
 |---|---|
-| `free` | агент на зв'язку, детектор: гравця немає |
-| `occupied` | за ПК гравець. Сюди ж потрапляє стан «детектор не може визначити», щоб сайт не пропонував місце, яке може бути зайняте |
-| `maintenance` | іде обслуговування, оновлення ігор, вхід SteamCMD або вимкнення |
-| `offline` | ПК вимкнений, спить або агент недоступний |
+| `GET /api/status` | Публічний статус ігрових ПК (`vade:N`, `zone`, `state`: `free`/`busy`/`reserved`/`maintenance`/`offline`, `pos`, `since` для броні) і лічильники `counts`. З валідним Bearer також розкриває `seen`/`detail`. |
+| `GET /api/map-layout` | Публічна сітка карти клубу (`columns`, `rows`, `walls`, `landmarks`, `labels`, `zones`). |
+| `GET /api/tv-config` | Публічний конфіг TV: `screens`, `scenes`, `slides`, `announcement`, `tournament`, `theme`, `seasonalTheme`. Приватні `qrText`, `WIFI:`, `localServer*`, секрети сюди не потрапляють. |
+| `GET /api/site-content` | Повний контент сайту (`hours`, `zones`, `packages`, `promoBar`, `liveStream`, `games`, `reviews`, `faq`, `socials`) зі збереженим резервом `/content.default.json`. |
+| `GET /media/<key>` | Файли медіатеки R2 з `Cache-Control: public, max-age=31536000, immutable` та підтримкою HTTP `Range` для відео. |
 
-Відповідь `2xx` вважається успіхом, будь-яка інша — помилкою. Після помилки запит повторюється через 30 с → 1 хв → 2 хв…
-(не рідше, ніж heartbeat).
+### Захищені / публікаційні маршрути
+| Маршрут | Токен | Призначення |
+|---|---|---|
+| `POST /api/club-status` | `VADE_TOKEN` / `ADMIN_TOKEN` | Публікація статусів ПК з `SitePublisher` (`X-Vade-Event`, `X-Vade-Heartbeat`; debounce + ліміт на добу в UTC для економії записів D1). Дисплей-ПК не передаються. |
+| `POST /api/map-layout` | `VADE_TOKEN` / `ADMIN_TOKEN` | Публікація карти залу з `MapPublisher`. |
+| `POST /api/tv-config` | `VADE_TOKEN` / `ADMIN_TOKEN` | Публікація TV-конфігу з `TvPublisher` (після вивантаження локальних медіа в R2). |
+| `GET /api/tv-heartbeat` | `VADE_TOKEN` / `ADMIN_TOKEN` | Перегляд онлайн-стану та роздільності віддалених екранів кіоску. |
+| `POST /api/tv-heartbeat` | Публічний (rate-limit) | Пульс екрану поза LAN (раз на ~60 с: лише `screen` ID і роздільність). |
+| `POST /api/site-content` | `VADE_TOKEN` / `ADMIN_TOKEN` | Публікація контенту сайту з `SiteContentPublisher` (формує версії в D1). |
+| `GET /api/site-content/versions` | `VADE_TOKEN` / `ADMIN_TOKEN` | Список історичних ревізій контенту. |
+| `POST /api/site-content/rollback` | `VADE_TOKEN` / `ADMIN_TOKEN` | Відкат контенту сайту до вибраної версії. |
+| `GET / POST / DELETE /api/media` | `VADE_TOKEN` / `ADMIN_TOKEN` | Медіатека R2: картинки WebP/JPEG/PNG до **2 МБ**, відео MP4/WebM до **30 МБ**, перевірка magic bytes, імена `<sha256-prefix>.<ext>` і дедуплікація. |
+| `GET / DELETE /api/admin/bookings` | `BOOKING_ADMIN_TOKEN` / `ADMIN_TOKEN` / `VADE_TOKEN` | Адміністрування та CSV-експорт онлайн-бронювань. |
+| `POST /api/book` | Публічний + Turnstile | Онлайн-бронювання (активується прапором `BOOKING_ENABLED = "true"`). |
 
-## Коли надсилається
+## 3. Гарантії приватності
 
-| Подія | Коли |
-|---|---|
-| `change` | змінився публічний статус будь-якого ПК, або ПК додали / видалили / змінили йому зону. Зміни за `debounce` (2 с) об'єднуються в один запит. Внутрішні зміни (прогрес оновлення, логи, IP) запитів не породжують |
-| `heartbeat` | якщо `heartbeatSec` (за замовчуванням 600 с = 10 хв) нічого не надсилалось — щоб сайт бачив свіжий `updatedAt` |
-| `test` | кнопка «Тест підключення». Не рахується в ліміт; сайт може не зберігати такі дані |
-
-Після запуску адмінки перший запит іде через ~15 с, щоб агенти встигли підключитися і сайт на мить не побачив усі ПК `offline`.
-
-## Бюджет Cloudflare Free
-
-KV на безкоштовному плані дозволяє **1000 записів на добу** (скидання о 00:00 UTC). Розрахунок за замовчуванням:
-
-* heartbeat кожні 10 хв — 144 запити на добу;
-* ліміт у налаштуваннях — 900 успішних запитів на добу (UTC), тож на зміни лишається ~750, тобто в середньому ~26 змін статусу на кожен із 29 ПК;
-* коли ліміт вичерпано, адмінка не шле нічого до 00:00 UTC (видно на вкладці, лічильник переживає перезапуск).
-
-Якщо змін багато, збільште `debounce` (наприклад, до 10–30 с) або переходьте на D1 / Durable Objects, де ліміти на записи значно вищі.
-
-## Сайт клубу VADE (Cloudflare Pages + D1)
-
-Робочий приймач — у репозиторії сайту [SRXPAN/VADE_Cyber_Club](https://github.com/SRXPAN/VADE_Cyber_Club):
-`functions/api/club-status.js`. Він кладе стани в ту саму базу D1, з якої сайт малює бейдж «N wolnych PC» і сітку ПК
-(`/api/status`), перекладає зони `Regular` / `Stream` → `Standard` / `Streamer` і показує `maintenance` як «Serwis / Сервіс».
-У D1 пишуться лише змінені ПК + один рядок «на зв'язку», тому ліміт 900 запитів на добу тут не обов'язковий.
-
-Налаштування в адмінці: **Webhook URL** `https://vade-cyberclub.pages.dev/api/club-status`,
-**API Secret** = секрет `VADE_TOKEN` у Cloudflare (Pages → Settings → Variables and Secrets). Інструкція — `vade/README.md`, розділ «Вільні ПК».
-
-## Приклад приймача: Cloudflare Worker + KV
-
-`wrangler.toml`:
-
-```toml
-name = "club-status"
-main = "worker.js"
-compatibility_date = "2026-11-01"
-kv_namespaces = [{ binding = "CLUB_STATUS", id = "<id з `npx wrangler kv namespace create CLUB_STATUS`>" }]
-```
-
-Секрет (той самий, що в адмінці): `npx wrangler secret put VADE_TOKEN`
-
-`worker.js`:
-
-```js
-const STATUSES = new Set(['free', 'occupied', 'maintenance', 'offline']);
-
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-    if (url.pathname !== '/api/club-status') return new Response('Not found', { status: 404 });
-
-    // Карта бронювання читає статуси звідси (GET без токена).
-    if (request.method === 'GET') {
-      const data = await env.CLUB_STATUS.get('status');
-      return new Response(data ?? '{"updatedAt":null,"pcs":[]}', {
-        headers: {
-          'Content-Type': 'application/json',
-          'Cache-Control': 'public, max-age=15',
-          'Access-Control-Allow-Origin': '*',
-        },
-      });
-    }
-    if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
-
-    if (!(await safeEqual(request.headers.get('Authorization') ?? '', `Bearer ${env.VADE_TOKEN}`))) {
-      return new Response('Unauthorized', { status: 401 });
-    }
-
-    let body;
-    try {
-      body = await request.json();
-    } catch {
-      return new Response('Bad JSON', { status: 400 });
-    }
-    const updatedAt = Date.parse(body?.updatedAt);
-    if (!Array.isArray(body?.pcs) || body.pcs.length > 500 || Number.isNaN(updatedAt)) {
-      return new Response('Bad payload', { status: 400 });
-    }
-    // Зберігаємо лише очікувані поля, навіть якщо прийде щось зайве.
-    const clean = {
-      updatedAt: new Date(updatedAt).toISOString(),
-      pcs: body.pcs
-        .filter((p) => Number.isInteger(p?.id) && STATUSES.has(p?.status))
-        .map((p) => ({ id: p.id, zone: String(p.zone ?? '').slice(0, 40), status: p.status })),
-    };
-
-    // "Тест підключення" перевіряє токен і формат, але не витрачає запис KV.
-    if (request.headers.get('X-Vade-Event') === 'test') return Response.json({ ok: true, test: true, pcs: clean.pcs.length });
-
-    await env.CLUB_STATUS.put('status', JSON.stringify(clean)); // 1 запис KV
-    return Response.json({ ok: true });
-  },
-};
-
-// Порівняння токена за сталий час (дайджести однакової довжини).
-async function safeEqual(a, b) {
-  const enc = new TextEncoder();
-  const [ha, hb] = await Promise.all([crypto.subtle.digest('SHA-256', enc.encode(a)), crypto.subtle.digest('SHA-256', enc.encode(b))]);
-  return crypto.subtle.timingSafeEqual(ha, hb);
-}
-```
-
-Для перевірки в адмінці вкажіть `https://club-status.<ваш-акаунт>.workers.dev/api/club-status` (або маршрут на домені сайту)
-і натисніть «Тест підключення»: має прийти `HTTP 200`. Невірний токен дає `401`.
-
-> KV — eventually consistent: у різних дата-центрах Cloudflare нове значення може з'явитися із затримкою до ~60 с.
-> Для карти бронювання цього зазвичай досить.
+- Ні на сайті, ні в публічному API не з'являються **IP-адреси, MAC-адреси, внутрішні імена ПК, імена гравців, запущені ігри/процеси, приватні примітки (`serviceNote`, `reservation.note`), паролі `WIFI:` чи токени доступу**.
+- На LAN-кіоску (`TvServer :7425`) QR-картки (включно з Wi-Fi) показуються лише в межах локальної мережі клубу.
+- При збереженні медіа в лаунчері посилання на сайт замінюються на `/media/<sha256-prefix>.<ext>`; старі `data:image/*` продовжують підтримуватися як сумісність (SVG заборонено санітайзерами).
