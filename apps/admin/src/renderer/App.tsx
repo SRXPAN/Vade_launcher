@@ -7,16 +7,29 @@ import {
   HardDrive,
   History,
   Images,
+  Megaphone,
   Monitor,
   Moon,
   Settings,
   Sun,
+  Trophy,
   Tv,
   User,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { deriveDisplayStatus, worstDiskLevel, type AppSettings, type PcRecord, type PcRuntime, type ThemeMode } from '@vade/protocol';
-import type { AppInfo, AppUpdateState } from '../shared/api';
+import {
+  defaultTvConfig,
+  deriveDisplayStatus,
+  resolveActiveAnnouncement,
+  worstDiskLevel,
+  type AppSettings,
+  type PcRecord,
+  type PcRuntime,
+  type ThemeMode,
+  type TvDisplayConfig,
+} from '@vade/protocol';
+import type { AppInfo, AppUpdateState, TvScreenStatus } from '../shared/api';
+import { AnnounceModal } from './AnnounceModal';
 import { api } from './api';
 import { occupancyOf, STATUS_ORDER } from './format';
 import { GamesView } from './GamesView';
@@ -29,10 +42,11 @@ import { ScheduleView } from './ScheduleView';
 import { SettingsView } from './SettingsView';
 import { SiteContentView } from './SiteContentView';
 import { SiteView } from './SiteView';
+import { TournamentsView } from './TournamentsView';
 import { TvView } from './TvView';
 import { ToastProvider, useNow, useToast } from './ui';
 
-type Tab = 'pcs' | 'games' | 'schedule' | 'history' | 'site' | 'site-content' | 'media' | 'tv' | 'settings';
+type Tab = 'pcs' | 'games' | 'schedule' | 'history' | 'site' | 'site-content' | 'media' | 'tv' | 'tournaments' | 'settings';
 
 function useSystemDark(): boolean {
   const [dark, setDark] = useState(() => (typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)').matches : true));
@@ -61,12 +75,31 @@ function AppShell(props: {
   const toast = useToast();
   const [tab, setTab] = useState<Tab>('pcs');
   const [updateState, setUpdateState] = useState<AppUpdateState | null>(null);
+  const [announceOpen, setAnnounceOpen] = useState(false);
+  const [tvConfig, setTvConfig] = useState<TvDisplayConfig>(() => defaultTvConfig());
+  const [tvScreens, setTvScreens] = useState<TvScreenStatus[]>([]);
   const now = useNow(1000);
 
   useEffect(() => {
     void api.getAppUpdateStatus().then(setUpdateState);
-    return api.onAppUpdateStatus(setUpdateState);
+    void api.getTvConfig().then(setTvConfig).catch(() => undefined);
+    void api.listTvScreens(false).then((res) => setTvScreens(res.screens)).catch(() => undefined);
+    const offUpd = api.onAppUpdateStatus(setUpdateState);
+    const offTvCfg = api.onTvConfigChanged(setTvConfig);
+    const offScreens = api.onTvScreens(setTvScreens);
+    return () => {
+      offUpd();
+      offTvCfg();
+      offScreens();
+    };
   }, []);
+
+  const hasActiveAnnouncement = useMemo(() => {
+    const ann = tvConfig.announcement;
+    if (!ann) return false;
+    const ms = Date.parse(ann.until);
+    return Number.isFinite(ms) && ms > now.getTime() && Boolean(resolveActiveAnnouncement(ann, ann.screens?.[0] ?? 'default', now) || ann);
+  }, [tvConfig.announcement, now]);
 
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
@@ -119,11 +152,27 @@ function AppShell(props: {
           <button className={`tab ${tab === 'tv' ? 'active' : ''}`} onClick={() => setTab('tv')}>
             <Tv size={16} /> {t('nav.tv')}
           </button>
+          <button className={`tab ${tab === 'tournaments' ? 'active' : ''}`} onClick={() => setTab('tournaments')}>
+            <Trophy size={16} /> {t('nav.tournaments')}
+          </button>
           <button className={`tab ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
             <Settings size={16} /> {t('nav.settings')}
           </button>
         </nav>
         <span className="spacer" />
+        <button
+          type="button"
+          className={`btn small announce-top-btn ${hasActiveAnnouncement ? 'is-live' : ''}`}
+          onClick={() => {
+            void api.getTvConfig().then(setTvConfig).catch(() => undefined);
+            void api.listTvScreens(false).then((res) => setTvScreens(res.screens)).catch(() => undefined);
+            setAnnounceOpen(true);
+          }}
+          title={hasActiveAnnouncement ? t('announce.headerBtnActive') : t('announce.headerBtn')}
+        >
+          <Megaphone size={14} />
+          {hasActiveAnnouncement ? t('announce.headerBtnActive') : t('announce.headerBtn')}
+        </button>
         <div className="summary">
           {counts.diskCrit ? (
             <span className="badge st-error" title={t('badge.lowDiskTitle', { gb: settings.alerts.diskCritGb })}>
@@ -180,6 +229,7 @@ function AppShell(props: {
         )}
         {tab === 'media' && <MediaView settings={settings} onOpenSiteTab={() => setTab('site')} />}
         {tab === 'tv' && <TvView settings={settings} onOpenSiteTab={() => setTab('site')} />}
+        {tab === 'tournaments' && <TournamentsView pcs={pcs} settings={settings} />}
         {tab === 'settings' && (
           <SettingsView
             settings={settings}
@@ -192,6 +242,16 @@ function AppShell(props: {
           />
         )}
       </main>
+      {announceOpen && (
+        <AnnounceModal
+          pcs={pcs}
+          runtimes={runtimes}
+          tvConfig={tvConfig}
+          screens={tvScreens}
+          onConfigUpdated={setTvConfig}
+          onClose={() => setAnnounceOpen(false)}
+        />
+      )}
     </div>
   );
 }

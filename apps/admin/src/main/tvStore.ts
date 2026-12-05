@@ -322,6 +322,9 @@ export class TvStore {
       autoPublish: cfg.autoPublish ?? true,
       ...(cfg.seasonalTheme ? { seasonalTheme: cfg.seasonalTheme } : {}),
       ...(cfg.ticker ? { ticker: structuredClone(cfg.ticker) } : {}),
+      ...(cfg.announcement ? { announcement: structuredClone(cfg.announcement) } : {}),
+      ...(cfg.announcementTemplates ? { announcementTemplates: [...cfg.announcementTemplates] } : {}),
+      ...(cfg.activeTournament ? { activeTournament: structuredClone(cfg.activeTournament) } : {}),
       slides,
       qrCards,
       scenes: Array.isArray(cfg.scenes)

@@ -36,8 +36,8 @@
 | 13 | Сцени | `готово` | `feat/13-tv-scenes` (лаунчер + сайт) | `scenes[]`, 7 модулів сцен у кіоску, `frame-src` Twitch/YouTube у `vade/_headers`, `TvView` редактор сцен |
 | 14 | Розклад і дати банерів | `готово` | `feat/14-15-tv-schedules-visuals` (лаунчер + сайт) | `TvSlide` (`startAt`/`endAt`/`days`/`timeFrom`/`timeTo`), `screens[].schedule`, `resolveScreenState` (DST, північ), редактор розкладу, фільтр прострочених |
 | 15 | Візуальні доповнення TV | `готово` | `feat/14-15-tv-schedules-visuals` (лаунчер + сайт) | `seasonalTheme` (canvas + FPS/reduced-motion), `focusX`/`focusY`/`zoom`, `largeCounters`, бігучий рядок, відео-банери (тривалість ролика + HTTP `Range`), `appendTvQrUtm` |
-| 16 | Екстрене оголошення | `не почато` | — | — |
-| 17 | Стан reserved і турніри | `не почато` | — | SENET API — від власника, якщо є |
+| 16 | Екстрене оголошення | `готово` | `feat/16-17-announce-reserved-tournaments` (лаунчер + сайт) | Кнопка «Оголошення», 1/3 мови, 1–30 хв, вибір екранів, шаблони, `diag.notify` (з підтвердженням для зайнятих), LAN SSE `announce` + сайт, автоповернення, аудит `tv.announce` |
+| 17 | Стан reserved і турніри | `готово` | `feat/16-17-announce-reserved-tournaments` (лаунчер + сайт) | `reserved` («заброньовано з HH:MM»), захист обслуговування `ERR_RESERVED`, приватний `note` не йде на сайт; `Tournament` (сітка 4/8/16 + таблиця), сцена `tournament`, «Почати/Завершити», T-10хв `diag.notify`, бекап |
 | 18 | Дисплей-агент | `не почато` | — | Моделі TV, міні-ПК, USB-CEC — від власника |
 | 19 | Сповіщення | `не почато` | — | Telegram-бот або Discord-вебхук — від власника; Р6 |
 | 20 | Ранковий звіт | `не почато` | — | — |
@@ -314,3 +314,28 @@
 - **Сайт (`VADE_Cyber_Club`)**:
   - Експортовані `vade/tv.{html,js,css}` та синхронізовані `functions/_lib/{tv,map,site-content}-schema.js`; розширено `tests/api.test.mjs` (`TV-03` на діапазони санітайзера та розклад/тему/рядок).
 - **Результат**: `npm run typecheck` — exit 0; `npm run build:admin` — exit 0 (`apps/admin/out`); `npm test` (27/29 у sandbox) + `apps/agent/test/agent.test.ts` і `packages/protocol/test/siteSync.test.ts` (поза sandbox) — **29/29 файлів, 251/251 тестів** зелені; паритет перекладів `uk/pl/en` — 857/857; у `VADE_Cyber_Club` `node --test tests\*.test.mjs` (**55/55**), `check-headers.mjs` і `check-xss-lint.mjs` пройшли.
+
+### 16 — Екстрене оголошення
+
+- **Гілки**: `feat/16-17-announce-reserved-tournaments` у `Vade_Launcher` і `VADE_Cyber_Club` (НЕ злито в `main`).
+- **Лаунчер (`Vade_Launcher`)**:
+  - `packages/protocol/src/{types,tv,defaults,site-tv-schema.entry}.ts`: `TvAnnouncementText`, `TvAnnouncementOverlay`, `TvDisplayConfig.announcement` і `announcementTemplates` (за замовч. «Зал закривається о 00:00», «Турнір починається через 10 хв»; шаблони не потрапляють у публічний конфіг), `sanitizeAnnouncementOverlay`, `resolveActiveAnnouncement`, `AuditAction: 'tv.announce'`.
+  - `packages/kiosk/src/{tv,scenes/announcement}.ts`: миттєве перекриття сценою `announcement` поверх активної сцени через SSE `announce` або `cfg.announcement` (локалізований текст + таймер до `until`), автоматичне повернення після `until` чи SSE-очищення.
+  - `apps/admin/src/main/{announce,tvServer,tvStore,index}.ts`, `shared/api.ts`, `preload/index.ts`, `renderer/{AnnounceModal,App,HistoryView}.tsx`: кнопка «Оголошення» у шапці (зі світловою індикацією активного), вибір 1/3 мови (`PL`/`UA`/`EN`), тривалість `1–30` хв, усі або вибрані екрани, редаговані шаблони, «Зняти», опційне `diag.notify` на онлайн-ПК із обовʼязковим підтвердженням при зайнятих ПК.
+  - Тести: `packages/protocol/test/tv.test.ts`, `packages/kiosk/test/kiosk.test.ts`, `apps/admin/test/{tv,tournament}.test.ts`.
+  - Візуальна перевірка: `task16-announce-1920x1080.png` (headless Edge CDP).
+
+### 17 — Стан «заброньовано» і турніри
+
+- **Гілки**: `feat/16-17-announce-reserved-tournaments` у `Vade_Launcher` і `VADE_Cyber_Club` (НЕ злито в `main`).
+- **Лаунчер (`Vade_Launcher`)**:
+  - `packages/protocol/src/{types,defaults,resolve,tournament,messages,site-tv-schema.entry}.ts`: `PublicPcStatus` += `'reserved'`, `PcReservation { from, to, note? }` (`note` ніколи не експортується на сайт/TV), `isReservationWindowActive`, `resolvePcReservation`, `ERR_RESERVED`, `Tournament` (формати `single_elimination` для сіток `4/8/16` із BYE і просуванням переможців `advanceBracketMatch`, та `table` із `computeTournamentStandings`), `TvSceneType` += `'tournament'`, `AuditAction: 'tournament.start' | 'tournament.finish'`.
+  - `packages/kiosk/src/{config,i18n,mapRenderer,scenes/{tournament,mapPromo,mapOnly},tv}.{ts,css}`: колір `--reserved` (`#38bdf8`) на карті й у легенді + «заброньовано з HH:MM»; сцена `tournament` (сітки 4/8/16, таблиця, «Наступний матч», закріплені ПК, без інлайн-`style=`).
+  - `apps/admin/src/main/{store,tournamentStore,tournamentManager,backup,hub,maintenanceQueue,tvServer,sitePublisher,tvPublisher,index}.ts`: блокування обслуговування заброньованих ПК (`ERR_RESERVED`) в `AgentHub` і `MaintenanceQueue`, `TournamentStore` (`tournaments.json` + `.bak` + бекап), `TournamentManager` («Почати» резервує ПК, перемикає екрани й планує сповіщення T-10хв через `diag.notify`; «Завершити» відновлює попередні сцени), `GET /api/tournament` і SSE `tournament`.
+  - `apps/admin/src/renderer/{ReservationModal,PcsView,PcCard,TournamentsView,TvScenesPanel,SiteView,HistoryView}.tsx`: меню й бейдж «Заброньовано з HH:MM» у ПК, нова вкладка «Турніри» (створення/редагування/генерація сітки 4/8/16 або таблиці, рахунок і переможці, вибір ПК/екранів, «Почати» / «Завершити»).
+  - Візуальна перевірка: `task17-reserved-map-1920x1080.png`, `task17-tournament-{4,8,16,table}-1920x1080.png`.
+- **Сайт (`VADE_Cyber_Club`)**:
+  - `functions/api/{club-status,status}.js`: підтримка `reserved` (`reservedFrom` → `since` без витоку `note`), окремий лічильник `counts.reserved`, ігнорування невідомих статусів для зворотної сумісності.
+  - `vade/{club-map,app,config}.js`, `vade/styles.css`, експортовані `vade/tv.{html,js,css}` та синхронізовані `functions/_lib/{tv,map,site-content}-schema.js`; 4-мовні рядки `availability.state.reserved` і `availability.since.reserved`.
+  - Тести: `tests/api.test.mjs` (`reserved` + `reservedFrom`, `counts.reserved`, невідомий статус, нуль приватного `note`).
+- **Результат**: `npm run typecheck` — exit 0; `npm run build:kiosk` & `npm run build:admin` — exit 0; `npm test` (поза sandbox/включно з `agent.test.ts` & `siteSync.test.ts`: **31/31 файлів, 265/265 тестів** зелені); паритет перекладів `uk/pl/en` перевірено `newModules.test.ts`; у `VADE_Cyber_Club` `node --test tests\*.test.mjs` (**56/56**), `check-headers.mjs` і `check-xss-lint.mjs` (33 файли) пройшли.

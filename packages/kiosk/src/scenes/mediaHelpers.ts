@@ -233,3 +233,35 @@ export function parseUpdatedDate(updated: unknown): Date | null {
   }
   return null;
 }
+
+export interface ReservedPcSummary {
+  count: number;
+  labelText: string;
+}
+
+export function summarizeReservedPcs(
+  status: StatusPayload | null,
+  mapRenderer: MapRenderer,
+  i18n: KioskI18n,
+): ReservedPcSummary {
+  if (!status || !Array.isArray(status.pcs)) return { count: 0, labelText: '' };
+  const reserved = status.pcs.filter((p) => mapRenderer.normState(p?.state) === 'reserved');
+  if (!reserved.length) return { count: 0, labelText: '' };
+  const parts = reserved.slice(0, 4).map((p) => {
+    const num =
+      typeof p.pos === 'number' && Number.isInteger(p.pos)
+        ? p.pos
+        : typeof p.id === 'number' && Number.isInteger(p.id)
+          ? p.id
+          : String(p.id ?? p.name ?? '').replace(/^.*:/, '');
+    const fromDate = p.reservedFrom
+      ? parseUpdatedDate(p.reservedFrom)
+      : p.since
+        ? parseUpdatedDate(p.since)
+        : null;
+    const sinceTxt = fromDate ? i18n.ui('availability.since.reserved', { time: i18n.formatClubTime(fromDate) }) : '';
+    return sinceTxt ? `PC ${num} (${sinceTxt})` : `PC ${num}`;
+  });
+  const suffix = reserved.length > 4 ? ` +${reserved.length - 4}` : '';
+  return { count: reserved.length, labelText: `${parts.join(' · ')}${suffix}` };
+}

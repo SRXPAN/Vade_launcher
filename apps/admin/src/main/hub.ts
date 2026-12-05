@@ -2,8 +2,10 @@ import { EventEmitter } from 'node:events';
 import os from 'node:os';
 import {
   buildAgentConfig,
+  ERR_RESERVED,
   isClockDrifted,
   normalizeMac,
+  resolvePcReservation,
   type AgentInfo,
   type AgentStatus,
   type DeployExecArgs,
@@ -23,6 +25,7 @@ import {
   type PcRecord,
   type PcRuntime,
   type PowerAction,
+  type PublicTournament,
   type RestartLauncherApp,
 } from '@vade/protocol';
 import type { ActionOptions, ActionResult, LogBatch, PcAction, PcGamesResult, SteamLoginReply, SteamLoginRequest, UiLogLine } from '../shared/api';
@@ -61,8 +64,25 @@ export class AgentHub extends EventEmitter<HubEvents> {
   /** Checks of pending waitFor() calls, run on every runtime change */
   private readonly waiters = new Set<() => void>();
 
-  constructor(private readonly store: AdminStore) {
+  constructor(
+    private readonly store: AdminStore,
+    private readonly getActiveTournament?: () => PublicTournament | null,
+  ) {
     super();
+  }
+
+  isPcReserved(id: number): boolean {
+    const pc = this.store.pcs.find((p) => p.id === id);
+    if (!pc) return false;
+    return resolvePcReservation(pc, { activeTournament: this.getActiveTournament?.() ?? null }).active;
+  }
+
+  private assertNotReserved(id: number, force: boolean): void {
+    if (!force && this.isPcReserved(id)) {
+      const err = new Error('ПК заброньовано') as Error & { code?: string };
+      err.code = ERR_RESERVED;
+      throw err;
+    }
   }
 
   runtime(id: number): PcRuntime {
@@ -269,8 +289,9 @@ export class AgentHub extends EventEmitter<HubEvents> {
     });
   }
 
-  /** Starts a job and returns its id; errors keep the agent's code (e.g. "occupied"). */
+  /** Starts a job and returns its id; errors keep the agent's code (e.g. "occupied" or "reserved"). */
   async startJob(id: number, mode: JobMode, force: boolean): Promise<string> {
+    this.assertNotReserved(id, force);
     const link = this.onlineLink(id);
     await this.pushConfig(id);
     const r = await link.request('job.start', force ? { mode, force: true } : { mode });
@@ -379,6 +400,7 @@ export class AgentHub extends EventEmitter<HubEvents> {
         return 'Magic Packet надіслано';
       case 'test':
       case 'run': {
+        this.assertNotReserved(id, force);
         const link = this.onlineLink(id);
         await this.pushConfig(id);
         const mode = action === 'test' ? 'test' : 'manual';
@@ -409,6 +431,7 @@ export class AgentHub extends EventEmitter<HubEvents> {
         return r.cancelled ? 'Скасовано' : 'Немає запланованої дії';
       }
       case 'clean-logins': {
+        this.assertNotReserved(id, force);
         const link = this.onlineLink(id);
         await this.pushConfig(id);
         const r = await link.request('session.clean', force ? { force: true } : {}, 120_000);

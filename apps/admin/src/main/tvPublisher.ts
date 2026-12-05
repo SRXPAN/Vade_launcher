@@ -1,5 +1,12 @@
 import { EventEmitter } from 'node:events';
-import { deriveTvConfigUrl, toPublicTvConfig, type SiteSettings, type TvDisplayConfig } from '@vade/protocol';
+import {
+  deriveTvConfigUrl,
+  toPublicTournament,
+  toPublicTvConfig,
+  type PublicTournament,
+  type SiteSettings,
+  type TvDisplayConfig,
+} from '@vade/protocol';
 import type { MediaUploadResult, TvPublishResult, TvPublishStatus, TvRemoteStatus, TvRemoteSyncState } from '../shared/api';
 
 export const DEFAULT_DEBOUNCE_MS = 3_000;
@@ -12,6 +19,7 @@ const LOCAL_VIDEO_ASSET_REF_RE = /^(?:\/tv-assets\/|@asset:)[a-f0-9]{16}\.(mp4|w
 export interface TvPublisherDeps {
   getSiteSettings: () => SiteSettings;
   getHydratedConfig: () => TvDisplayConfig;
+  getActiveTournament?: () => PublicTournament | null;
   uploadMedia?: (bytes: Buffer, filenameHint?: string) => Promise<MediaUploadResult>;
   resolveLocalRefBytes?: (ref: string) => { bytes: Buffer; contentType: string; filename: string } | null;
   userAgent: string;
@@ -333,7 +341,11 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
         hydratedCfg.slides.some((s) => LOCAL_VIDEO_ASSET_REF_RE.test((s.imageDataUrl ?? '').trim())),
     );
     const preUploadedSlides = needsVideoOffload ? await this.offloadLocalVideosBeforePublic(hydratedCfg) : hydratedCfg;
-    const publicCfg = toPublicTvConfig(preUploadedSlides);
+    const activeT = this.d.getActiveTournament?.() ?? null;
+    const withTournament: TvDisplayConfig = activeT
+      ? { ...preUploadedSlides, activeTournament: toPublicTournament(activeT) }
+      : { ...preUploadedSlides, activeTournament: null };
+    const publicCfg = toPublicTvConfig(withTournament);
     const cfg = this.d.uploadMedia ? await this.offloadPublicMedia(publicCfg) : publicCfg;
     const body = JSON.stringify(cfg);
     const bytes = Buffer.byteLength(body, 'utf8');

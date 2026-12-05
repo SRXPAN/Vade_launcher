@@ -1,3 +1,4 @@
+import type { PublicTournament, TvAnnouncementOverlay } from '../../../protocol/src/types';
 import type {
   ExternalQrApi,
   ResolvedKioskConfig,
@@ -19,6 +20,8 @@ export interface KioskRenderState {
   activeSlides: TvSlidePayload[];
   status: StatusPayload | null;
   siteContent: SiteContentPayload | null;
+  announcement?: TvAnnouncementOverlay | null;
+  tournament?: PublicTournament | null;
   now: Date;
   kioskCfg: ResolvedKioskConfig;
   siteCfg: VadeSiteConfig;

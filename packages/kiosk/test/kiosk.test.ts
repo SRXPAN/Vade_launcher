@@ -964,4 +964,299 @@ describe('@vade/kiosk config & dual status parsing (R3)', () => {
     expect(qrTextsEncoded.length).toBeGreaterThanOrEqual(1);
     expect([...new Set(qrTextsEncoded)]).toEqual(['https://vade.pl/?utm_source=tv&utm_medium=screen&utm_campaign=hall-1#book']);
   });
+
+  it('overlays emergency SSE announcement, auto-reverts after until, and renders reserved PCs & tournament 4/8/16 brackets + table', async () => {
+    const makeDomNode = (tagName: string) => {
+      const attrs = new Map<string, string>();
+      const children: Array<ReturnType<typeof makeDomNode>> = [];
+      let _text = '';
+      const node = {
+        tagName: tagName.toLowerCase(),
+        className: '',
+        id: '',
+        hidden: false,
+        src: '',
+        alt: '',
+        width: 0,
+        height: 0,
+        dataset: {} as Record<string, string>,
+        style: { setProperty() {} },
+        children,
+        set textContent(v: string) {
+          _text = String(v ?? '');
+          children.length = 0;
+        },
+        get textContent(): string {
+          return _text + children.map((c) => c.textContent).join(' ');
+        },
+        appendChild(ch: ReturnType<typeof makeDomNode>) {
+          children.push(ch);
+          return ch;
+        },
+        setAttribute(k: string, v: string) {
+          attrs.set(k, String(v));
+        },
+        getAttribute(k: string) {
+          return attrs.get(k) ?? null;
+        },
+        get childElementCount() {
+          return children.length;
+        },
+        toMarkup(): string {
+          const cls = node.className ? ` class="${node.className}"` : '';
+          const inner = children.length ? children.map((c) => c.toMarkup()).join('') : _text;
+          return `<${node.tagName}${cls}>${inner}</${node.tagName}>`;
+        },
+      };
+      return node;
+    };
+
+    const sseHandlers = new Map<string, Array<(ev: { data: string }) => void>>();
+    const stageNode = makeDomNode('div');
+    const elements: Record<string, ReturnType<typeof makeMockElement> & { children?: unknown[]; appendChild?: (c: unknown) => unknown; toMarkup?: () => string }> = {
+      tvRoot: makeMockElement('tvRoot'),
+      tvLogo: makeMockElement('tvLogo'),
+      tvBrand: makeMockElement('tvBrand'),
+      tvTitle: makeMockElement('tvTitle'),
+      tvZones: makeMockElement('tvZones'),
+      tvMap: makeMockElement('tvMap'),
+      tvLegend: makeMockElement('tvLegend'),
+      tvClock: makeMockElement('tvClock'),
+      tvReconnect: makeMockElement('tvReconnect'),
+      tvReconnectText: makeMockElement('tvReconnectText'),
+      tvUpdated: makeMockElement('tvUpdated'),
+      tvRight: makeMockElement('tvRight'),
+      tvBanners: makeMockElement('tvBanners'),
+      tvQrRow: makeMockElement('tvQrRow'),
+      tvSceneStage: Object.assign(makeMockElement('tvSceneStage'), {
+        children: stageNode.children,
+        appendChild: stageNode.appendChild.bind(stageNode),
+        toMarkup: stageNode.toMarkup.bind(stageNode),
+      }),
+    };
+
+    // Keep textContent synced on stageNode when tournament.ts clears stage.textContent = ''
+    Object.defineProperty(elements.tvSceneStage, 'textContent', {
+      get: () => stageNode.textContent,
+      set: (v: string) => {
+        stageNode.textContent = v;
+      },
+    });
+
+    class MockEventSource {
+      static CLOSED = 2;
+      readyState = 1;
+      constructor(public url: string) {}
+      addEventListener(name: string, fn: (ev: { data: string }) => void) {
+        const list = sseHandlers.get(name) ?? [];
+        list.push(fn);
+        sseHandlers.set(name, list);
+      }
+      close() {}
+    }
+
+    const { generateSingleEliminationBracket, generateTableMatches } = await import('../../protocol/src/tournament');
+
+    let currentTourney: unknown = null;
+    const timeouts: Array<{ fn: () => void; ms: number }> = [];
+    let currentNowMs = Date.parse('2026-12-05T18:00:00.000Z');
+    class MockDate extends Date {
+      constructor(...args: unknown[]) {
+        if (args.length === 0) super(currentNowMs);
+        else super(...(args as [string | number]));
+      }
+      static now() {
+        return currentNowMs;
+      }
+    }
+
+    const sandbox: Record<string, unknown> = {
+      console,
+      AbortController,
+      URL,
+      URLSearchParams,
+      Intl,
+      JSON,
+      Math,
+      Date: MockDate,
+      Set,
+      Map,
+      Array,
+      Object,
+      String,
+      Number,
+      Boolean,
+      RegExp,
+      encodeURIComponent,
+      EventSource: MockEventSource,
+      setTimeout: (fn: () => void, ms: number) => {
+        timeouts.push({ fn, ms });
+        return timeouts.length;
+      },
+      clearTimeout: () => {},
+      setInterval: () => 1,
+      innerWidth: 1920,
+      innerHeight: 1080,
+      fetch: async (url: string) => {
+        if (url === '/api/map-layout') {
+          return {
+            ok: true,
+            json: async () => ({
+              version: 1,
+              cols: 8,
+              rows: 6,
+              pcs: [{ id: 1, x: 1, y: 1 }, { id: 2, x: 2, y: 1 }],
+              walls: [],
+              landmarks: [],
+              labels: [],
+              zones: [],
+            }),
+          };
+        }
+        if (url === '/api/status') {
+          return {
+            ok: true,
+            json: async () => ({
+              updated: '2026-12-05T18:00:00.000Z',
+              pcs: [
+                { id: 1, zone: 'Regular', state: 'reserved', reservedFrom: '2026-12-05T18:00:00.000Z' },
+                { id: 2, zone: 'Regular', state: 'free' },
+              ],
+            }),
+          };
+        }
+        if (url === '/api/tv-config') {
+          return {
+            ok: true,
+            json: async () => ({
+              schemaVersion: 3,
+              updatedAt: 1,
+              lang: 'uk',
+              slides: [],
+              qrCards: [],
+              scenes: [
+                { id: 'map_promo', name: 'Map', type: 'map_promo' },
+                { id: 'tournament', name: 'Cup', type: 'tournament' },
+              ],
+              screens: [{ id: 'hall-1', name: 'Hall 1', sceneId: 'map_promo' }],
+            }),
+          };
+        }
+        if (url === '/api/tournament') {
+          return { ok: true, json: async () => currentTourney };
+        }
+        return { ok: true, json: async () => ({}) };
+      },
+      location: { search: '?screen=hall-1' },
+      navigator: {},
+      document: {
+        documentElement: makeMockElement('html'),
+        body: makeMockElement('body'),
+        title: '',
+        hidden: false,
+        getElementById: (id: string) => elements[id] ?? null,
+        createElement: (tag: string) => makeDomNode(tag),
+        addEventListener() {},
+      },
+      VADE_KIOSK_CONFIG: { mode: 'lan' },
+    };
+    sandbox.window = sandbox;
+
+    const tvJs = fs.readFileSync(path.join(kioskDistDir, 'tv.js'), 'utf8');
+    vm.runInNewContext(tvJs, sandbox, { filename: 'tv.js' });
+    await new Promise((r) => setTimeout(r, 35));
+
+    // Reserved PC renders with distinct class & "заброньовано з HH:MM"
+    expect(normState('reserved')).toBe('reserved');
+    expect(elements.tvMap.innerHTML).toContain('map-pc--reserved');
+    expect(elements.tvLegend.innerHTML).toContain('tv-key--reserved');
+    expect(elements.tvLegend.innerHTML).toContain('заброньовано з');
+
+    // Emergency SSE announce overlays announcement scene immediately and expires cleanly
+    const emitSse = (ev: string, data: unknown) => {
+      for (const h of sseHandlers.get(ev) ?? []) h({ data: JSON.stringify(data) });
+    };
+    emitSse('announce', {
+      text: { ua: 'Зал зачиняється о 00:00', pl: 'Zamykamy o 00:00' },
+      until: '2026-12-05T18:05:00.000Z',
+      screens: ['hall-1'],
+      severity: 'urgent',
+    });
+    expect(elements.tvRoot.hidden).toBe(true);
+    expect(elements.tvSceneStage.hidden).toBe(false);
+    expect(elements.tvSceneStage.innerHTML).toContain('Зал зачиняється о 00:00');
+    expect(elements.tvSceneStage.innerHTML).not.toMatch(/\bstyle\s*=/i);
+
+    // Advance clock past until and fire expiry timeout -> auto-reverts to map_promo
+    currentNowMs = Date.parse('2026-12-05T18:05:01.000Z');
+    const expiryCb = timeouts.find((t) => t.ms >= 290_000);
+    expect(expiryCb).toBeTruthy();
+    expiryCb?.fn();
+    expect(elements.tvRoot.hidden).toBe(false);
+    expect(elements.tvSceneStage.hidden).toBe(true);
+
+    // Clear SSE command clears immediately too
+    emitSse('announce', { text: 'Test 2', until: '2026-12-05T18:10:00.000Z' });
+    expect(elements.tvRoot.hidden).toBe(true);
+    emitSse('announce', null);
+    expect(elements.tvRoot.hidden).toBe(false);
+
+    // Switch screen to tournament scene and test 4, 8, 16 brackets + table standings
+    emitSse('config', {
+      schemaVersion: 3,
+      updatedAt: 2,
+      lang: 'uk',
+      slides: [],
+      qrCards: [],
+      scenes: [{ id: 'tournament', name: 'Cup', type: 'tournament' }],
+      screens: [{ id: 'hall-1', name: 'Hall 1', sceneId: 'tournament' }],
+    });
+
+    for (const size of [4, 8, 16] as const) {
+      const teams = Array.from({ length: size }, (_, i) => `Squad ${i + 1}`);
+      const matches = generateSingleEliminationBracket(teams, [1, 2, 3, 4]);
+      currentTourney = {
+        id: `t-${size}`,
+        name: `VADE ${size} Cup`,
+        game: 'CS2',
+        startAt: '2026-12-05T19:00:00.000Z',
+        pcIds: [1, 2, 3, 4],
+        participants: teams,
+        format: 'single_elimination',
+        matches,
+        status: 'active',
+        screenIds: ['hall-1'],
+        createdAt: '2026-12-05T18:00:00.000Z',
+        updatedAt: '2026-12-05T18:00:00.000Z',
+      };
+      emitSse('tournament', currentTourney);
+      const markup = stageNode.toMarkup();
+      expect(markup).toContain(`VADE ${size} Cup`);
+      expect(markup).toContain(`tv-bracket--${size}`);
+      expect(markup).toContain('Squad 1');
+      expect(markup).not.toMatch(/\bstyle\s*=/i);
+    }
+
+    // Table format standings
+    const tableTeams = ['Alpha', 'Beta', 'Gamma', 'Delta'];
+    emitSse('tournament', {
+      id: 't-table',
+      name: 'VADE League',
+      game: 'Valorant',
+      startAt: '2026-12-05T19:00:00.000Z',
+      pcIds: [5, 6],
+      participants: tableTeams,
+      format: 'table',
+      matches: generateTableMatches(tableTeams, [5, 6]),
+      status: 'active',
+      screenIds: ['hall-1'],
+      createdAt: '2026-12-05T18:00:00.000Z',
+      updatedAt: '2026-12-05T18:00:00.000Z',
+    });
+    const tableMarkup = stageNode.toMarkup();
+    expect(tableMarkup).toContain('VADE League');
+    expect(tableMarkup).toContain('tv-standings');
+    expect(tableMarkup).toContain('Alpha');
+    expect(tableMarkup).not.toMatch(/\bstyle\s*=/i);
+  });
 });

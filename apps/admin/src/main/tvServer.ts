@@ -8,11 +8,15 @@ import {
   extractMediaKey,
   publicPcStatus,
   qrToSvg,
+  resolveActiveAnnouncement,
+  resolvePcReservation,
   sanitizeTvScreenId,
   type MapLayout,
   type PcRecord,
   type PcRuntime,
+  type PublicTournament,
   type SiteContent,
+  type TvAnnouncementOverlay,
   type TvDisplayConfig,
 } from '@vade/protocol';
 import type {
@@ -37,6 +41,7 @@ export interface TvServerDeps {
   getRuntime: (id: number) => PcRuntime | undefined;
   getMapLayout: () => MapLayout;
   getSiteContent?: () => SiteContent;
+  getActiveTournament?: () => PublicTournament | null;
   getSiteUrl?: () => string;
   getLocalIps: () => string[];
   /** Optional override directory containing built `@vade/kiosk` static assets. */
@@ -47,12 +52,13 @@ export interface TvServerDeps {
   retryDelaysMs?: readonly number[];
 }
 
-export type TvPublicPcState = 'free' | 'busy' | 'maintenance' | 'offline';
+export type TvPublicPcState = 'free' | 'busy' | 'reserved' | 'maintenance' | 'offline';
 
 export interface TvStatusResponse {
   updated: string;
   free: number;
   busy: number;
+  reserved: number;
   maintenance: number;
   offline: number;
   total: number;
@@ -62,6 +68,7 @@ export interface TvStatusResponse {
     zone: string;
     pos: { x: number; y: number } | null;
     state: TvPublicPcState;
+    reservedFrom?: string;
   }>;
 }
 
@@ -217,6 +224,18 @@ export class TvServer extends EventEmitter<{
   notifyContent(): void {
     if (!this.running || this.sseClients.size === 0 || !this.d.getSiteContent) return;
     this.broadcastSse('content', this.d.getSiteContent());
+  }
+
+  /** Immediately pushes or clears an emergency announcement overlay across connected LAN displays. */
+  notifyAnnouncement(announcement: TvAnnouncementOverlay | null): void {
+    if (!this.running || this.sseClients.size === 0) return;
+    this.broadcastSse('announce', announcement);
+  }
+
+  /** Immediately pushes the updated active tournament (bracket/scores/seats) to connected LAN displays. */
+  notifyTournament(): void {
+    if (!this.running || this.sseClients.size === 0 || !this.d.getActiveTournament) return;
+    this.broadcastSse('tournament', this.d.getActiveTournament());
   }
 
   /** Returns a snapshot of recent server log entries (oldest first, capped at `TV_SERVER_MAX_LOGS`). */
@@ -665,25 +684,31 @@ export class TvServer extends EventEmitter<{
 
     let free = 0;
     let busy = 0;
+    let reserved = 0;
     let maintenance = 0;
     let offline = 0;
+    const activeTournament = this.d.getActiveTournament?.() ?? null;
+    const nowMs = Date.now();
 
     const pcs = [...this.d.getPcs()]
       .sort((a, b) => a.id - b.id)
       .map((pc) => {
-        const pub = publicPcStatus(this.d.getRuntime(pc.id), pc);
+        const pub = publicPcStatus(this.d.getRuntime(pc.id), pc, { nowMs, activeTournament });
         const state: TvPublicPcState = pub === 'occupied' ? 'busy' : pub;
         if (state === 'free') free++;
         else if (state === 'busy') busy++;
+        else if (state === 'reserved') reserved++;
         else if (state === 'maintenance') maintenance++;
         else offline++;
 
+        const resInfo = state === 'reserved' ? resolvePcReservation(pc, { nowMs, activeTournament }) : null;
         return {
           id: pc.id,
           name: pc.name ?? `PC-${pc.id}`,
           zone: pc.zone,
           pos: posMap.get(pc.id) ?? null,
           state,
+          ...(resInfo?.from ? { reservedFrom: resInfo.from } : {}),
         };
       });
 
@@ -691,6 +716,7 @@ export class TvServer extends EventEmitter<{
       updated: new Date().toISOString(),
       free,
       busy,
+      reserved,
       maintenance,
       offline,
       total: pcs.length,
@@ -789,6 +815,11 @@ export class TvServer extends EventEmitter<{
 
     if (pathname === '/api/site-content') {
       this.sendJson(res, req.method, this.d.getSiteContent ? this.d.getSiteContent() : {});
+      return;
+    }
+
+    if (pathname === '/api/tournament') {
+      this.sendJson(res, req.method, this.d.getActiveTournament ? this.d.getActiveTournament() : null);
       return;
     }
 
@@ -1108,6 +1139,13 @@ export class TvServer extends EventEmitter<{
       writeEvent('layout', this.d.getMapLayout());
       if (this.d.getSiteContent) {
         writeEvent('content', this.d.getSiteContent());
+      }
+      if (this.d.getActiveTournament) {
+        writeEvent('tournament', this.d.getActiveTournament());
+      }
+      const activeAnn = resolveActiveAnnouncement(this.d.getConfig().announcement, screen);
+      if (activeAnn) {
+        writeEvent('announce', activeAnn);
       }
     } catch {
       this.removeSseClient(res, true);

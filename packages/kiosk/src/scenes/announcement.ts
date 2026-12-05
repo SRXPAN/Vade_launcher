@@ -1,6 +1,20 @@
+import type { TvAnnouncementText } from '../../../protocol/src/types';
 import { esc } from '../i18n';
 import { computeZoneGroups } from './mediaHelpers';
 import type { KioskRenderState, KioskSceneModule } from './types';
+
+function resolveAnnouncementText(raw: TvAnnouncementText, lang: string): string {
+  if (typeof raw === 'string') return raw.trim();
+  if (!raw || typeof raw !== 'object') return '';
+  const mappedLang = lang === 'uk' ? 'ua' : lang;
+  const candidate =
+    (mappedLang === 'pl' ? raw.pl : mappedLang === 'ua' ? raw.ua : mappedLang === 'en' ? raw.en : undefined) ??
+    raw.pl ??
+    raw.ua ??
+    raw.en ??
+    '';
+  return String(candidate).trim();
+}
 
 export function createAnnouncementScene(): KioskSceneModule {
   return {
@@ -12,9 +26,23 @@ export function createAnnouncementScene(): KioskSceneModule {
 
       const site = state.siteCfg.site ?? {};
       const opts = state.scene.options ?? {};
-      const sev = opts.severity === 'urgent' || opts.severity === 'warn' ? opts.severity : 'info';
-      const title = opts.title?.trim() || state.scene.name || state.i18n.ui('availability.scenes.announcementTitle');
-      const body = opts.body?.trim() || '';
+      const overlay = state.announcement;
+      const sevRaw = overlay?.severity ?? opts.severity;
+      const sev = sevRaw === 'urgent' || sevRaw === 'warn' ? sevRaw : 'info';
+
+      const overlayBody = overlay ? resolveAnnouncementText(overlay.text, state.i18n.getLang()) : '';
+      const untilMs = overlay?.until ? Date.parse(overlay.until) : NaN;
+      const untilText = Number.isFinite(untilMs)
+        ? state.i18n.ui('availability.scenes.untilTime', { time: state.i18n.formatClubTime(new Date(untilMs)) })
+        : '';
+
+      const title = overlay
+        ? overlayBody || state.i18n.ui('availability.scenes.announcementTitle')
+        : opts.title?.trim() || state.scene.name || state.i18n.ui('availability.scenes.announcementTitle');
+      const body = overlay ? untilText : opts.body?.trim() || '';
+      const badgeLabel = overlay
+        ? state.i18n.ui('availability.scenes.emergencyBadge')
+        : sev.toUpperCase();
 
       const hasPcs = Boolean(state.status && Array.isArray(state.status.pcs) && state.status.pcs.length);
       const groups = computeZoneGroups(state.status, state.mapRenderer, state.i18n);
@@ -40,7 +68,7 @@ export function createAnnouncementScene(): KioskSceneModule {
 
           <main class="tv-announce-stage">
             <div class="tv-announce-card tv-announce-card--${sev}">
-              <span class="tv-announce-badge tv-announce-badge--${sev}">${esc(sev.toUpperCase())}</span>
+              <span class="tv-announce-badge tv-announce-badge--${sev}">${esc(badgeLabel)}</span>
               <h2 class="tv-announce-title">${esc(title)}</h2>
               ${body ? `<p class="tv-announce-body">${esc(body)}</p>` : ''}
             </div>

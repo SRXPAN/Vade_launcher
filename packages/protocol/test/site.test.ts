@@ -360,11 +360,113 @@ describe('generated site schema bundles', () => {
         { cols: 12, rows: 10, pcs: [{ id: 1, x: 2, y: 3, ip: '10.0.0.1' }] },
         defaultMapLayout(),
       ];
-      for (const mapInput of mapInputs) {
+  for (const mapInput of mapInputs) {
         expect(siteMap.sanitizePublicMapLayout(mapInput)).toEqual(sanitizePublicMapLayout(mapInput));
       }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('computes reserved PC status from manual reservation & active tournament without leaking private note', () => {
+    const now = new Date('2026-12-05T18:15:00.000Z');
+    const freeStatus: AgentStatus = {
+      state: 'idle',
+      job: null,
+      lastJob: null,
+      nextRunAt: null,
+      pendingPower: null,
+      configRev: null,
+      steamcmdInstalled: true,
+      dryRun: false,
+      occupancy: 'free',
+    };
+    const busyStatus: AgentStatus = { ...freeStatus, occupancy: 'occupied' };
+
+    const pcs = [
+      // Active manual reservation with private note (even offline reports reserved)
+      {
+        id: 1,
+        ip: '10.0.0.1',
+        mac: 'aa:bb:cc:dd:ee:01',
+        zone: 'Regular',
+        reservation: {
+          from: '2026-12-05T18:00:00.000Z',
+          to: '2026-12-05T20:00:00.000Z',
+          note: 'PRIVATE_PHONE_0501234567_ALEX',
+        },
+      },
+      // Manual reservation already expired -> free if online & idle
+      {
+        id: 2,
+        ip: '10.0.0.2',
+        mac: 'aa:bb:cc:dd:ee:02',
+        zone: 'Regular',
+        reservation: {
+          from: '2026-12-05T14:00:00.000Z',
+          to: '2026-12-05T17:00:00.000Z',
+          note: 'EXPIRED_NOTE',
+        },
+      },
+      // Reserved via active tournament, currently free agent -> reserved
+      { id: 3, ip: '10.0.0.3', mac: 'aa:bb:cc:dd:ee:03', zone: 'Stream' },
+      // Reserved via manual reservation, but player already seated (occupied) -> occupied
+      {
+        id: 4,
+        ip: '10.0.0.4',
+        mac: 'aa:bb:cc:dd:ee:04',
+        zone: 'Regular',
+        reservation: {
+          from: '2026-12-05T18:00:00.000Z',
+          to: '2026-12-05T20:00:00.000Z',
+          note: 'SHOULD_STAY_PRIVATE',
+        },
+      },
+    ];
+
+    const rts = new Map<number, PcRuntime>([
+      [1, { pcId: 1, link: 'offline', info: null, status: null, sleeping: false, lastSeen: null, lastError: null, wolSentAt: null }],
+      [2, { pcId: 2, link: 'online', info: null, status: freeStatus, sleeping: false, lastSeen: null, lastError: null, wolSentAt: null }],
+      [3, { pcId: 3, link: 'online', info: null, status: freeStatus, sleeping: false, lastSeen: null, lastError: null, wolSentAt: null }],
+      [4, { pcId: 4, link: 'online', info: null, status: busyStatus, sleeping: false, lastSeen: null, lastError: null, wolSentAt: null }],
+    ]);
+
+    const payload = buildSitePayload(pcs, (id) => rts.get(id), now, {
+      activeTournament: {
+        status: 'active',
+        pcIds: [3],
+        startAt: '2026-12-05T18:30:00.000Z',
+      },
+    });
+
+    expect(payload.pcs).toEqual([
+      { id: 1, zone: 'Regular', status: 'reserved', reservedFrom: '2026-12-05T18:00:00.000Z' },
+      { id: 2, zone: 'Regular', status: 'free' },
+      { id: 3, zone: 'Stream', status: 'reserved', reservedFrom: '2026-12-05T18:30:00.000Z' },
+      { id: 4, zone: 'Regular', status: 'occupied' },
+    ]);
+
+    const json = JSON.stringify(payload);
+    expect(json).not.toContain('PRIVATE_PHONE_0501234567_ALEX');
+    expect(json).not.toContain('EXPIRED_NOTE');
+    expect(json).not.toContain('SHOULD_STAY_PRIVATE');
+    expect(json).not.toContain('"note"');
+
+    // Reserved PCs are NOT counted as free
+    expect(payload.pcs.filter((p) => p.status === 'free')).toHaveLength(1);
+
+    // Signature detects reservedFrom change
+    const p2 = buildSitePayload(
+      [{ ...pcs[0], reservation: { from: '2026-12-05T18:10:00.000Z', to: '2026-12-05T20:00:00.000Z' } }],
+      (id) => rts.get(id),
+      now,
+    );
+    const p1 = buildSitePayload([pcs[0]], (id) => rts.get(id), now);
+    expect(sitePayloadSignature(p1)).not.toBe(sitePayloadSignature(p2));
+
+    // Legacy site allowlist (without reserved) skips reserved entries safely without crashing
+    const LEGACY_STATE = { free: 'free', occupied: 'busy', maintenance: 'maintenance', offline: 'offline' };
+    const filtered = payload.pcs.filter((p) => Object.hasOwn(LEGACY_STATE, p.status));
+    expect(filtered.map((p) => p.id)).toEqual([2, 4]);
   });
 });

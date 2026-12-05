@@ -6,6 +6,7 @@ import { createNightScene } from './night';
 import { createPricesScene } from './prices';
 import { createPromoFullScene } from './promoFull';
 import { createStreamScene } from './stream';
+import { createTournamentScene } from './tournament';
 import type { KioskSceneModule } from './types';
 
 export type { KioskRenderState, KioskSceneModule } from './types';
@@ -18,6 +19,7 @@ const VALID_TYPES = new Set<TvSceneType>([
   'stream',
   'announcement',
   'night',
+  'tournament',
 ]);
 
 export function createSceneModules(): Record<TvSceneType, KioskSceneModule> {
@@ -29,6 +31,7 @@ export function createSceneModules(): Record<TvSceneType, KioskSceneModule> {
     stream: createStreamScene(),
     announcement: createAnnouncementScene(),
     night: createNightScene(),
+    tournament: createTournamentScene(),
   };
 }
 

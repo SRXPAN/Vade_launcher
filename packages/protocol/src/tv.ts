@@ -1,10 +1,13 @@
 import { isSafeMediaImageUrl, isSafeMediaUrl } from './media';
 import { formatHHMM, parseHHMM } from './schedule';
 import { deriveSiteEndpointUrl } from './siteUrl';
+import { toPublicTournament } from './tournament';
 import { sanitizeTimestampIso, WARSAW_TIMEZONE } from './warsawTime';
 import type {
   PublicTvDisplayConfig,
+  TvAnnouncementOverlay,
   TvAnnouncementSeverity,
+  TvAnnouncementText,
   TvDisplayConfig,
   TvLang,
   TvQrBgType,
@@ -36,8 +39,13 @@ export const TV_SCENE_TYPES: readonly TvSceneType[] = [
   'stream',
   'announcement',
   'night',
+  'tournament',
 ] as const;
 export const TV_SEASONAL_THEMES: readonly TvSeasonalTheme[] = ['none', 'snow', 'halloween'] as const;
+export const TV_DEFAULT_ANNOUNCEMENT_TEMPLATES = [
+  'Зал закривається о 00:00',
+  'Турнір починається через 10 хв',
+] as const;
 
 export const TV_LIMITS = {
   maxSlides: 8,
@@ -303,6 +311,91 @@ function sanitizeTicker(raw: unknown): TvTickerConfig | undefined {
   return { enabled, speed, text };
 }
 
+/** Sanitizes an emergency announcement overlay; returns `null` when missing valid text or expiry timestamp. */
+export function sanitizeAnnouncementOverlay(raw: unknown): TvAnnouncementOverlay | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const until = sanitizeTimestampIso(rec.until);
+  if (!until) return null;
+
+  const cleanAnnText = (v: unknown): string =>
+    typeof v === 'string' ? v.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 500) : '';
+
+  let text: TvAnnouncementText | null = null;
+  if (typeof rec.text === 'string') {
+    const s = cleanAnnText(rec.text);
+    if (s) text = s;
+  } else if (rec.text && typeof rec.text === 'object' && !Array.isArray(rec.text)) {
+    const obj = rec.text as Record<string, unknown>;
+    const pl = cleanAnnText(obj.pl);
+    const ua = cleanAnnText(obj.ua ?? obj.uk);
+    const en = cleanAnnText(obj.en);
+    if (pl || ua || en) {
+      text = {
+        ...(pl ? { pl } : {}),
+        ...(ua ? { ua } : {}),
+        ...(en ? { en } : {}),
+      };
+    }
+  }
+  if (!text) return null;
+
+  const screens: string[] = [];
+  if (Array.isArray(rec.screens)) {
+    const seen = new Set<string>();
+    for (const item of rec.screens) {
+      if (screens.length >= TV_LIMITS.maxScreens) break;
+      if (typeof item !== 'string') continue;
+      const cleanId = item.trim();
+      if (!TV_SCREEN_ID_RE.test(cleanId) || seen.has(cleanId)) continue;
+      seen.add(cleanId);
+      screens.push(cleanId);
+    }
+  }
+
+  const severity: TvAnnouncementSeverity =
+    rec.severity === 'info' || rec.severity === 'warn' || rec.severity === 'urgent' ? rec.severity : 'urgent';
+
+  return {
+    text,
+    until,
+    ...(screens.length > 0 ? { screens } : {}),
+    severity,
+  };
+}
+
+/** Returns the active announcement overlay for `screenId` at `now`, or `null` if expired or targeting other screens. */
+export function resolveActiveAnnouncement(
+  announcement: TvAnnouncementOverlay | null | undefined,
+  screenId: string,
+  now: Date | number | string = new Date(),
+): TvAnnouncementOverlay | null {
+  const clean = sanitizeAnnouncementOverlay(announcement);
+  if (!clean) return null;
+  const nowMs = now instanceof Date ? now.getTime() : typeof now === 'number' ? now : Date.parse(String(now));
+  const untilMs = Date.parse(clean.until);
+  if (!Number.isFinite(nowMs) || !Number.isFinite(untilMs) || untilMs <= nowMs) return null;
+  const cleanScreen = sanitizeTvScreenId(screenId);
+  if (clean.screens && clean.screens.length > 0 && !clean.screens.includes(cleanScreen)) return null;
+  return clean;
+}
+
+/** Sanitizes saved announcement quick-insert templates (admin LAN only). */
+export function sanitizeAnnouncementTemplates(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [...TV_DEFAULT_ANNOUNCEMENT_TEMPLATES];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (out.length >= 20) break;
+    if (typeof item !== 'string') continue;
+    const clean = item.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 200);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
 function sanitizeScreenSchedule(raw: unknown, validSceneIds: Set<string>): TvScreenScheduleRule[] | undefined {
   if (!Array.isArray(raw) || raw.length === 0) return undefined;
   const rules: TvScreenScheduleRule[] = [];
@@ -462,6 +555,9 @@ function sanitizeSceneOptions(type: TvSceneType, rawOpts: unknown): TvSceneOptio
     if (typeof src.showClock === 'boolean') out.showClock = src.showClock;
   } else if (type === 'map_promo' || type === 'map_only') {
     if (typeof src.largeCounters === 'boolean') out.largeCounters = src.largeCounters;
+  } else if (type === 'tournament') {
+    const tid = typeof src.tournamentId === 'string' ? src.tournamentId.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 48) : '';
+    if (tid) out.tournamentId = tid;
   }
 
   return Object.keys(out).length > 0 ? out : undefined;
@@ -632,6 +728,13 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
   const seasonalThemeRaw = sanitizeSeasonalTheme(src.seasonalTheme !== undefined ? src.seasonalTheme : base.seasonalTheme);
   const seasonalTheme = seasonalThemeRaw === 'snow' || seasonalThemeRaw === 'halloween' ? seasonalThemeRaw : undefined;
   const ticker = sanitizeTicker(src.ticker !== undefined ? src.ticker : base.ticker);
+  const rawAnn = src.announcement !== undefined ? src.announcement : base.announcement;
+  const announcement = rawAnn === null ? null : sanitizeAnnouncementOverlay(rawAnn);
+  const announcementTemplates = sanitizeAnnouncementTemplates(
+    src.announcementTemplates !== undefined ? src.announcementTemplates : base.announcementTemplates,
+  );
+  const rawTourney = src.activeTournament !== undefined ? src.activeTournament : base.activeTournament;
+  const activeTournament = rawTourney === null ? null : toPublicTournament(rawTourney);
 
   return {
     schemaVersion: TV_SCHEMA_VERSION,
@@ -643,6 +746,9 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
     autoPublish,
     ...(seasonalTheme ? { seasonalTheme } : {}),
     ...(ticker ? { ticker } : {}),
+    ...(announcement ? { announcement } : {}),
+    announcementTemplates,
+    ...(activeTournament ? { activeTournament } : {}),
     slides,
     qrCards,
     scenes,
@@ -683,6 +789,8 @@ export function sanitizePublicTvConfig(raw: unknown, fallbackUpdatedAt?: number)
   const seasonalThemeRaw = sanitizeSeasonalTheme(src.seasonalTheme);
   const seasonalTheme = seasonalThemeRaw === 'snow' || seasonalThemeRaw === 'halloween' ? seasonalThemeRaw : undefined;
   const ticker = sanitizeTicker(src.ticker);
+  const announcement = sanitizeAnnouncementOverlay(src.announcement);
+  const activeTournament = toPublicTournament(src.activeTournament);
 
   return {
     schemaVersion: TV_SCHEMA_VERSION,
@@ -691,6 +799,8 @@ export function sanitizePublicTvConfig(raw: unknown, fallbackUpdatedAt?: number)
     defaultSlideDurationSec,
     ...(seasonalTheme ? { seasonalTheme } : {}),
     ...(ticker ? { ticker } : {}),
+    ...(announcement ? { announcement } : {}),
+    ...(activeTournament ? { activeTournament } : {}),
     slides,
     qrCards,
     scenes,

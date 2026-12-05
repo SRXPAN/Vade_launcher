@@ -37,6 +37,7 @@ import { ClubMap, type SelectMode } from './map/ClubMap';
 import { NotifyModal } from './NotifyModal';
 import { PcCard } from './PcCard';
 import { PcEditor } from './PcEditor';
+import { ReservationModal } from './ReservationModal';
 import { useRole } from './role';
 import { AgentUpdateDialog, QueueDialog, RunBar } from './RunDialogs';
 import { ScanDialog } from './ScanDialog';
@@ -98,6 +99,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
   const [logPc, setLogPc] = useState<number | null>(null);
   const [diagPc, setDiagPc] = useState<number | null>(null);
   const [noteFor, setNoteFor] = useState<PcRecord | null>(null);
+  const [reserveFor, setReserveFor] = useState<PcRecord | null>(null);
   const [shiftNotesOpen, setShiftNotesOpen] = useState(false);
   const [shiftMacro, setShiftMacro] = useState<'open' | 'close' | null>(null);
   const [notifyPc, setNotifyPc] = useState<PcRecord | null>(null);
@@ -575,6 +577,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
                   onUpdateAgent={openUpdate}
                   onToggleRepair={(p) => void handleToggleRepair(p)}
                   onEditNote={setNoteFor}
+                  onEditReservation={setReserveFor}
                   onNotify={setNotifyPc}
                   onRestoreHz={(p) => void handleRestoreHz(p)}
                   onRestartLauncher={(p, app) => void handleRestartLauncher(p, app)}
@@ -606,6 +609,13 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
           pc={noteFor}
           operatorName={roleState.operatorName || undefined}
           onClose={() => setNoteFor(null)}
+          onSaved={setPcs}
+        />
+      )}
+      {reserveFor && (
+        <ReservationModal
+          pc={reserveFor}
+          onClose={() => setReserveFor(null)}
           onSaved={setPcs}
         />
       )}

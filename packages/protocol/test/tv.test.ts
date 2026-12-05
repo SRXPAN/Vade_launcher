@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   appendTvQrUtm,
+  DEFAULT_ANNOUNCEMENT_TEMPLATES,
   DEFAULT_TV_PORT,
   DEFAULT_TV_SCENE_ID,
   DEFAULT_TV_SCREEN_ID,
@@ -18,8 +19,11 @@ import {
   isWifiQrText,
   qrToSvg,
   qrToSvgDataUrl,
+  resolveActiveAnnouncement,
   resolveScreenState,
   resolveStreamEmbedUrl,
+  sanitizeAnnouncementOverlay,
+  sanitizeAnnouncementTemplates,
   sanitizePublicTvConfig,
   sanitizeQrText,
   sanitizeScenes,
@@ -51,6 +55,7 @@ describe('TV Display config contracts', () => {
       localServerEnabled: true,
       localServerPort: DEFAULT_TV_PORT,
       autoPublish: true,
+      announcementTemplates: [...DEFAULT_ANNOUNCEMENT_TEMPLATES],
       slides: [],
       qrCards: [],
       scenes: [{ id: 'map_promo', name: 'Map + Promo', type: 'map_promo' }],
@@ -461,8 +466,8 @@ describe('Pure-TS ISO/IEC 18004 QR encoder', () => {
     expect(many.screens).toHaveLength(TV_LIMITS.maxScreens);
   });
 
-  it('migrates legacy configs, validates Twitch/YouTube stream URLs, and sanitizes all 7 scenes & slide tags', () => {
-    expect(TV_SCENE_TYPES).toEqual(['map_promo', 'map_only', 'promo_full', 'prices', 'stream', 'announcement', 'night']);
+  it('migrates legacy configs, validates Twitch/YouTube stream URLs, and sanitizes all 8 scenes & slide tags', () => {
+    expect(TV_SCENE_TYPES).toEqual(['map_promo', 'map_only', 'promo_full', 'prices', 'stream', 'announcement', 'night', 'tournament']);
 
     // Legacy v1/v2 config without scenes migrates into one default map_promo scene
     const migrated = sanitizeTvConfig({ schemaVersion: 2, updatedAt: 42, slides: [], qrCards: [] });
@@ -499,7 +504,8 @@ describe('Pure-TS ISO/IEC 18004 QR encoder', () => {
         { id: 'live', name: 'Twitch', type: 'stream', options: { streamUrl: 'https://www.twitch.tv/vade_club', muted: false } },
         { id: 'alert', name: 'Notice', type: 'announcement', options: { title: 'Maintenance', body: 'In 10 min', severity: 'warn' } },
         { id: 'night', name: 'Night TV', type: 'night', options: { dimOpacity: 0.6, slideTag: 'NIGHT' } },
-        { id: 'bad-type', name: 'Unknown', type: 'tournament' },
+        { id: 'trn', name: 'CS2 Cup', type: 'tournament', options: { tournamentId: 'trn-1' } },
+        { id: 'bad-type', name: 'Unknown', type: 'invalid_scene_type' },
       ],
       screens: [
         { id: 'lobby-1', name: 'Lobby', sceneId: 'pricelist' },
@@ -508,10 +514,11 @@ describe('Pure-TS ISO/IEC 18004 QR encoder', () => {
     });
 
     expect(cfg.slides[0].tags).toEqual(['night', 'vip']);
-    expect(cfg.scenes.map((s) => s.type)).toEqual(['map_promo', 'map_only', 'promo_full', 'prices', 'stream', 'announcement', 'night']);
+    expect(cfg.scenes.map((s) => s.type)).toEqual(['map_promo', 'map_only', 'promo_full', 'prices', 'stream', 'announcement', 'night', 'tournament']);
     expect(cfg.scenes[4].options).toEqual({ streamUrl: 'https://www.twitch.tv/vade_club', muted: false });
     expect(cfg.scenes[5].options).toEqual({ title: 'Maintenance', body: 'In 10 min', severity: 'warn' });
     expect(cfg.scenes[6].options).toEqual({ dimOpacity: 0.6, slideTag: 'night' });
+    expect(cfg.scenes[7].options).toEqual({ tournamentId: 'trn-1' });
     expect(cfg.screens).toEqual([
       { id: 'lobby-1', name: 'Lobby', sceneId: 'pricelist' },
       { id: 'bar-2', name: 'Bar', sceneId: 'main' },
@@ -771,5 +778,60 @@ describe('Pure-TS ISO/IEC 18004 QR encoder', () => {
     );
     expect(appendTvQrUtm('https://instagram.com/vade', 'lobby-1', 'https://vade.pl')).toBe('https://instagram.com/vade');
     expect(appendTvQrUtm('WIFI:T:WPA;S:VADE;P:123;;', 'lobby-1', 'https://vade.pl')).toBe('WIFI:T:WPA;S:VADE;P:123;;');
+  });
+
+  it('sanitizes and resolves emergency announcements (expiry, 3-lang, target screens) and strips private templates on public config', () => {
+    expect(sanitizeAnnouncementOverlay(null)).toBeNull();
+    expect(sanitizeAnnouncementOverlay({ text: '', until: '2030-01-01T00:00:00Z' })).toBeNull();
+    expect(sanitizeAnnouncementOverlay({ text: 'Hello', until: 'bad-date' })).toBeNull();
+
+    const multi = sanitizeAnnouncementOverlay({
+      text: { pl: ' Zamykamy\u200B o 00:00 ', uk: ' Закриваємо о 00:00 ', en: ' Closing at 00:00 ' },
+      until: '2026-12-05T20:00:00.000Z',
+      screens: ['lobby-1', '../bad', 'bar-2'],
+      severity: 'warn',
+    });
+    expect(multi).toEqual({
+      text: { pl: 'Zamykamy o 00:00', ua: 'Закриваємо о 00:00', en: 'Closing at 00:00' },
+      until: '2026-12-05T20:00:00.000Z',
+      screens: ['lobby-1', 'bar-2'],
+      severity: 'warn',
+    });
+
+    expect(resolveActiveAnnouncement(multi, 'lobby-1', '2026-12-05T19:50:00.000Z')).toEqual(multi);
+    expect(resolveActiveAnnouncement(multi, 'default', '2026-12-05T19:50:00.000Z')).toBeNull();
+    expect(resolveActiveAnnouncement(multi, 'lobby-1', '2026-12-05T20:00:00.000Z')).toBeNull();
+
+    const tpls = sanitizeAnnouncementTemplates(['  Template A  ', '', 'Template A', 'Template B']);
+    expect(tpls).toEqual(['Template A', 'Template B']);
+
+    const full = sanitizeTvConfig({
+      ...defaultTvConfig(),
+      announcement: multi,
+      announcementTemplates: ['Custom private template'],
+      activeTournament: {
+        id: 't1',
+        name: 'Cup',
+        game: 'CS2',
+        startAt: '2026-12-05T19:00:00.000Z',
+        pcIds: [1, 2],
+        participants: ['A', 'B'],
+        format: 'single_elimination',
+        matches: [],
+        status: 'active',
+        screenIds: ['lobby-1'],
+        previousScreenScenes: { 'lobby-1': 'map_promo' },
+        notifiedT10: true,
+        createdAt: '2026-12-05T18:00:00.000Z',
+        updatedAt: '2026-12-05T18:00:00.000Z',
+      },
+    });
+    const pub = toPublicTvConfig(full);
+    expect(pub.announcement).toEqual(multi);
+    expect('announcementTemplates' in pub).toBe(false);
+    expect(pub.activeTournament?.id).toBe('t1');
+    expect(JSON.stringify(pub)).not.toContain('Custom private template');
+    expect(JSON.stringify(pub)).not.toContain('previousScreenScenes');
+    expect(JSON.stringify(pub)).not.toContain('notifiedT10');
   });
 });

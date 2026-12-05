@@ -1792,4 +1792,80 @@ describe('TvServer screen registry & remote merge (Task 12)', () => {
       await server.stop();
     }
   });
+
+  it('serves reserved PCs with reservedFrom, GET /api/tournament, and SSE announce/tournament pushes', async () => {
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), lang: 'ua' });
+    const now = Date.now();
+    const fromIso = new Date(now - 10 * 60_000).toISOString();
+    const toIso = new Date(now + 50 * 60_000).toISOString();
+    const activeT = {
+      id: 'trn-1',
+      name: 'CS2 Weekend',
+      game: 'CS2',
+      startAt: fromIso,
+      pcIds: [2],
+      participants: ['NaVi', 'FaZe'],
+      format: 'single_elimination' as const,
+      matches: [{ id: 'r1-m1', round: 1, slot: 0, teamA: 'NaVi', teamB: 'FaZe', pcIds: [2], status: 'live' as const }],
+      status: 'active' as const,
+      screenIds: ['default'],
+      createdAt: fromIso,
+      updatedAt: fromIso,
+    };
+
+    const server = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [
+        { id: 1, ip: '10.0.0.1', mac: 'aa:bb:cc:dd:ee:01', zone: 'Regular', reservation: { from: fromIso, to: toIso, note: 'SECRET_NOTE' } },
+        { id: 2, ip: '10.0.0.2', mac: 'aa:bb:cc:dd:ee:02', zone: 'Stream' },
+      ],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getActiveTournament: () => activeT,
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: 0,
+    });
+
+    await server.start();
+    const base = `http://127.0.0.1:${server.status().port}`;
+    try {
+      const statusRes = await (await fetch(`${base}/api/status`)).json() as {
+        reserved: number;
+        pcs: Array<{ id: number; state: string; reservedFrom?: string }>;
+      };
+      expect(statusRes.reserved).toBe(2);
+      expect(statusRes.pcs[0]).toMatchObject({ id: 1, state: 'reserved', reservedFrom: fromIso });
+      expect(statusRes.pcs[1]).toMatchObject({ id: 2, state: 'reserved', reservedFrom: fromIso });
+      expect(JSON.stringify(statusRes)).not.toContain('SECRET_NOTE');
+
+      const trnRes = await (await fetch(`${base}/api/tournament`)).json() as { id: string; name: string };
+      expect(trnRes).toMatchObject({ id: 'trn-1', name: 'CS2 Weekend' });
+
+      await new Promise<void>((resolve, reject) => {
+        const req = http.get(`${base}/api/events?screen=default`, async (sseRes) => {
+          try {
+            const initTrn = await readSseEvent(sseRes, (e) => e === 'tournament');
+            expect((initTrn.data as { id: string }).id).toBe('trn-1');
+
+            const ann = { text: 'Closing soon', until: toIso, severity: 'urgent' as const };
+            server.notifyAnnouncement(ann);
+            const pushedAnn = await readSseEvent(sseRes, (e) => e === 'announce');
+            expect(pushedAnn.data).toEqual(ann);
+
+            req.destroy();
+            resolve();
+          } catch (err) {
+            req.destroy();
+            reject(err);
+          }
+        });
+        req.on('error', reject);
+      });
+    } finally {
+      await server.stop();
+    }
+  });
 });

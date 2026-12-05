@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ERR_OCCUPIED, type AgentStatus, type JobMode, type JobState, type PcRecord, type PcRuntime } from '@vade/protocol';
+import { ERR_OCCUPIED, ERR_RESERVED, type AgentStatus, type JobMode, type JobState, type PcRecord, type PcRuntime } from '@vade/protocol';
 import { AgentUpdater, UpdateServer, type UpdaterHost } from '../src/main/agentUpdater';
 import { MaintenanceQueue, type QueueHost } from '../src/main/maintenanceQueue';
 import { WorkQueue } from '../src/main/workQueue';
@@ -195,6 +195,25 @@ describe('MaintenanceQueue (bandwidth control)', () => {
     expect(items.find((i) => i.pcId === 2)).toMatchObject({ state: 'failed' });
     expect(items.find((i) => i.pcId === 2)!.message).toMatch(/не підключився/);
     expect(items.filter((i) => i.state === 'done').map((i) => i.pcId)).toEqual([1, 3]);
+  });
+
+  it('skips reserved PCs without running maintenance (both via isReserved hook and ERR_RESERVED)', async () => {
+    const club = fakeClub(3);
+    club.host.isReserved = (id) => id === 1;
+    const origStart = club.host.startJob;
+    club.host.startJob = async (id, mode, force) => {
+      if (id === 2) throw Object.assign(new Error('ПК заброньовано'), { code: ERR_RESERVED });
+      return origStart(id, mode, force);
+    };
+    const q = new MaintenanceQueue(club.host, { wakeTimeoutMs: 500, jobTimeoutMs: 2000 });
+    q.start({ pcIds: [1, 2, 3], mode: 'manual', concurrency: 2, zoneOrder: [], reason: 'резерв-тест' });
+    await waitUntil(() => !q.isRunning(), 3000);
+
+    const items = q.status()!.items;
+    expect(items.find((i) => i.pcId === 1)).toMatchObject({ state: 'skipped', message: 'заброньовано' });
+    expect(items.find((i) => i.pcId === 2)).toMatchObject({ state: 'skipped', message: 'заброньовано' });
+    expect(items.find((i) => i.pcId === 3)).toMatchObject({ state: 'done' });
+    expect(club.started.map((s) => s.id)).toEqual([3]);
   });
 });
 

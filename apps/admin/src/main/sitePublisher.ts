@@ -5,6 +5,7 @@ import {
   sitePayloadSignature,
   type PcRecord,
   type PcRuntime,
+  type PublicTournament,
   type SitePayload,
   type SiteSettings,
 } from '@vade/protocol';
@@ -14,6 +15,7 @@ export interface PublisherDeps {
   getSettings(): SiteSettings;
   getPcs(): PcRecord[];
   getRuntime(id: number): PcRuntime | undefined;
+  getActiveTournament?: () => PublicTournament | null;
   /** Persists the per-day request counter across restarts */
   stateFile: string;
   userAgent: string;
@@ -53,6 +55,7 @@ export class SitePublisher extends EventEmitter<{ status: [SiteStatus] }> {
   /** false during the startup delay: agents are still connecting, everything would look offline */
   private ready = false;
   private startTimer: NodeJS.Timeout | null = null;
+  private windowCheckTimer: NodeJS.Timeout | null = null;
 
   constructor(private readonly d: PublisherDeps) {
     super();
@@ -72,13 +75,20 @@ export class SitePublisher extends EventEmitter<{ status: [SiteStatus] }> {
       this.ready = true;
       this.reconfigure();
     }, this.d.startupDelayMs ?? 15_000);
+    if (!this.windowCheckTimer) {
+      this.windowCheckTimer = setInterval(() => {
+        if (this.ready) this.notifyChange();
+      }, 30_000);
+      this.windowCheckTimer.unref?.();
+    }
   }
 
   stop(): void {
     this.started = false;
     this.ready = false;
     for (const t of [this.startTimer, this.debounceTimer, this.heartbeatTimer, this.retryTimer]) if (t) clearTimeout(t);
-    this.startTimer = this.debounceTimer = this.heartbeatTimer = this.retryTimer = null;
+    if (this.windowCheckTimer) clearInterval(this.windowCheckTimer);
+    this.startTimer = this.debounceTimer = this.heartbeatTimer = this.retryTimer = this.windowCheckTimer = null;
   }
 
   /** After the site settings changed (or on start): forget what was sent and publish the current state. */
@@ -121,7 +131,9 @@ export class SitePublisher extends EventEmitter<{ status: [SiteStatus] }> {
   }
 
   payload(now = new Date()): SitePayload {
-    return buildSitePayload(this.d.getPcs(), (id) => this.d.getRuntime(id), now);
+    return buildSitePayload(this.d.getPcs(), (id) => this.d.getRuntime(id), now, {
+      activeTournament: this.d.getActiveTournament?.() ?? null,
+    });
   }
 
   /** "Тест підключення": real payload, event header "test", not counted, does not touch the schedule. */

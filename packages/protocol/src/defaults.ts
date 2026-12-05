@@ -245,9 +245,15 @@ export const OCCUPANCY_REASON_TITLES: Record<OccupancyReason, string> = {
 export const PUBLIC_STATUS_TITLES: Record<PublicPcStatus, string> = {
   free: 'вільний',
   occupied: 'зайнятий',
+  reserved: 'заброньовано',
   maintenance: 'обслуговування',
   offline: 'вимкнений',
 };
+
+export const DEFAULT_ANNOUNCEMENT_TEMPLATES = [
+  'Зал закривається о 00:00',
+  'Турнір починається через 10 хв',
+] as const;
 
 /** Initial pcs.json written on the first start */
 export const SEED_PCS: PcRecord[] = [
@@ -303,6 +309,7 @@ export function defaultTvConfig(): TvDisplayConfig {
     localServerEnabled: true,
     localServerPort: DEFAULT_TV_PORT,
     autoPublish: true,
+    announcementTemplates: [...DEFAULT_ANNOUNCEMENT_TEMPLATES],
     slides: [],
     qrCards: [],
     scenes: defaultTvScenes(),
