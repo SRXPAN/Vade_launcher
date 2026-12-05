@@ -1157,7 +1157,7 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
 
         {screensRemoteError && (
           <div className="hint" style={{ color: 'var(--warn)', marginBottom: 8 }}>
-            {screensRemoteError}
+            {screensRemoteError === 'insecure_url' ? t('site.insecureUrl') : screensRemoteError}
           </div>
         )}
 

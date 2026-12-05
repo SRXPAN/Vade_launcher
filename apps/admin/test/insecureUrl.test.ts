@@ -8,6 +8,7 @@ import { MediaClient } from '../src/main/mediaClient';
 import { SiteContentPublisher } from '../src/main/siteContentPublisher';
 import { SitePublisher } from '../src/main/sitePublisher';
 import { isRetryablePublishFailure, TvPublisher } from '../src/main/tvPublisher';
+import { fetchRemoteTvScreens } from '../src/main/tvScreens';
 
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
@@ -91,6 +92,8 @@ describe('Bearer token only over https: (review 11)', () => {
     const st = await status.test(s.url, s.token);
     expect(st.ok).toBe(false);
     expect(st.error).toMatch(/^insecure_url/);
+
+    expect(await fetchRemoteTvScreens(s, UA, fetchImpl)).toEqual({ screens: [], error: 'insecure_url' });
 
     expect(calls.filter((c) => c.auth !== null)).toEqual([]);
   });

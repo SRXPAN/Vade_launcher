@@ -2,6 +2,7 @@ import {
   DEFAULT_TV_SCENE_ID,
   DEFAULT_TV_SCREEN_ID,
   deriveTvHeartbeatUrl,
+  isSecureTokenUrl,
   isValidTvScreenId,
   type SiteSettings,
   type TvScreenConfig,
@@ -28,6 +29,9 @@ export async function fetchRemoteTvScreens(
   const token = site.token.trim();
   if (!url || !token) {
     return { screens: [] };
+  }
+  if (!isSecureTokenUrl(url)) {
+    return { screens: [], error: 'insecure_url' };
   }
 
   try {
