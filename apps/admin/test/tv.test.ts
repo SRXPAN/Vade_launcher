@@ -2328,6 +2328,23 @@ describe('TvServer screen registry & remote merge (Task 12)', () => {
       });
       expect(helloRes.status).toBe(200);
 
+      // clientId is an unguessable UUID, not a counter (review 12)
+      for (const tab of [tab1, tab2, barTab]) {
+        expect(tab.clientId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      }
+      expect(new Set([tab1.clientId, tab2.clientId, barTab.clientId]).size).toBe(3);
+
+      // hello is accepted only as application/json (no cross-site form posts)
+      for (const headers of [{ 'Content-Type': 'text/plain' }, { 'Content-Type': 'application/x-www-form-urlencoded' }, {}]) {
+        const bad = await fetch(`${base}/api/tv-hello`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ clientId: barTab.clientId, screen: 'bar-2', width: 640, height: 480 }),
+        });
+        expect(bad.status).toBe(415);
+        await bad.arrayBuffer();
+      }
+
       const live = server.screens();
       expect(live).toHaveLength(2);
       const lobby = live.find((s) => s.id === 'lobby-1');

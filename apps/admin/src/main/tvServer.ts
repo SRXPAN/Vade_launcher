@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -131,7 +132,6 @@ export class TvServer extends EventEmitter<{
   private retryTimer: NodeJS.Timeout | null = null;
   private readonly sseClients = new Map<http.ServerResponse, SseClientInfo>();
   private readonly seenScreens = new Map<string, SeenScreenInfo>();
-  private nextClientSeq = 1;
   private readonly logEntries: TvServerLogEntry[] = [];
   private nextLogId = 1;
   private pingTimer: NodeJS.Timeout | null = null;
@@ -926,6 +926,13 @@ export class TvServer extends EventEmitter<{
   }
 
   private async handleHello(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    // JSON only: a cross-site <form> (text/plain, urlencoded, multipart) cannot register screens.
+    const ctype = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+    if (ctype !== 'application/json') {
+      res.writeHead(415, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Content-Type must be application/json' }));
+      return;
+    }
     const contentLen = Number(req.headers['content-length']);
     if (Number.isFinite(contentLen) && contentLen > MAX_HELLO_BYTES) {
       res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -1023,7 +1030,8 @@ export class TvServer extends EventEmitter<{
       .trim()
       .slice(0, 32);
     const userAgent = String(req.headers['user-agent'] ?? '').trim().slice(0, 200);
-    const clientId = `sse-${this.nextClientSeq++}`;
+    // Unguessable: a LAN page can only update the tab it owns via /api/tv-hello.
+    const clientId = crypto.randomUUID();
 
     const info: SseClientInfo = {
       clientId,
