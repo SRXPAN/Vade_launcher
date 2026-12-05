@@ -5,6 +5,7 @@ import {
   deriveSiteContentUrl,
   deriveTvConfigUrl,
   sanitizeMapLayout,
+  sanitizeTvScreenId,
   type AppSettings,
   type AuditAction,
   type DiagNotifyArgs,
@@ -25,6 +26,8 @@ import {
   type PcServiceNoteInput,
   type QueueStartRequest,
   type SteamLoginRequest,
+  type TvScreenCommand,
+  type TvScreenStatus,
 } from '../shared/api';
 import { agentPackageAvailable, agentPackageDir, exportAgentPackage, exportAgentZip } from './agentPackage';
 import { AgentUpdater, fileSource, readBundledSource, sha256OfFile } from './agentUpdater';
@@ -47,6 +50,7 @@ import { SiteContentStore } from './siteContentStore';
 import { SitePublisher } from './sitePublisher';
 import { AdminStore } from './store';
 import { TvPublisher } from './tvPublisher';
+import { fetchRemoteTvScreens, mergeTvScreens } from './tvScreens';
 import { TvServer } from './tvServer';
 import { TvStore } from './tvStore';
 import { AppUpdater } from './updater';
@@ -124,6 +128,7 @@ function start(): void {
     audit.record({ role: st.role, operatorName: st.operatorName, action, targets, details });
   };
   const tvStore = new TvStore(store.dir);
+  let lastRemoteTvScreens: TvScreenStatus[] = [];
   const siteContentStore = new SiteContentStore(store.dir);
   const mediaClient = new MediaClient({
     dataDir: store.dir,
@@ -259,6 +264,12 @@ function start(): void {
   tvServer.on('logs', (logs) => {
     if (win && !win.isDestroyed()) win.webContents.send(IPC.tvServerLogsUpdate, logs);
   });
+  tvServer.on('screens', () => {
+    if (win && !win.isDestroyed()) {
+      const cfgScreens = tvStore.getHydratedConfig().screens;
+      win.webContents.send(IPC.tvScreensUpdate, mergeTvScreens(tvServer.screens(), lastRemoteTvScreens, cfgScreens));
+    }
+  });
   tvPublisher.on('status', (s) => win?.webContents.send(IPC.tvPublishUpdate, s));
   mapPublisher.on('status', (st) => win?.webContents.send(IPC.mapPublishUpdate, st));
   siteContentPublisher.on('status', (s) => {
@@ -292,6 +303,7 @@ function start(): void {
       tvPublisher.onSiteSettingsChanged(prev.site, saved.site);
       if (!deriveSiteContentUrl(saved.site.url)) siteContentPublisher.resetRemote();
       else void siteContentPublisher.checkRemote();
+      if (!deriveTvConfigUrl(saved.site.url)) lastRemoteTvScreens = [];
     }
     if (prev.site.url !== saved.site.url || prev.site.token !== saved.site.token || prev.site.enabled !== saved.site.enabled) {
       mapPublisher.schedulePublish();
@@ -676,6 +688,9 @@ function start(): void {
     if (prevEnabled !== saved.localServerEnabled) {
       recordAudit('tv.server_toggle', [], saved.localServerEnabled ? 'enabled' : 'disabled');
     }
+    if (win && !win.isDestroyed()) {
+      win.webContents.send(IPC.tvScreensUpdate, mergeTvScreens(tvServer.screens(), lastRemoteTvScreens, saved.screens));
+    }
     return saved;
   });
   ipcMain.handle(IPC.tvServerStatus, () => tvServer.status());
@@ -686,6 +701,32 @@ function start(): void {
     return st;
   });
   ipcMain.handle(IPC.tvServerLogs, () => tvServer.logs());
+  ipcMain.handle(IPC.tvScreensList, async (_e, includeRemote = true) => {
+    const cfgScreens = tvStore.getHydratedConfig().screens;
+    const lanScreens = tvServer.screens();
+    const remoteRes = includeRemote
+      ? await fetchRemoteTvScreens(store.settings.site, `VadeLauncher/${app.getVersion()}`)
+      : { screens: lastRemoteTvScreens };
+    if (includeRemote && !remoteRes.error) {
+      lastRemoteTvScreens = remoteRes.screens;
+    }
+    return {
+      screens: mergeTvScreens(lanScreens, remoteRes.screens, cfgScreens),
+      ...(remoteRes.error ? { remoteError: remoteRes.error } : {}),
+    };
+  });
+  ipcMain.handle(IPC.tvScreenCommand, (_e, screenId: string, command: TvScreenCommand, opts?: { durationMs?: number }) => {
+    role.requireOwner('tv.edit');
+    const cleanId = sanitizeTvScreenId(screenId);
+    const cmd: TvScreenCommand = command === 'identify' ? 'identify' : 'reload';
+    const configured = tvStore.getHydratedConfig().screens.find((s) => s.id === cleanId);
+    const res = tvServer.sendScreenCommand(cleanId, cmd, {
+      durationMs: opts?.durationMs,
+      name: configured?.name,
+    });
+    recordAudit('tv.screen_command', [cleanId], `${cmd}${res.ok ? ` (${res.delivered} tab)` : ' (offline)'}`);
+    return res;
+  });
   ipcMain.handle(IPC.tvPublish, async () => {
     role.requireOwner('tv.edit');
     return tvPublisher.publish('manual');

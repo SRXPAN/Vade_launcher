@@ -16,6 +16,7 @@ import {
 import { buildBackupEntries, validateAndImportBackupZip, writeBackupZip, type BackupStoreLike } from '../src/main/backup';
 import { AdminStore } from '../src/main/store';
 import { FRESH_AFTER_PUBLISH_MS, parseRemoteUpdatedAt, REMOTE_META_MAX_BYTES, TvPublisher } from '../src/main/tvPublisher';
+import { fetchRemoteTvScreens, mergeTvScreens } from '../src/main/tvScreens';
 import {
   resolveKioskDistDir,
   TV_SERVER_MAX_LOGS,
@@ -2267,5 +2268,174 @@ describe('Backup integration for TV config & assets', () => {
     expect(diskJson.qrCards.map((c) => [c.id, c.scope])).toEqual(expected);
     expect(dst.tvStore.getHydratedConfig().qrCards.map((c) => [c.id, c.scope])).toEqual(expected);
     expect(new TvStore(path.join(tmp, 'dst')).getHydratedConfig().qrCards.map((c) => [c.id, c.scope])).toEqual(expected);
+  });
+});
+
+describe('TvServer screen registry & remote merge (Task 12)', () => {
+  it('tracks LAN screen hello, multi-tab counts, offline history, and targeted reload/identify SSE commands', async () => {
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), localServerEnabled: true });
+
+    const server = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: 0,
+    });
+
+    await server.start();
+    const st = server.status();
+    expect(st.running).toBe(true);
+    const base = `http://127.0.0.1:${st.port}`;
+
+    const openSse = (qs: string) =>
+      new Promise<{ req: http.ClientRequest; res: http.IncomingMessage; clientId: string }>((resolve, reject) => {
+        const req = http.get(`${base}/api/events?${qs}`, async (res) => {
+          try {
+            const welcome = await readSseEvent(res, (e) => e === 'welcome');
+            const clientId = String((welcome.data as { clientId?: string }).clientId ?? '');
+            resolve({ req, res, clientId });
+          } catch (err) {
+            req.destroy();
+            reject(err);
+          }
+        });
+        req.on('error', reject);
+      });
+
+    try {
+      // Connect 2 tabs for 'lobby-1' and 1 tab for 'bar-2'
+      const tab1 = await openSse('screen=lobby-1&w=1920&h=1080');
+      const tab2 = await openSse('screen=lobby-1&w=1920&h=1080');
+      const barTab = await openSse('screen=bar-2&w=1280&h=720');
+
+      // Send POST /api/tv-hello updating resolution and kioskVersion for barTab
+      const helloRes = await fetch(`${base}/api/tv-hello`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientId: barTab.clientId,
+          screen: 'bar-2',
+          width: 3840,
+          height: 2160,
+          userAgent: 'ChromiumTest',
+          kioskVersion: '0.1.0',
+        }),
+      });
+      expect(helloRes.status).toBe(200);
+
+      const live = server.screens();
+      expect(live).toHaveLength(2);
+      const lobby = live.find((s) => s.id === 'lobby-1');
+      const bar = live.find((s) => s.id === 'bar-2');
+      expect(lobby).toMatchObject({ id: 'lobby-1', online: true, tabCount: 2, width: 1920, height: 1080, source: 'lan' });
+      expect(bar).toMatchObject({
+        id: 'bar-2',
+        online: true,
+        tabCount: 1,
+        width: 3840,
+        height: 2160,
+        userAgent: 'ChromiumTest',
+        kioskVersion: '0.1.0',
+      });
+
+      // Targeted identify -> only lobby-1 tabs receive it, NOT bar-2
+      const barEventsPromise = new Promise<string>((resolve) => {
+        const timer = setTimeout(() => resolve('none'), 80);
+        void readSseEvent(barTab.res, (e) => e === 'identify' || e === 'reload')
+          .then((ev) => {
+            clearTimeout(timer);
+            resolve(ev.event);
+          })
+          .catch(() => resolve('none'));
+      });
+      const lobbyIdPromise = readSseEvent(tab1.res, (e) => e === 'identify');
+      const cmdIdRes = server.sendScreenCommand('lobby-1', 'identify', { durationMs: 10_000, name: 'Фойє' });
+      expect(cmdIdRes).toEqual({ ok: true, delivered: 2 });
+      const lobbyIdEv = await lobbyIdPromise;
+      expect(lobbyIdEv.data).toMatchObject({ screen: 'lobby-1', durationMs: 10_000, name: 'Фойє' });
+      expect(await barEventsPromise).toBe('none');
+
+      // Targeted reload -> only bar-2 receives reload
+      const barReloadPromise = readSseEvent(barTab.res, (e) => e === 'reload');
+      const cmdReloadRes = server.sendScreenCommand('bar-2', 'reload');
+      expect(cmdReloadRes).toEqual({ ok: true, delivered: 1 });
+      expect((await barReloadPromise).data).toEqual({ screen: 'bar-2' });
+
+      // Disconnect barTab -> stays in registry as offline with tabCount = 0
+      barTab.req.destroy();
+      await new Promise((r) => setTimeout(r, 30));
+      const afterDisconnect = server.screens().find((s) => s.id === 'bar-2');
+      expect(afterDisconnect).toMatchObject({ id: 'bar-2', online: false, tabCount: 0, width: 3840, height: 2160 });
+      expect(server.sendScreenCommand('bar-2', 'reload')).toMatchObject({ ok: false, delivered: 0 });
+
+      tab1.req.destroy();
+      tab2.req.destroy();
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('merges LAN, remote site heartbeats, and configured TvDisplayConfig screens cleanly', async () => {
+    const site: SiteSettings = {
+      enabled: true,
+      url: 'https://vade.pl/api/club-status',
+      token: 'secret-token',
+      heartbeatSec: 600,
+      debounceSec: 2,
+      dailyLimit: 900,
+    };
+
+    const remoteRes = await fetchRemoteTvScreens(site, 'VadeTest/1.0', (async () =>
+      new Response(
+        JSON.stringify({
+          ok: true,
+          screens: [
+            { id: 'lobby-1', width: 1920, height: 1080, lastSeen: 1700000000000, online: true },
+            { id: 'site-only', width: 1280, height: 720, lastSeen: 1700000005000, online: false },
+          ],
+        }),
+        { status: 200 },
+      )) as typeof fetch);
+
+    expect(remoteRes.error).toBeUndefined();
+    expect(remoteRes.screens).toHaveLength(2);
+
+    const merged = mergeTvScreens(
+      [
+        {
+          id: 'lobby-1',
+          sceneId: 'map_promo',
+          source: 'lan',
+          online: true,
+          tabCount: 2,
+          width: 3840,
+          height: 2160,
+          lastSeen: '2026-12-05T12:00:00.000Z',
+        },
+      ],
+      remoteRes.screens,
+      [
+        { id: 'lobby-1', name: 'Головний TV', sceneId: 'map_promo' },
+        { id: 'cfg-only', name: 'Запланований', sceneId: 'map_promo' },
+      ],
+    );
+
+    expect(merged.map((s) => s.id)).toEqual(['lobby-1', 'cfg-only', 'site-only']);
+    expect(merged[0]).toMatchObject({
+      id: 'lobby-1',
+      name: 'Головний TV',
+      source: 'both',
+      online: true,
+      tabCount: 2,
+      width: 3840,
+      height: 2160,
+    });
+    expect(merged[1]).toMatchObject({ id: 'cfg-only', name: 'Запланований', source: 'config', online: false });
+    expect(merged[2]).toMatchObject({ id: 'site-only', source: 'site', online: false, width: 1280, height: 720 });
   });
 });

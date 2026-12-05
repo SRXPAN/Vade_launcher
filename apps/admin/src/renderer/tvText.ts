@@ -20,6 +20,9 @@ const LOG_EVENT_KEYS: Record<TvServerLogEvent, I18nKey> = {
   retry_scheduled: 'tv.log.retry_scheduled',
   client_connected: 'tv.log.client_connected',
   client_disconnected: 'tv.log.client_disconnected',
+  screen_hello: 'tv.log.screen_hello',
+  screen_command: 'tv.log.screen_command',
+  screen_command_undelivered: 'tv.log.screen_command_undelivered',
 };
 
 const LOG_LEVEL_KEYS: Record<TvServerLogLevel, I18nKey> = {

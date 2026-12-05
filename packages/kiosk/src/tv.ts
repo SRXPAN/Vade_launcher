@@ -1,5 +1,7 @@
 import {
+  KIOSK_VERSION,
   resolveKioskConfig,
+  resolveScreenId,
   type KioskWindow,
   type StatusPayload,
   type TvConfigPayload,
@@ -19,6 +21,7 @@ import { isSlideInWindow } from './slideWindow';
   const QR = win.VADE_QR;
 
   const site = siteCfg.site ?? {};
+  const screenId = resolveScreenId(location.search);
   const i18n = createI18n(siteCfg, location.search);
   const mapRenderer = createMapRenderer(kioskCfg.layoutUrl, win.VADE_CLUB_MAP);
 
@@ -56,9 +59,47 @@ import { isSlideInWindow } from './slideWindow';
   const rightEl = document.getElementById('tvRight');
   const bannersEl = document.getElementById('tvBanners');
   const qrRowEl = document.getElementById('tvQrRow');
+  const identifyEl = document.getElementById('tvIdentify');
+  const identifyIdEl = document.getElementById('tvIdentifyId');
+  const identifyMetaEl = document.getElementById('tvIdentifyMeta');
 
   let mapLabels: MapLabels = {};
   let lastData: StatusPayload | null = null;
+  let lastTvConfig: TvConfigPayload | null = null;
+  let identifyTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function getScreenDimensions(): { width: number; height: number } {
+    const scr = (win as unknown as { screen?: { width?: number; height?: number } }).screen;
+    const rawW = Number((win as unknown as { innerWidth?: number }).innerWidth || scr?.width || 0);
+    const rawH = Number((win as unknown as { innerHeight?: number }).innerHeight || scr?.height || 0);
+    const clampDim = (n: number) => (Number.isFinite(n) && n > 0 ? Math.min(16_384, Math.round(n)) : 0);
+    return { width: clampDim(rawW), height: clampDim(rawH) };
+  }
+
+  function showIdentifyOverlay(durationMs = 10_000, explicitName = ''): void {
+    if (!identifyEl || !identifyIdEl) return;
+    if (identifyTimer !== null) {
+      clearTimeout(identifyTimer);
+      identifyTimer = null;
+    }
+    identifyIdEl.textContent = screenId;
+    if (identifyMetaEl) {
+      const configuredName =
+        explicitName.trim() ||
+        (Array.isArray(lastTvConfig?.screens)
+          ? lastTvConfig.screens.find((s) => s && s.id === screenId)?.name || ''
+          : '');
+      const { width, height } = getScreenDimensions();
+      const resLabel = width > 0 && height > 0 ? `${width}×${height}` : '';
+      identifyMetaEl.textContent = [configuredName, resLabel].filter(Boolean).join(' · ');
+    }
+    identifyEl.hidden = false;
+    const ms = Math.min(30_000, Math.max(1_000, Number(durationMs) || 10_000));
+    identifyTimer = setTimeout(() => {
+      identifyTimer = null;
+      if (identifyEl) identifyEl.hidden = true;
+    }, ms);
+  }
 
   function applyStaticLocaleTexts(): void {
     document.documentElement.lang = i18n.getLang();
@@ -411,6 +452,7 @@ import { isSlideInWindow } from './slideWindow';
   function applyTvConfig(cfg: TvConfigPayload): void {
     if (!cfg || typeof cfg !== 'object') return;
     lastCfg = cfg;
+    lastTvConfig = cfg;
     if (i18n.setLangFromConfig(cfg.lang)) {
       applyStaticLocaleTexts();
       updateClock();
@@ -509,6 +551,59 @@ import { isSlideInWindow } from './slideWindow';
     }, 5000);
   }
 
+  function buildLanEventsUrl(): string {
+    const { width, height } = getScreenDimensions();
+    const params = [
+      `screen=${encodeURIComponent(screenId)}`,
+      `w=${encodeURIComponent(String(width))}`,
+      `h=${encodeURIComponent(String(height))}`,
+      `v=${encodeURIComponent(KIOSK_VERSION)}`,
+    ].join('&');
+    return `${kioskCfg.eventsUrl}${kioskCfg.eventsUrl.includes('?') ? '&' : '?'}${params}`;
+  }
+
+  async function sendLanHello(clientId?: string): Promise<void> {
+    const { width, height } = getScreenDimensions();
+    const userAgent =
+      typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string'
+        ? navigator.userAgent.slice(0, 200)
+        : '';
+    try {
+      await fetch(kioskCfg.helloUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(clientId ? { clientId } : {}),
+          screen: screenId,
+          width,
+          height,
+          userAgent,
+          kioskVersion: KIOSK_VERSION,
+        }),
+      });
+    } catch {
+      // Best-effort screen registration; SSE query params still provide identity.
+    }
+  }
+
+  async function sendSiteHeartbeat(): Promise<void> {
+    if (kioskCfg.mode !== 'site') return;
+    const { width, height } = getScreenDimensions();
+    try {
+      await fetch(kioskCfg.heartbeatUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          screen: screenId,
+          width,
+          height,
+        }),
+      });
+    } catch {
+      // Ignore heartbeat transport errors; will retry on next 60s tick.
+    }
+  }
+
   function connectLanEvents(): void {
     if (typeof EventSource === 'undefined') return;
     if (activeEventSource) {
@@ -519,14 +614,32 @@ import { isSlideInWindow } from './slideWindow';
       }
       activeEventSource = null;
     }
-    const es = new EventSource(kioskCfg.eventsUrl);
+    const es = new EventSource(buildLanEventsUrl());
     activeEventSource = es;
+    let helloSent = false;
+    let fallbackHelloTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearFallbackHello = () => {
+      if (fallbackHelloTimer !== null) {
+        clearTimeout(fallbackHelloTimer);
+        fallbackHelloTimer = null;
+      }
+    };
     es.onopen = () => {
       if (reconnectEl) reconnectEl.hidden = true;
+      if (!helloSent && fallbackHelloTimer === null) {
+        fallbackHelloTimer = setTimeout(() => {
+          fallbackHelloTimer = null;
+          if (!helloSent && activeEventSource === es) {
+            helloSent = true;
+            void sendLanHello();
+          }
+        }, 150);
+      }
     };
     es.onerror = () => {
       if (reconnectEl) reconnectEl.hidden = false;
       if (es.readyState === EventSource.CLOSED && activeEventSource === es) {
+        clearFallbackHello();
         try {
           es.close();
         } catch {
@@ -536,6 +649,16 @@ import { isSlideInWindow } from './slideWindow';
         scheduleSseReconnect();
       }
     };
+    es.addEventListener('welcome', (ev) => {
+      try {
+        const d = JSON.parse((ev as MessageEvent<string>).data || '{}') as { clientId?: string };
+        helloSent = true;
+        clearFallbackHello();
+        void sendLanHello(typeof d?.clientId === 'string' ? d.clientId : undefined);
+      } catch {
+        // Ignore malformed welcome payload
+      }
+    });
     es.addEventListener('status', (ev) => {
       try {
         const data = JSON.parse((ev as MessageEvent<string>).data) as StatusPayload;
@@ -565,6 +688,30 @@ import { isSlideInWindow } from './slideWindow';
         // Ignore malformed SSE payload
       }
     });
+    es.addEventListener('reload', (ev) => {
+      try {
+        const payload = JSON.parse((ev as MessageEvent<string>).data || '{}') as { screen?: string };
+        if (!payload?.screen || payload.screen === '*' || payload.screen === screenId) {
+          if (typeof location?.reload === 'function') location.reload();
+        }
+      } catch {
+        // Ignore malformed SSE payload
+      }
+    });
+    es.addEventListener('identify', (ev) => {
+      try {
+        const payload = JSON.parse((ev as MessageEvent<string>).data || '{}') as {
+          screen?: string;
+          durationMs?: number;
+          name?: string;
+        };
+        if (!payload?.screen || payload.screen === '*' || payload.screen === screenId) {
+          showIdentifyOverlay(payload?.durationMs, typeof payload?.name === 'string' ? payload.name : '');
+        }
+      } catch {
+        // Ignore malformed SSE payload
+      }
+    });
   }
 
   void pollStatus();
@@ -574,8 +721,10 @@ import { isSlideInWindow } from './slideWindow';
     connectLanEvents();
     setInterval(() => void pollStatus(), kioskCfg.pollIntervalMs);
   } else {
+    void sendSiteHeartbeat();
     setInterval(() => void pollStatus(), kioskCfg.pollIntervalMs);
     setInterval(() => void pollTvConfig(), kioskCfg.configPollIntervalMs);
+    setInterval(() => void sendSiteHeartbeat(), kioskCfg.heartbeatIntervalMs);
   }
 
   setInterval(() => {

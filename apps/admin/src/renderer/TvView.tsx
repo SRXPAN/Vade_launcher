@@ -7,6 +7,7 @@ import {
   CircleCheck,
   CircleX,
   Copy,
+  Crosshair,
   ExternalLink,
   Globe,
   ImagePlus,
@@ -24,7 +25,10 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
+  DEFAULT_TV_SCENE_ID,
+  DEFAULT_TV_SCREEN_ID,
   deriveTvConfigUrl,
+  isValidTvScreenId,
   isWifiQrText,
   qrToSvgDataUrl,
   TV_LIMITS,
@@ -35,10 +39,11 @@ import {
   type TvQrCard,
   type TvQrScope,
   type TvQrSource,
+  type TvScreenConfig,
   type TvSlide,
   type TvSlideMode,
 } from '@vade/protocol';
-import { TV_SERVER_MAX_LOGS, type TvServerLogEntry, type TvServerStatus } from '../shared/api';
+import { TV_SERVER_MAX_LOGS, type TvScreenCommand, type TvScreenStatus, type TvServerLogEntry, type TvServerStatus } from '../shared/api';
 import { api, errorText } from './api';
 import { fmtDateTime } from './format';
 import { useI18n } from './i18n';
@@ -254,6 +259,12 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [previewSlideIdx, setPreviewSlideIdx] = useState(0);
   const [wifiDrafts, setWifiDrafts] = useState<Record<string, WifiDraft>>({});
+  const [liveScreens, setLiveScreens] = useState<TvScreenStatus[]>([]);
+  const [screensLoading, setScreensLoading] = useState(false);
+  const [screensRemoteError, setScreensRemoteError] = useState<string | null>(null);
+  const [newScreenId, setNewScreenId] = useState('');
+  const [newScreenName, setNewScreenName] = useState('');
+  const [screenCmdBusy, setScreenCmdBusy] = useState<string | null>(null);
 
   const tvEndpointUrl = deriveTvConfigUrl(settings.site.url);
   const { publishStatus, setPublishStatus, checkingRemote, checkRemote } = useTvRemoteStatus(tvEndpointUrl);
@@ -265,6 +276,19 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
   const qrCodeCardIdRef = useRef<string | null>(null);
   const qrBgInputRef = useRef<HTMLInputElement>(null);
   const qrBgCardIdRef = useRef<string | null>(null);
+
+  const refreshScreens = useCallback(async (includeRemote = true) => {
+    setScreensLoading(true);
+    try {
+      const res = await api.listTvScreens(includeRemote);
+      setLiveScreens(res.screens);
+      setScreensRemoteError(res.remoteError ?? null);
+    } catch (e) {
+      setScreensRemoteError(errorText(e));
+    } finally {
+      setScreensLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -290,15 +314,20 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
         if (alive) setServerLogs(logs);
       })
       .catch(() => undefined);
+    void refreshScreens(true);
 
     const offServer = api.onTvServerStatus((st) => setServerStatus(st));
     const offLogs = api.onTvServerLogs((logs) => setServerLogs(logs));
+    const offScreens = api.onTvScreens((list) => {
+      if (alive) setLiveScreens(list);
+    });
     return () => {
       alive = false;
       offServer();
       offLogs();
+      offScreens();
     };
-  }, [toast]);
+  }, [toast, refreshScreens]);
 
   useEffect(() => {
     if (serverStatus?.running || !serverStatus?.nextRetryAt) return;
@@ -317,6 +346,40 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
   }, [serverStatus?.running, serverStatus?.nextRetryAt, serverStatus?.retryDelaySec, retryNowMs]);
 
   const orderedServerLogs = useMemo(() => [...serverLogs].reverse(), [serverLogs]);
+
+  const displayedScreens = useMemo(() => {
+    const byId = new Map<string, TvScreenStatus>();
+    for (const row of liveScreens) {
+      if (row.source === 'config') continue;
+      byId.set(row.id, { ...row, name: '' });
+    }
+    const cfgList: TvScreenConfig[] = draft?.screens ?? [];
+    for (const sc of cfgList) {
+      const existing = byId.get(sc.id);
+      if (existing) {
+        existing.name = sc.name;
+        existing.sceneId = sc.sceneId || DEFAULT_TV_SCENE_ID;
+      } else {
+        byId.set(sc.id, {
+          id: sc.id,
+          name: sc.name,
+          sceneId: sc.sceneId || DEFAULT_TV_SCENE_ID,
+          source: 'config',
+          online: false,
+          tabCount: 0,
+          width: 0,
+          height: 0,
+          lastSeen: null,
+        });
+      }
+    }
+    return [...byId.values()].sort((a, b) => {
+      if (a.online !== b.online) return a.online ? -1 : 1;
+      if (a.id === DEFAULT_TV_SCREEN_ID && b.id !== DEFAULT_TV_SCREEN_ID) return -1;
+      if (b.id === DEFAULT_TV_SCREEN_ID && a.id !== DEFAULT_TV_SCREEN_ID) return 1;
+      return a.id.localeCompare(b.id);
+    });
+  }, [liveScreens, draft?.screens]);
 
   const dirty = useMemo(() => {
     if (!draft || !saved) return false;
@@ -458,6 +521,65 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
           setRestartingServer(false);
         }
       })();
+    });
+  };
+
+  const handleScreenNameChange = (id: string, name: string) => {
+    mutateDraft((d) => {
+      const list = Array.isArray(d.screens) ? d.screens : [];
+      const idx = list.findIndex((s) => s.id === id);
+      if (idx >= 0) {
+        list[idx] = { ...list[idx], name, sceneId: list[idx].sceneId || DEFAULT_TV_SCENE_ID };
+      } else {
+        if (list.length >= TV_LIMITS.maxScreens) return;
+        list.push({ id, name, sceneId: DEFAULT_TV_SCENE_ID });
+      }
+      d.screens = list;
+    });
+  };
+
+  const handleAddScreen = () => {
+    const cleanId = newScreenId.trim();
+    if (!isValidTvScreenId(cleanId)) {
+      toast('error', tr('tv.screensInvalidId'));
+      return;
+    }
+    if ((draft?.screens ?? []).some((s) => s.id === cleanId)) {
+      toast('error', tr('tv.screensDuplicateId'));
+      return;
+    }
+    const cleanName = newScreenName.trim().slice(0, 60);
+    mutateDraft((d) => {
+      const list = Array.isArray(d.screens) ? [...d.screens] : [];
+      if (list.length >= TV_LIMITS.maxScreens) return;
+      list.push({ id: cleanId, name: cleanName, sceneId: DEFAULT_TV_SCENE_ID });
+      d.screens = list;
+    });
+    setNewScreenId('');
+    setNewScreenName('');
+  };
+
+  const handleRemoveConfigScreen = (id: string) => {
+    mutateDraft((d) => {
+      d.screens = (d.screens ?? []).filter((s) => s.id !== id);
+    });
+  };
+
+  const handleScreenCommand = (screenId: string, command: TvScreenCommand) => {
+    requireOwner(tr('tv.unlockHint'), () => {
+      const busyKey = `${screenId}:${command}`;
+      setScreenCmdBusy(busyKey);
+      void api
+        .sendTvScreenCommand(screenId, command, command === 'identify' ? { durationMs: 10_000 } : undefined)
+        .then((res) => {
+          if (res.ok) {
+            toast('ok', tr('tv.screenCmdOk', { id: screenId, count: res.delivered }));
+          } else {
+            toast('error', res.error || tr('tv.screenCmdFail', { id: screenId }));
+          }
+        })
+        .catch((e) => toast('error', errorText(e)))
+        .finally(() => setScreenCmdBusy((cur) => (cur === busyKey ? null : cur)));
     });
   };
 
@@ -978,6 +1100,187 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
           />
         </section>
       </div>
+
+      {/* Registered TV Screens table (LAN SSE + remote site heartbeats + saved screen names) */}
+      <section className="section">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 4 }}>
+          <h2 style={{ margin: 0 }}>
+            <Monitor size={17} /> {tr('tv.screensTitle')}
+          </h2>
+          <span className="pill">{displayedScreens.length}</span>
+          <span className="spacer" />
+          <button
+            type="button"
+            className="btn small"
+            disabled={screensLoading}
+            onClick={() => void refreshScreens(true)}
+          >
+            <RefreshCw size={13} className={screensLoading ? 'spin' : undefined} />
+            {tr('tv.screensRefresh')}
+          </button>
+        </div>
+        <div className="hint">{tr('tv.screensDesc')}</div>
+
+        <div className="tv-screens-add">
+          <input
+            className="input mono"
+            style={{ maxWidth: 220 }}
+            maxLength={32}
+            value={newScreenId}
+            placeholder={tr('tv.screensAddIdPlaceholder')}
+            onChange={(e) => setNewScreenId(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleAddScreen();
+              }
+            }}
+          />
+          <input
+            className="input"
+            style={{ maxWidth: 260 }}
+            maxLength={60}
+            value={newScreenName}
+            placeholder={tr('tv.screensAddNamePlaceholder')}
+            onChange={(e) => setNewScreenName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleAddScreen();
+              }
+            }}
+          />
+          <button type="button" className="btn small" onClick={handleAddScreen} disabled={!newScreenId.trim()}>
+            <Plus size={14} /> {tr('tv.screensAddBtn')}
+          </button>
+        </div>
+
+        {screensRemoteError && (
+          <div className="hint" style={{ color: 'var(--warn)', marginBottom: 8 }}>
+            {screensRemoteError}
+          </div>
+        )}
+
+        {displayedScreens.length > 0 ? (
+          <div className="tv-screens-table-wrap">
+            <table className="tv-screens-table">
+              <thead>
+                <tr>
+                  <th>{tr('tv.screensColId')}</th>
+                  <th>{tr('tv.screensColName')}</th>
+                  <th>{tr('tv.screensColStatus')}</th>
+                  <th>{tr('tv.screensColResolution')}</th>
+                  <th>{tr('tv.screensColLastSeen')}</th>
+                  <th style={{ textAlign: 'right' }}>{tr('tv.screensColActions')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {displayedScreens.map((scr) => {
+                  const baseLanUrl = serverUrls[0] ?? '';
+                  const screenLanUrl = baseLanUrl
+                    ? scr.id === DEFAULT_TV_SCREEN_ID
+                      ? `${baseLanUrl}/`
+                      : `${baseLanUrl}/?screen=${encodeURIComponent(scr.id)}`
+                    : '';
+                  const sourceLabel =
+                    scr.source === 'both'
+                      ? tr('tv.screenSourceBoth')
+                      : scr.source === 'site'
+                        ? tr('tv.screenSourceSite')
+                        : scr.source === 'config'
+                          ? tr('tv.screenSourceConfig')
+                          : tr('tv.screenSourceLan');
+                  const idBusy = screenCmdBusy === `${scr.id}:identify`;
+                  const reloadBusy = screenCmdBusy === `${scr.id}:reload`;
+                  const canLanControl = scr.tabCount > 0;
+                  return (
+                    <tr key={scr.id}>
+                      <td className="tv-screen-id-cell">
+                        <code className="mono">{scr.id}</code>
+                        {screenLanUrl && (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            style={{ width: 24, height: 24 }}
+                            onClick={() => handleCopyUrl(screenLanUrl)}
+                            title={tr('tv.screensCopyUrl')}
+                          >
+                            {copiedUrl === screenLanUrl ? <Check size={12} color="var(--ok)" /> : <Copy size={12} />}
+                          </button>
+                        )}
+                      </td>
+                      <td>
+                        <input
+                          className="input"
+                          maxLength={60}
+                          value={scr.name ?? ''}
+                          placeholder={tr('tv.screenNamePlaceholder')}
+                          onChange={(e) => handleScreenNameChange(scr.id, e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span className={`badge ${scr.online ? 'st-online' : 'st-offline'}`}>
+                            <span className="dot" />
+                            {scr.online ? tr('tv.screenOnline') : tr('tv.screenOffline')}
+                          </span>
+                          {scr.tabCount > 0 && (
+                            <span className="pill">{tr('tv.screenTabs', { count: scr.tabCount })}</span>
+                          )}
+                          <span className="tv-screen-source">{sourceLabel}</span>
+                        </div>
+                      </td>
+                      <td className="mono">
+                        {scr.width > 0 && scr.height > 0 ? `${scr.width}×${scr.height}` : '—'}
+                      </td>
+                      <td className="dim">
+                        {scr.lastSeen ? fmtDateTime(scr.lastSeen, locale, tr('common.todayTime')) : '—'}
+                      </td>
+                      <td>
+                        <div className="tv-screen-actions">
+                          <button
+                            type="button"
+                            className="btn small"
+                            disabled={!canLanControl || idBusy}
+                            onClick={() => handleScreenCommand(scr.id, 'identify')}
+                            title={tr('tv.screenIdentify')}
+                          >
+                            <Crosshair size={13} /> {tr('tv.screenIdentify')}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn small"
+                            disabled={!canLanControl || reloadBusy}
+                            onClick={() => handleScreenCommand(scr.id, 'reload')}
+                            title={tr('tv.screenReload')}
+                          >
+                            <RefreshCw size={13} className={reloadBusy ? 'spin' : undefined} /> {tr('tv.screenReload')}
+                          </button>
+                          {scr.source === 'config' && !scr.online && (
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              style={{ width: 28, height: 28 }}
+                              onClick={() => handleRemoveConfigScreen(scr.id)}
+                              title={tr('tv.deleteSlide')}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="hint" style={{ marginBottom: 0 }}>
+            {tr('tv.screensEmpty')}
+          </div>
+        )}
+      </section>
 
       {/* Live 16:9 60/40 Mini Preview Card */}
       <section className="section">

@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_TV_PORT,
+  DEFAULT_TV_SCENE_ID,
+  DEFAULT_TV_SCREEN_ID,
   defaultPublicTvConfig,
   defaultTvConfig,
   deriveTvConfigUrl,
+  deriveTvHeartbeatUrl,
   encodeQrMatrix,
   isSafePublicTvImageRef,
   isSafeQrText,
   isSafeTvImageRef,
+  isValidTvScreenId,
   isWifiQrText,
   looksLikeWifiLabel,
   qrToSvg,
@@ -15,6 +19,7 @@ import {
   sanitizePublicTvConfig,
   sanitizeQrText,
   sanitizeTvConfig,
+  sanitizeTvScreenId,
   SUPPORTED_TV_SCHEMA_VERSIONS,
   toPublicTvConfig,
   TV_LIMITS,
@@ -61,6 +66,7 @@ describe('TV Display config contracts', () => {
       autoPublish: true,
       slides: [],
       qrCards: [],
+      screens: [],
     });
     expect(cfg.autoPublish).toBe(true);
     expect(DEFAULT_TV_PORT).toBe(7425);
@@ -72,6 +78,7 @@ describe('TV Display config contracts', () => {
       defaultSlideDurationSec: 8,
       slides: [],
       qrCards: [],
+      screens: [],
     });
   });
 
@@ -538,5 +545,54 @@ describe('Pure-TS ISO/IEC 18004 QR encoder', () => {
     expect(cfg.slides[0].endAt).toBe('2026-12-10T23:59:00.000Z');
     expect('startAt' in cfg.slides[1]).toBe(false);
     expect('endAt' in cfg.slides[1]).toBe(false);
+  });
+
+  it('validates and sanitizes TV screen IDs, screens registry config, and heartbeat URL derivation', () => {
+    expect(DEFAULT_TV_SCREEN_ID).toBe('default');
+    expect(DEFAULT_TV_SCENE_ID).toBe('map_promo');
+
+    expect(isValidTvScreenId('default')).toBe(true);
+    expect(isValidTvScreenId('lobby-1')).toBe(true);
+    expect(isValidTvScreenId('A'.repeat(32))).toBe(true);
+    expect(isValidTvScreenId('  reception-02  ')).toBe(true);
+
+    expect(isValidTvScreenId('')).toBe(false);
+    expect(isValidTvScreenId('A'.repeat(33))).toBe(false);
+    expect(isValidTvScreenId('screen_1')).toBe(false);
+    expect(isValidTvScreenId('екран-1')).toBe(false);
+    expect(isValidTvScreenId('../etc')).toBe(false);
+    expect(isValidTvScreenId('lobby 1')).toBe(false);
+    expect(isValidTvScreenId(123)).toBe(false);
+
+    expect(sanitizeTvScreenId('  tv-bar-01  ')).toBe('tv-bar-01');
+    expect(sanitizeTvScreenId('../evil')).toBe('default');
+    expect(sanitizeTvScreenId('bad_id')).toBe('default');
+    expect(sanitizeTvScreenId('x'.repeat(33))).toBe('default');
+    expect(sanitizeTvScreenId(null)).toBe('default');
+
+    expect(deriveTvHeartbeatUrl('https://vade.pl/api/club-status')).toBe('https://vade.pl/api/tv-heartbeat');
+    expect(deriveTvHeartbeatUrl('')).toBeNull();
+
+    const clean = sanitizeTvConfig({
+      screens: [
+        { id: 'lobby-1', name: '  Фойє \u200B 1  ', sceneId: 'stream' },
+        { id: 'lobby-1', name: 'Duplicate should be ignored', sceneId: 'promo_only' },
+        { id: 'bad_id', name: 'Dropped', sceneId: 'map_promo' },
+        { id: 'bar-2', name: 'Бар', sceneId: '' },
+      ],
+    });
+    expect(clean.screens).toEqual([
+      { id: 'lobby-1', name: 'Фойє  1', sceneId: 'map_promo' },
+      { id: 'bar-2', name: 'Бар', sceneId: 'map_promo' },
+    ]);
+
+    const pub = toPublicTvConfig(clean);
+    expect(pub.screens).toEqual(clean.screens);
+
+    // Enforces TV_LIMITS.maxScreens cap
+    const many = sanitizeTvConfig({
+      screens: Array.from({ length: 80 }, (_, i) => ({ id: `tv-${i}`, name: `TV ${i}` })),
+    });
+    expect(many.screens).toHaveLength(TV_LIMITS.maxScreens);
   });
 });

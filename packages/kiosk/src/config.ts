@@ -1,14 +1,39 @@
 export type KioskMode = 'lan' | 'site';
 
+export const KIOSK_VERSION = '0.1.0' as const;
+export const DEFAULT_SCREEN_ID = 'default' as const;
+export const SCREEN_ID_RE = /^[a-zA-Z0-9-]{1,32}$/;
+
+/** Sanitizes a screen ID from `?screen=` query param (`[a-zA-Z0-9-]{1,32}`), defaulting to `'default'`. */
+export function sanitizeScreenId(raw: unknown): string {
+  if (typeof raw !== 'string') return DEFAULT_SCREEN_ID;
+  const trimmed = raw.trim();
+  return SCREEN_ID_RE.test(trimmed) ? trimmed : DEFAULT_SCREEN_ID;
+}
+
+/** Extracts and sanitizes the active kiosk screen ID from `location.search`. */
+export function resolveScreenId(search: string): string {
+  if (!search) return DEFAULT_SCREEN_ID;
+  try {
+    const params = new URLSearchParams(search);
+    return sanitizeScreenId(params.get('screen'));
+  } catch {
+    return DEFAULT_SCREEN_ID;
+  }
+}
+
 export interface VadeKioskConfig {
   mode?: KioskMode;
   statusUrl?: string;
   configUrl?: string;
   layoutUrl?: string;
   eventsUrl?: string;
+  helloUrl?: string;
+  heartbeatUrl?: string;
   qrUrl?: string;
   pollIntervalMs?: number;
   configPollIntervalMs?: number;
+  heartbeatIntervalMs?: number;
 }
 
 export interface ResolvedKioskConfig {
@@ -17,9 +42,12 @@ export interface ResolvedKioskConfig {
   configUrl: string;
   layoutUrl: string;
   eventsUrl: string;
+  helloUrl: string;
+  heartbeatUrl: string;
   qrUrl: string;
   pollIntervalMs: number;
   configPollIntervalMs: number;
+  heartbeatIntervalMs: number;
 }
 
 export type LocalizedValue = string | Record<string, string | undefined>;
@@ -90,6 +118,12 @@ export interface TvQrCardPayload {
   scope?: 'lan' | 'public' | 'both';
 }
 
+export interface TvScreenPayload {
+  id?: string;
+  name?: string;
+  sceneId?: string;
+}
+
 export interface TvConfigPayload {
   schemaVersion?: number;
   updatedAt?: number;
@@ -97,6 +131,7 @@ export interface TvConfigPayload {
   defaultSlideDurationSec?: number;
   slides?: TvSlidePayload[];
   qrCards?: TvQrCardPayload[];
+  screens?: TvScreenPayload[];
 }
 
 export interface StatusPcItem {
@@ -162,10 +197,13 @@ export function resolveKioskConfig(win: KioskWindow = window as KioskWindow): Re
   const configUrl = nonEmptyUrl(raw.configUrl, '/api/tv-config');
   const layoutUrl = nonEmptyUrl(raw.layoutUrl, '/api/map-layout');
   const eventsUrl = nonEmptyUrl(raw.eventsUrl, '/api/events');
+  const helloUrl = nonEmptyUrl(raw.helloUrl, '/api/tv-hello');
+  const heartbeatUrl = nonEmptyUrl(raw.heartbeatUrl, '/api/tv-heartbeat');
   const qrUrl = nonEmptyUrl(raw.qrUrl, '/api/qr');
 
   const pollIntervalMs = positiveMs(raw.pollIntervalMs, mode === 'lan' ? 15_000 : 30_000);
   const configPollIntervalMs = positiveMs(raw.configPollIntervalMs, 30_000);
+  const heartbeatIntervalMs = positiveMs(raw.heartbeatIntervalMs, 60_000);
 
   return {
     mode,
@@ -173,8 +211,11 @@ export function resolveKioskConfig(win: KioskWindow = window as KioskWindow): Re
     configUrl,
     layoutUrl,
     eventsUrl,
+    helloUrl,
+    heartbeatUrl,
     qrUrl,
     pollIntervalMs,
     configPollIntervalMs,
+    heartbeatIntervalMs,
   };
 }
