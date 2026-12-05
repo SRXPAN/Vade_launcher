@@ -17,6 +17,9 @@ import type { MediaDeleteResult, MediaListResult, MediaUploadResult } from '../s
 const DEFAULT_TIMEOUT_MS = 60_000;
 /** A 404 for a /media/ key is remembered this long, so a dead URL does not hit the site on every kiosk request. */
 export const MEDIA_NEGATIVE_CACHE_MS = 5 * 60_000;
+/** A hash-cache hit is re-checked on the site (HEAD /media/<key>) at most this often. */
+export const MEDIA_CACHE_RECHECK_MS = 10 * 60_000;
+const HEAD_TIMEOUT_MS = 10_000;
 
 /** Local copy of an R2 file, verified (signature + sha256 prefix = key) before it was written. */
 export interface CachedMediaFile {
@@ -87,6 +90,8 @@ export class MediaClient {
   private resolveInFlight = new Map<string, Promise<CachedMediaFile | null>>();
   /** key -> time until which a 404 from the site is trusted. */
   private notFoundUntil = new Map<string, number>();
+  /** hash-cache key -> last time the site confirmed the file still exists. */
+  private cacheCheckedAt = new Map<string, number>();
 
   constructor(private readonly d: MediaClientDeps) {
     fs.mkdirSync(d.dataDir, { recursive: true });
@@ -130,6 +135,31 @@ export class MediaClient {
 
   private cacheKey(apiUrl: string, sha256: string): string {
     return `${apiUrl}::${sha256}`;
+  }
+
+  /**
+   * `true` only when the site answers 404 for a cached `/media/<key>`. Network errors and other
+   * statuses keep the cache entry (the file most likely still exists). Re-checked every 10 min.
+   */
+  private async cachedFileGone(cKey: string, siteUrl: string, key: string): Promise<boolean> {
+    const last = this.cacheCheckedAt.get(cKey);
+    if (last !== undefined && Date.now() - last < MEDIA_CACHE_RECHECK_MS) return false;
+    const fileUrl = deriveMediaFileUrl(siteUrl, key);
+    if (!fileUrl) return false;
+    try {
+      const res = await (this.d.fetchImpl ?? fetch)(fileUrl, {
+        method: 'HEAD',
+        cache: 'no-store',
+        headers: { 'User-Agent': this.d.userAgent },
+        signal: AbortSignal.timeout(Math.min(HEAD_TIMEOUT_MS, this.d.timeoutMs ?? DEFAULT_TIMEOUT_MS)),
+      });
+      await res.body?.cancel().catch(() => undefined);
+      if (res.status === 404) return true;
+      if (res.ok) this.cacheCheckedAt.set(cKey, Date.now());
+      return false;
+    } catch {
+      return false;
+    }
   }
 
   /** R2 key the hash cache holds for bytes with this SHA-256 on the current site, if any. */
@@ -187,8 +217,16 @@ export class MediaClient {
     const cKey = this.cacheKey(apiUrl, sha256);
     const cached = this.hashCache[cKey];
     if (cached) {
-      this.persistLocalBlob(cached.key, bytes);
-      return { ok: true, deduplicated: true, item: { ...cached }, ms: Date.now() - started };
+      if (await this.cachedFileGone(cKey, site.url, cached.key)) {
+        // The file was deleted on the site: drop the stale entry and upload again
+        // instead of publishing a dead /media/ URL.
+        delete this.hashCache[cKey];
+        this.cacheCheckedAt.delete(cKey);
+        this.saveCache();
+      } else {
+        this.persistLocalBlob(cached.key, bytes);
+        return { ok: true, deduplicated: true, item: { ...cached }, ms: Date.now() - started };
+      }
     }
 
     const active = this.uploadInFlight.get(cKey);
@@ -240,6 +278,7 @@ export class MediaClient {
       }
 
       this.hashCache[cKey] = item;
+      this.cacheCheckedAt.set(cKey, Date.now());
       this.saveCache();
       this.persistLocalBlob(item.key, bytes);
 

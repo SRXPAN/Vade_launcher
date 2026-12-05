@@ -28,7 +28,7 @@ describe('MediaClient, TvPublisher R2 offload, TvStore & usage map (task 11)', (
   const siteCfg: SiteSettings = {
     enabled: true,
     url: 'https://vade.club/api/club-status',
-    token: 'vade-secret',
+    token: 'TEST-media-token',
     heartbeatSec: 600,
     debounceSec: 2,
     dailyLimit: 1000,
@@ -72,11 +72,16 @@ describe('MediaClient, TvPublisher R2 offload, TvStore & usage map (task 11)', (
     const expectedKey = `${hashPrefix}.png`;
     let postCalls = 0;
     let deleteCalls = 0;
+    let exists = false;
 
     const fakeFetch = (async (input, init) => {
       const url = String(input);
+      if (url === `https://vade.club/media/${expectedKey}` && init?.method === 'HEAD') {
+        return new Response(null, { status: exists ? 200 : 404 });
+      }
       if (url === 'https://vade.club/api/media' && init?.method === 'POST') {
         postCalls++;
+        exists = true;
         return new Response(
           JSON.stringify({
             ok: true,
@@ -95,6 +100,7 @@ describe('MediaClient, TvPublisher R2 offload, TvStore & usage map (task 11)', (
       }
       if (url === `https://vade.club/api/media/${expectedKey}` && init?.method === 'DELETE') {
         deleteCalls++;
+        exists = false;
         return new Response(JSON.stringify({ ok: true, deleted: expectedKey }), { status: 200 });
       }
       return new Response('not found', { status: 404 });
@@ -192,6 +198,7 @@ describe('MediaClient, TvPublisher R2 offload, TvStore & usage map (task 11)', (
       getSiteSettings: () => siteCfg,
       userAgent: 'Vade-Test/1.0',
       fetchImpl: (async (_input, init) => {
+        if (init?.method === 'HEAD') return new Response(null, { status: 200 });
         if (r2Down) return new Response(JSON.stringify({ ok: false, error: 'Media storage unavailable' }), { status: 503 });
         mediaUploadCalls++;
         const hash = crypto.createHash('sha256').update(Buffer.from(init?.body as Uint8Array)).digest('hex').slice(0, 24);
@@ -251,6 +258,58 @@ describe('MediaClient, TvPublisher R2 offload, TvStore & usage map (task 11)', (
     const resFallback = await pubFallback.publish('manual');
     expect(resFallback.ok).toBe(true);
     expect(((postedTvPayload.slides ?? []) as Array<{ imageDataUrl: string }>)[0].imageDataUrl).toBe(dataUri);
+  });
+
+  it('a hash-cache hit whose /media/ file is gone (404) is uploaded again instead of publishing a dead URL', async () => {
+    const hashPrefix = crypto.createHash('sha256').update(ONE_BY_ONE_PNG).digest('hex').slice(0, 24);
+    const key = `${hashPrefix}.png`;
+    let posts = 0;
+    let heads = 0;
+    let exists = false;
+    const fetchImpl = (async (input, init) => {
+      const url = String(input);
+      if (init?.method === 'HEAD' && url === `https://vade.club/media/${key}`) {
+        heads++;
+        return new Response(null, { status: exists ? 200 : 404 });
+      }
+      if (init?.method === 'POST' && url === 'https://vade.club/api/media') {
+        posts++;
+        exists = true;
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            item: { key, url: `/media/${key}`, contentType: 'image/png', kind: 'image', size: 68, uploadedAt: '2026-12-05T12:00:00.000Z' },
+          }),
+          { status: 201 },
+        );
+      }
+      return new Response('not found', { status: 404 });
+    }) as typeof fetch;
+
+    const first = new MediaClient({ dataDir: tmp, getSiteSettings: () => siteCfg, userAgent: 'Vade-Test/1.0', fetchImpl });
+    expect((await first.uploadBuffer(ONE_BY_ONE_PNG, 'a.png')).ok).toBe(true);
+    expect(posts).toBe(1);
+
+    // Someone deleted the file on the site (another PC, the R2 dashboard...).
+    exists = false;
+    const second = new MediaClient({ dataDir: tmp, getSiteSettings: () => siteCfg, userAgent: 'Vade-Test/1.0', fetchImpl });
+    const res = await second.uploadBuffer(ONE_BY_ONE_PNG, 'a.png');
+    expect(res).toMatchObject({ ok: true, deduplicated: false, item: { url: `/media/${key}` } });
+    expect(heads).toBe(1);
+    expect(posts).toBe(2);
+
+    // Network trouble on the check keeps the cache entry (no extra upload).
+    const third = new MediaClient({
+      dataDir: tmp,
+      getSiteSettings: () => siteCfg,
+      userAgent: 'Vade-Test/1.0',
+      fetchImpl: (async (input, init) => {
+        if (init?.method === 'HEAD') throw new Error('offline');
+        return fetchImpl(input, init);
+      }) as typeof fetch,
+    });
+    expect(await third.uploadBuffer(ONE_BY_ONE_PNG, 'a.png')).toMatchObject({ ok: true, deduplicated: true });
+    expect(posts).toBe(2);
   });
 
   it('collectMediaUsage maps /media/… across TV slides, QR cards, and SiteContent gallery', () => {
