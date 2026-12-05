@@ -1,12 +1,11 @@
 import { LoaderCircle, Megaphone, Radio, StopCircle, Tv } from 'lucide-react';
 import { useState } from 'react';
-import { TV_LIMITS, type SiteContent, type SiteContentPromoBar } from '@vade/protocol';
+import { TV_LIMITS, type AppLanguage, type SiteContent, type SiteContentPromoBar } from '@vade/protocol';
 import { api, errorText } from '../api';
-import { useI18n } from '../i18n';
+import { translate, useI18n } from '../i18n';
 import { Option, useToast } from '../ui';
 import {
   buildPromoTvSlide,
-  computeStreamAutoOffIso,
   isoToWarsawInput,
   resolveLocalized,
   warsawInputToIso,
@@ -50,10 +49,19 @@ export function PromoEditor({ draft, mutate, readOnly, onOpenTvTab }: PromoEdito
         toast('error', t('siteContent.promoTvLimit', { max: TV_LIMITS.maxSlides }));
         return;
       }
+      // The slide is shown on the TV: its words follow the TV language, not the admin UI language.
+      const tvLang: AppLanguage = tvCfg.lang === 'ua' ? 'uk' : tvCfg.lang;
       const newSlide = buildPromoTvSlide(
         promo,
         tvCfg.slides.map((s) => s.id),
-        { lang: tvCfg.lang === 'ua' ? 'uk' : tvCfg.lang, badge: t('siteContent.promoTvBadge') },
+        {
+          lang: tvLang,
+          badge: translate(tvLang, 'siteContent.promoTvBadge'),
+          windowWords: {
+            from: (time) => translate(tvLang, 'siteContent.windowFrom', { time }),
+            until: (time) => translate(tvLang, 'siteContent.windowUntil', { time }),
+          },
+        },
       );
       await api.saveTvConfig({
         ...tvCfg,

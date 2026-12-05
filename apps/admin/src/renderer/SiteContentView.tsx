@@ -312,7 +312,7 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
         <span className="dim">{t('siteContent.subtitle')}</span>
         <span className="spacer" />
         <span className={`badge ${overLimit ? 'st-error' : 'st-online'}`} title={t('siteContent.payloadLimitHint')}>
-          {payloadKb} / {maxKb} КБ
+          {t('siteContent.sizeOfLimitKb', { size: payloadKb, max: maxKb })}
         </span>
       </div>
 
@@ -549,7 +549,7 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
                     <td className="mono">#{v.id}</td>
                     <td>{fmtDateTime(new Date(v.createdAt).toISOString(), locale, t('common.todayTime'))}</td>
                     <td>{v.note || '—'}</td>
-                    <td style={{ textAlign: 'right' }}>{(v.bytes / 1024).toFixed(1)} КБ</td>
+                    <td style={{ textAlign: 'right' }}>{t('siteContent.sizeKb', { size: (v.bytes / 1024).toFixed(1) })}</td>
                     <td style={{ textAlign: 'right' }}>
                       <button
                         type="button"

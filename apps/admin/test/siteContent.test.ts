@@ -25,8 +25,12 @@ import {
   IPC,
   type SiteContentLiveResult,
   type SiteContentPublishResult, type SiteContentRollbackResult, type SiteContentStatus } from '../src/shared/api';
+import { translate } from '../src/renderer/i18n';
 import {
   buildPromoTvSlide,
+  formatPromoDateWindow,
+  upcomingExceptions,
+  warsawDateKey,
   computeStreamAutoOffIso,
   countSectionMissingTranslations,
   getMissingLangs,
@@ -899,7 +903,7 @@ describe('SiteContentPublisher remote sync state & renderer helpers (task 10)', 
         endAt: '2026-12-06T06:00',
       },
       ['promo-1'],
-      { lang: 'uk' },
+      { lang: 'uk', windowWords: tvWords('uk') },
     );
     expect(slide.id.startsWith('promo-')).toBe(true);
     expect(slide.title).toBe('Ніч за 49 зл');
@@ -914,6 +918,68 @@ describe('SiteContentPublisher remote sync state & renderer helpers (task 10)', 
     });
     expect(missing.promo).toBe(3);
     expect(missing.reviewsFaq).toBe(5);
+  });
+});
+
+/** Window words in a given admin language, as PromoEditor builds them for the TV slide. */
+const tvWords = (lang: 'uk' | 'pl' | 'en') => ({
+  from: (time: string) => translate(lang, 'siteContent.windowFrom', { time }),
+  until: (time: string) => translate(lang, 'siteContent.windowUntil', { time }),
+});
+
+describe('Site content texts follow the target language (review 10)', () => {
+  it('one-sided promo windows use the TV / UI language words, never hard-coded Ukrainian', () => {
+    expect(formatPromoDateWindow('2026-12-24T18:00', null, tvWords('pl'))).toBe('od 24.12 18:00');
+    expect(formatPromoDateWindow(null, '2026-12-31T23:59', tvWords('pl'))).toBe('do 31.12 23:59');
+    expect(formatPromoDateWindow('2026-12-24T18:00', null, tvWords('en'))).toBe('from 24.12 18:00');
+    expect(formatPromoDateWindow(null, '2026-12-31T23:59', tvWords('en'))).toBe('until 31.12 23:59');
+    expect(formatPromoDateWindow('2026-12-24T18:00', null, tvWords('uk'))).toBe('від 24.12 18:00');
+    expect(formatPromoDateWindow('2026-12-24T18:00', '2026-12-26T06:00', tvWords('en'))).toBe('24.12 18:00 – 26.12 06:00');
+    expect(formatPromoDateWindow(null, null, tvWords('en'))).toBe('');
+
+    const slide = buildPromoTvSlide(
+      { enabled: true, text: { pl: 'Promo' }, url: '', startAt: '2026-12-24T18:00', endAt: null },
+      [],
+      { lang: 'pl', windowWords: tvWords('pl') },
+    );
+    expect(slide.subtitle).toBe('od 24.12 18:00');
+    expect(slide.subtitle).not.toMatch(/від|до /);
+  });
+
+  it('preview lists only hours exceptions from today (club date) on', () => {
+    const now = Date.parse('2026-12-05T22:30:00Z'); // 23:30 in Warsaw, still 5 December
+    expect(warsawDateKey(now)).toBe('2026-12-05');
+    expect(warsawDateKey(Date.parse('2026-12-05T23:30:00Z'))).toBe('2026-12-06');
+    const list = upcomingExceptions(
+      [
+        { date: '2026-12-31', hours: '12:00-02:00' },
+        { date: '2026-12-04', hours: 'closed' },
+        { date: '2026-12-05', hours: '12:00-18:00' },
+        { date: '2025-12-24', hours: 'closed' },
+      ],
+      now,
+    );
+    expect(list.map((e) => e.date)).toEqual(['2026-12-05', '2026-12-31']);
+    expect(upcomingExceptions(undefined, now)).toEqual([]);
+  });
+
+  it('site content UI keys exist in uk, pl and en', () => {
+    const keys = [
+      'siteContent.windowFrom',
+      'siteContent.windowUntil',
+      'siteContent.sizeOfLimitKb',
+      'siteContent.sizeKb',
+      'siteContent.bookingUrlPlaceholder',
+      'siteContent.streamLiveHint',
+      'siteContent.liveConfirmText',
+      'siteContent.errNeedsPull',
+      'siteContent.rollbackDirtyWarn',
+    ] as const;
+    for (const lang of ['uk', 'pl', 'en'] as const) {
+      for (const key of keys) expect(translate(lang, key), `${lang} ${key}`).not.toBe(key);
+    }
+    expect(translate('en', 'siteContent.sizeKb', { size: '1.5' })).toBe('1.5 KB');
+    expect(translate('uk', 'siteContent.sizeKb', { size: '1.5' })).toBe('1.5 КБ');
   });
 });
 

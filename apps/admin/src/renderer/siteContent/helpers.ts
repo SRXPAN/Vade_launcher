@@ -217,10 +217,39 @@ export function getMaxSiteContentKb(): number {
   return Math.round(MAX_SITE_CONTENT_BYTES / 1024);
 }
 
+/** Words around a one-sided date window ("from 24.12 18:00" / "until 31.12 23:59"), in the language of the target. */
+export interface PromoWindowWords {
+  from: (time: string) => string;
+  until: (time: string) => string;
+}
+
+/** Club calendar date (Europe/Warsaw) as YYYY-MM-DD. */
+export function warsawDateKey(nowMs = Date.now()): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: WARSAW_TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date(nowMs));
+    const get = (t: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === t)?.value ?? '';
+    return `${get('year')}-${get('month')}-${get('day')}`;
+  } catch {
+    return new Date(nowMs).toISOString().slice(0, 10);
+  }
+}
+
+/** Hours exceptions from today (club date) on, by date: past days are not shown on the website. */
+export function upcomingExceptions<T extends { date: string }>(exceptions: readonly T[] | undefined, nowMs = Date.now()): T[] {
+  const today = warsawDateKey(nowMs);
+  return (exceptions ?? []).filter((ex) => ex.date >= today).sort((a, b) => a.date.localeCompare(b.date));
+}
+
 /** Formats Warsaw promo date window as compact text for preview / TV slide subtitle. */
 export function formatPromoDateWindow(
   startAt: number | string | null | undefined,
   endAt: number | string | null | undefined,
+  words: PromoWindowWords,
 ): string {
   const fmtOne = (v: number | string | null | undefined) => {
     const iso = sanitizeTimestampIso(v);
@@ -243,8 +272,8 @@ export function formatPromoDateWindow(
   const s = fmtOne(startAt);
   const e = fmtOne(endAt);
   if (s && e) return `${s} – ${e}`;
-  if (s) return `від ${s}`;
-  if (e) return `до ${e}`;
+  if (s) return words.from(s);
+  if (e) return words.until(e);
   return '';
 }
 
@@ -338,7 +367,7 @@ export function renderPromoBannerDataUrl(opts: { title: string; subtitle?: strin
 export function buildPromoTvSlide(
   promoBar: SiteContentPromoBar,
   existingIds: string[],
-  opts: { lang?: SiteContentLang; imageDataUrl?: string; badge?: string } = {},
+  opts: { lang?: SiteContentLang; imageDataUrl?: string; badge?: string; windowWords: PromoWindowWords },
 ): TvSlide {
   const used = new Set(existingIds);
   const stamp = Date.now().toString(36);
@@ -347,7 +376,7 @@ export function buildPromoTvSlide(
   while (used.has(id)) id = `promo-${stamp}-${idx++}`;
 
   const title = resolveLocalized(promoBar.text, opts.lang ?? 'pl').slice(0, 120);
-  const windowText = formatPromoDateWindow(promoBar.startAt, promoBar.endAt);
+  const windowText = formatPromoDateWindow(promoBar.startAt, promoBar.endAt, opts.windowWords);
   const subtitle = [windowText, promoBar.url].filter(Boolean).join(' · ').slice(0, 220);
   const startAt = sanitizeTimestampIso(promoBar.startAt);
   const endAt = sanitizeTimestampIso(promoBar.endAt);

@@ -7,6 +7,7 @@ import {
   resolveLocalized,
   SITE_CONTENT_LANG_LABELS,
   SITE_CONTENT_LANGS,
+  upcomingExceptions,
   WEEK_DAYS,
   type ContentSectionId,
 } from './helpers';
@@ -28,6 +29,14 @@ const LIVE_BADGE_UI: Record<SiteContentLang, string> = {
   uk: 'Наживо',
   en: 'Live',
   ru: 'В эфире',
+};
+
+/** Hourly price unit as the website shows it, per website language. */
+const PRICE_UNIT_UI: Record<SiteContentLang, string> = {
+  pl: 'zł/h',
+  uk: 'зл/год',
+  en: 'zł/h',
+  ru: 'зл/час',
 };
 
 const PRICE_FROM_UI: Record<SiteContentLang, string> = {
@@ -63,7 +72,10 @@ export function SiteContentPreview({ content, activeSection }: PreviewProps) {
     Boolean(promoText.trim()) &&
     (startIso === null || nowMs >= Date.parse(startIso)) &&
     (endIso === null || nowMs <= Date.parse(endIso));
-  const promoWindowStr = formatPromoDateWindow(promo?.startAt, promo?.endAt);
+  const promoWindowStr = formatPromoDateWindow(promo?.startAt, promo?.endAt, {
+    from: (time) => t('siteContent.windowFrom', { time }),
+    until: (time) => t('siteContent.windowUntil', { time }),
+  });
 
   const live = content.liveStream;
   const offIso = sanitizeTimestampIso(live?.autoOffAt);
@@ -73,10 +85,11 @@ export function SiteContentPreview({ content, activeSection }: PreviewProps) {
     (offIso === null || nowMs < Date.parse(offIso));
 
   const minPrice = lowestHourlyPrice(content);
-  const currency = previewLang === 'pl' || previewLang === 'en' ? 'zł/h' : 'зл/год';
+  const currency = PRICE_UNIT_UI[previewLang];
   const highlights = (content.highlights ?? []).map((h) => resolveLocalized(h, previewLang)).filter(Boolean);
   const games = (content.games ?? []).map((g) => resolveLocalized(g, previewLang)).filter(Boolean);
-  const firstException = content.hours?.exceptions?.[0];
+  const exceptions = upcomingExceptions(content.hours?.exceptions, nowMs);
+  const firstException = exceptions[0];
 
   return (
     <aside className="section sc-preview-shell">
@@ -193,9 +206,9 @@ export function SiteContentPreview({ content, activeSection }: PreviewProps) {
                 </div>
               ))}
             </div>
-            {(content.hours?.exceptions?.length ?? 0) > 0 && (
+            {exceptions.length > 0 && (
               <div className="sc-pv-sub">
-                {(content.hours?.exceptions ?? []).slice(0, 4).map((ex, i) => (
+                {exceptions.slice(0, 4).map((ex, i) => (
                   <div key={i} className="sc-pv-row">
                     <span>
                       <strong>{ex.date}</strong> · {resolveLocalized(ex.note, previewLang)}

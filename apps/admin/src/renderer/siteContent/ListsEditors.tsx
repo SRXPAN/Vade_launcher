@@ -170,7 +170,7 @@ export function BookingGamesEditor({ draft, mutate, readOnly, settings, pcs, run
             className="input mono"
             value={booking.url}
             disabled={readOnly}
-            placeholder="tel:+48515588475 або https://..."
+            placeholder={t('siteContent.bookingUrlPlaceholder')}
             onChange={(e) =>
               mutate((d) => {
                 d.booking = { ...(d.booking ?? { url: '' }), url: e.target.value };
