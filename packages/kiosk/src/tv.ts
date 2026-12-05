@@ -28,7 +28,7 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
   const SAFE_BG_LOCAL_ASSET_RE =
     /^(?:\/tv-assets\/[a-f0-9]{16}|(?:\.?\/)?assets\/[a-zA-Z0-9._/-]+)\.(?:webp|jpg|jpeg|png)$/i;
   const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-  const INVISIBLE_FORMAT_RE = /[\u0000-\u001f\u007f­᠎​-‏‪-‮⁠-⁯﻿]/g;
+  const INVISIBLE_FORMAT_RE = /[\u0000-\u001f\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
   const WIFI_LABEL_RE = /wi-?fi|wlan|has[lł]o|пароль|password/i;
   const INVISIBLE_OR_SPACE_RE =
     /[\s\u0000-\u0020\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;

@@ -484,7 +484,7 @@ describe('generated site schema bundles', () => {
           rows: 100,
           pcs: [{ id: 100000, x: 1, y: 1 }, { id: 2, x: 90, y: 90 }],
           landmarks: [{ kind: 'server', x: 2, y: 2 }],
-          labels: [{ text: 'Wi-Fi', x: 1, y: 1 }, { text: '‮Salt', x: 2, y: 2, zone: ' ' }],
+          labels: [{ text: 'Wi-Fi', x: 1, y: 1 }, { text: '\u202ESalt', x: 2, y: 2, zone: ' ' }],
           zones: [{ name: '', x: 0, y: 0, w: 2, h: 2, color: '#ABCDEF' }],
         },
       ];

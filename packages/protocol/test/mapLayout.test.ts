@@ -215,7 +215,7 @@ const PARITY_MAP = {
   labels: [
     { id: 'l1', text: 'Regular', x: 3, y: 3, zone: 'Regular' },
     { id: 'l2', text: 'Wi-Fi: VADE / 12345678', x: 4, y: 4 },
-    { id: 'l3', text: 'Bar‮​x', x: 5, y: 5 },
+    { id: 'l3', text: 'Bar\u202E\u200Bx', x: 5, y: 5 },
   ],
   zones: [
     { id: 'z1', name: 'VIP', x: 0, y: 0, w: 4, h: 3, color: '#FF0000' },
@@ -271,14 +271,14 @@ describe('sanitizePublicMapLayout = the club website map sanitizer (functions/_l
         { id: 'b', text: 'VIP', x: 1, y: 1, zone: 'Wi-Fi zone' },
         { id: 'c', text: 'W I F I : S:club;T:WPA;P:x;;', x: 1, y: 1 },
         { id: 'd', text: 'Пароль 1111', x: 1, y: 1 },
-        { id: 'e', text: 'Pass​word', x: 1, y: 1 },
+        { id: 'e', text: 'Pass\u200Bword', x: 1, y: 1 },
         { id: 'f', text: 'x'.repeat(60), x: 1, y: 1 },
-        { id: 'g', text: '‮Salt\u0007﻿ ', x: 1, y: 1, zone: '⁦Main⁩' },
+        { id: 'g', text: '\u202ESalt\u0007\uFEFF ', x: 1, y: 1, zone: '\u2066Main\u2069' },
       ],
       zones: [
         { id: 'z', name: '', x: 0, y: 0, w: 2, h: 2, color: '#ABCDEF' },
         { id: 'z2', name: 'hasło: 1234', x: 2, y: 2, w: 2, h: 2, color: '#00ff00' },
-        { id: 'z3', name: 'Stream‏', x: 4, y: 4, w: 2, h: 2, color: '#0000ff" onload="x' },
+        { id: 'z3', name: 'Stream\u200F', x: 4, y: 4, w: 2, h: 2, color: '#0000ff" onload="x' },
         { id: 'z4', name: '   ', x: 6, y: 6, w: 2, h: 2, color: '#123456' },
       ],
     });
@@ -299,7 +299,7 @@ describe('sanitizePublicMapLayout = the club website map sanitizer (functions/_l
     ]);
     const text = JSON.stringify(out);
     expect(text).not.toMatch(/hostname|PC-SECRET|john|server|Зона|wi-?fi|has[lł]o|пароль|password|"id":"/i);
-    expect(text).not.toMatch(/[\u0000-\u001f\u007f​-‏‪-‮⁠-⁯﻿]/);
+    expect(text).not.toMatch(/[\u0000-\u001f\u007f\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/);
   });
 
   it('clamps the grid to the public limits (64x64, 500 PCs) instead of refusing', () => {
