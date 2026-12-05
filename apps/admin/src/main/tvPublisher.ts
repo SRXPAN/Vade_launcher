@@ -7,11 +7,13 @@ export const DEFAULT_RETRY_DELAYS_MS = [30_000, 120_000, 600_000] as const;
 export const DEFAULT_REMOTE_POLL_MS = 5 * 60_000;
 const DEFAULT_TIMEOUT_MS = 20_000;
 const PUBLIC_RASTER_DATA_URI_RE = /^data:image\/(webp|jpeg|jpg|png);base64,([A-Za-z0-9+/=]+)$/i;
+const LOCAL_VIDEO_ASSET_REF_RE = /^(?:\/tv-assets\/|@asset:)[a-f0-9]{16}\.(mp4|webm)$/i;
 
 export interface TvPublisherDeps {
   getSiteSettings: () => SiteSettings;
   getHydratedConfig: () => TvDisplayConfig;
   uploadMedia?: (bytes: Buffer, filenameHint?: string) => Promise<MediaUploadResult>;
+  resolveLocalRefBytes?: (ref: string) => { bytes: Buffer; contentType: string; filename: string } | null;
   userAgent: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
@@ -325,7 +327,13 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
       );
     }
 
-    const publicCfg = toPublicTvConfig(hydratedCfg);
+    const needsVideoOffload = Boolean(
+      this.d.uploadMedia &&
+        this.d.resolveLocalRefBytes &&
+        hydratedCfg.slides.some((s) => LOCAL_VIDEO_ASSET_REF_RE.test((s.imageDataUrl ?? '').trim())),
+    );
+    const preUploadedSlides = needsVideoOffload ? await this.offloadLocalVideosBeforePublic(hydratedCfg) : hydratedCfg;
+    const publicCfg = toPublicTvConfig(preUploadedSlides);
     const cfg = this.d.uploadMedia ? await this.offloadPublicMedia(publicCfg) : publicCfg;
     const body = JSON.stringify(cfg);
     const bytes = Buffer.byteLength(body, 'utf8');
@@ -462,6 +470,29 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
       }
     }
     return cfg;
+  }
+
+  private async offloadLocalVideosBeforePublic(hydratedCfg: TvDisplayConfig): Promise<TvDisplayConfig> {
+    const upload = this.d.uploadMedia;
+    const resolveBytes = this.d.resolveLocalRefBytes;
+    if (!upload || !resolveBytes) return hydratedCfg;
+    const hasLocalVideo = hydratedCfg.slides.some((s) => LOCAL_VIDEO_ASSET_REF_RE.test((s.imageDataUrl ?? '').trim()));
+    if (!hasLocalVideo) return hydratedCfg;
+
+    const cloned = structuredClone(hydratedCfg);
+    for (let i = 0; i < cloned.slides.length; i++) {
+      const ref = (cloned.slides[i].imageDataUrl ?? '').trim();
+      if (!LOCAL_VIDEO_ASSET_REF_RE.test(ref)) continue;
+      const local = resolveBytes(ref);
+      if (!local) continue;
+      const res = await upload(local.bytes, local.filename || `slide-${i + 1}.mp4`);
+      if (res.ok && res.item?.url) {
+        cloned.slides[i].imageDataUrl = res.item.url;
+      } else if (res.status === 503 || res.status === 404) {
+        break;
+      }
+    }
+    return cloned;
   }
 
   private safeLocalUpdatedAt(): number {

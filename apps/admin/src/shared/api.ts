@@ -369,6 +369,18 @@ export interface TvPublishStatus {
   remote: TvRemoteStatus;
 }
 
+export interface TvPreviewOptions {
+  sceneId?: string;
+  screenId?: string;
+  at?: string;
+}
+
+export interface TvPickVideoResult {
+  canceled: boolean;
+  ref?: string;
+  error?: string;
+}
+
 export interface MapPublishResult {
   ok: boolean;
   url?: string;
@@ -565,7 +577,8 @@ export interface VadeApi {
   getTvPublishStatus(): Promise<TvPublishStatus>;
   onTvPublishStatus(cb: (s: TvPublishStatus) => void): () => void;
   checkTvRemote(): Promise<TvRemoteStatus>;
-  openTvPreview(sceneId?: string): Promise<{ ok: boolean; url?: string; error?: string }>;
+  openTvPreview(opts?: string | TvPreviewOptions): Promise<{ ok: boolean; url?: string; error?: string }>;
+  pickTvVideoSlide(): Promise<TvPickVideoResult>;
   pickDeployFile(): Promise<PickedDeployFile | null>;
   startDeployExec(req: DeployExecRequest): Promise<{ ok: boolean; error?: string }>;
   startDeployFile(req: DeployFileRequest): Promise<{ ok: boolean; error?: string }>;
@@ -664,6 +677,7 @@ export const IPC = {
   tvPublishStatus: 'tv:publish-status',
   tvCheckRemote: 'tv:check-remote',
   tvOpenPreview: 'tv:open-preview',
+  tvPickVideo: 'tv:pick-video',
   deployPickFile: 'deploy:pick-file',
   deployExecStart: 'deploy:exec-start',
   deployFileStart: 'deploy:file-start',

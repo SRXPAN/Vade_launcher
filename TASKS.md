@@ -34,8 +34,8 @@
 | 11 | Медіатека R2 | `готово` | `feat/11-media-r2` (лаунчер + сайт) | Потрібен R2-бакет `vade-media` та біндинг `MEDIA` (власник) |
 | 12 | Реєстр екранів | `готово` | `feat/12-screens-registry` (лаунчер + сайт) | `?screen=<id>`, LAN hello + `reload`/`identify`, `POST/GET /api/tv-heartbeat`, `screens[]` (`map_promo`), таблиця «Екрани» в `TvView` |
 | 13 | Сцени | `готово` | `feat/13-tv-scenes` (лаунчер + сайт) | `scenes[]`, 7 модулів сцен у кіоску, `frame-src` Twitch/YouTube у `vade/_headers`, `TvView` редактор сцен |
-| 14 | Розклад і дати банерів | `не почато` | — | — |
-| 15 | Візуальні доповнення TV | `не почато` | — | — |
+| 14 | Розклад і дати банерів | `готово` | `feat/14-15-tv-schedules-visuals` (лаунчер + сайт) | `TvSlide` (`startAt`/`endAt`/`days`/`timeFrom`/`timeTo`), `screens[].schedule`, `resolveScreenState` (DST, північ), редактор розкладу, фільтр прострочених |
+| 15 | Візуальні доповнення TV | `готово` | `feat/14-15-tv-schedules-visuals` (лаунчер + сайт) | `seasonalTheme` (canvas + FPS/reduced-motion), `focusX`/`focusY`/`zoom`, `largeCounters`, бігучий рядок, відео-банери (тривалість ролика + HTTP `Range`), `appendTvQrUtm` |
 | 16 | Екстрене оголошення | `не почато` | — | — |
 | 17 | Стан reserved і турніри | `не почато` | — | SENET API — від власника, якщо є |
 | 18 | Дисплей-агент | `не почато` | — | Моделі TV, міні-ПК, USB-CEC — від власника |
@@ -293,3 +293,24 @@
   - Експортовані `vade/tv.{html,js,css}` і згенеровані `functions/_lib/{tv,map,site-content}-schema.js`.
   - Оновлено `tests/api.test.mjs` (`TV-03`: `schemaVersion: 3`, міграція v2→v3, `bad_stream_url`).
 - **Результат**: `npm run typecheck` — exit 0; `npm run build:admin` — exit 0 (`apps/admin/out`); `npm test` (27/29 у sandbox) + `apps/agent/test/agent.test.ts` і `packages/protocol/test/siteSync.test.ts` (поза sandbox) — **29/29 файлів, 247/247 тестів** зелені; паритет перекладів `uk/pl/en` — 806/806; у `VADE_Cyber_Club` `node --test tests\*.test.mjs` (**55/55**), `check-headers.mjs` і `check-xss-lint.mjs` пройшли.
+
+### 14 — Розклад сцен і дати банерів
+
+- **Гілки**: `feat/14-15-tv-schedules-visuals` у `Vade_Launcher` і `VADE_Cyber_Club` (НЕ злито в `main`).
+- **Лаунчер (`Vade_Launcher`)**:
+  - `packages/protocol/src/{types,tv,site-tv-schema.entry}.ts`: `TvScreenScheduleRule` (`days`, `from`, `to`, `sceneId`), поля `days`/`timeFrom`/`timeTo` у `TvSlide`, чисті функції `resolveScreenState(config, screenId, now, tz = 'Europe/Warsaw')` (перше правило перемагає, перехід через північ, DST, fallback на `sceneId` екрана, фільтр дат/годин/тегів банерів) та `isSlideExpired`.
+  - `packages/kiosk/src/{config,tv}.ts`, `scenes/{mapPromo,promoFull,night,types}.ts`: перерахунок активної сцени та банерів через `resolveScreenState`, підтримка `?at=<ISO>` для симуляції часу.
+  - `apps/admin/src/renderer/{TvScheduleEditor.tsx,TvView.tsx,styles.css,i18n/{uk,pl,en}.ts}`: редактор розкладу екрана (дні тижня × години + сцена + вибір теми екрана), сірі картки прострочених банерів із позначкою «Завершився <дата>», кнопка «Прибрати прострочені», поля `startAt`/`endAt`/`days`/`timeFrom`/`timeTo` банера, превʼю «Що буде показано о …».
+  - Тести: таблиця випадків `resolveScreenState` (північ, літній/зимовий час, порожній розклад, банер без дат) у `packages/protocol/test/tv.test.ts`.
+
+### 15 — Візуальні доповнення TV
+
+- **Гілки**: `feat/14-15-tv-schedules-visuals` у `Vade_Launcher` і `VADE_Cyber_Club` (НЕ злито в `main`).
+- **Лаунчер (`Vade_Launcher`)**:
+  - `packages/protocol/src/{types,tv,site-tv-schema.entry}.ts`: `TvSeasonalTheme` (`none` / `snow` / `halloween`) для конфігу й окремого екрана, `TvTickerConfig` (`enabled`, `speed`, `text.{pl,ua,en}`), `TvSceneOptions.largeCounters`, `TvSlide` (`focusX`, `focusY`, `zoom`), `SAFE_LOCAL_ASSET_RE` з підтримкою `.mp4`/`.webm` для локальних відео-банерів і ідемпотентна `appendTvQrUtm(qrText, screenId, siteUrl)` (`utm_source=tv&utm_medium=screen&utm_campaign=<id>`).
+  - `packages/kiosk/src/`: `effects/seasonalCanvas.ts` (canvas для `snow`/`halloween` з авто-вимкненням при `prefers-reduced-motion` та `FPS < 30`), `ticker.ts` (бігучий рядок знизу без inline `style=`), `scenes/carousel.ts` (CSSOM `objectPosition`/`scale` та `<video muted playsinline>` з очікуванням `ended` на тривалість ролика), великі лічильники «вільно / зайнято» в `mapPromo.ts`/`mapOnly.ts`, UTM-інʼєкція для QR-карток сайту в `mediaHelpers.ts`.
+  - `apps/admin/src/main/{tvStore,tvPublisher,tvServer,index}.ts`, `shared/api.ts`, `preload/index.ts`, `renderer/{TvVisualsPanel,TvScenesPanel,TvView}.tsx`: `importLocalAssetFile` (локальні `.mp4`/`.webm`), HTTP `Range` (`206`) у `tvServer.ts`, інʼєкція `siteUrl` у `/config.js`, offload локальних відео в R2 при публікації, повзунки `focusX`/`focusY`/`zoom` під превʼю, кнопки «Додати відео» та «З медіатеки».
+  - Візуальна перевірка: переглянуто 4 скриншоти у headless Edge CDP (`task15-no-snow-1920x1080.png`, `task15-snow-1920x1080.png`, `task15-snow-1080x1920.png`, `task15-halloween-1920x1080.png`).
+- **Сайт (`VADE_Cyber_Club`)**:
+  - Експортовані `vade/tv.{html,js,css}` та синхронізовані `functions/_lib/{tv,map,site-content}-schema.js`; розширено `tests/api.test.mjs` (`TV-03` на діапазони санітайзера та розклад/тему/рядок).
+- **Результат**: `npm run typecheck` — exit 0; `npm run build:admin` — exit 0 (`apps/admin/out`); `npm test` (27/29 у sandbox) + `apps/agent/test/agent.test.ts` і `packages/protocol/test/siteSync.test.ts` (поза sandbox) — **29/29 файлів, 251/251 тестів** зелені; паритет перекладів `uk/pl/en` — 857/857; у `VADE_Cyber_Club` `node --test tests\*.test.mjs` (**55/55**), `check-headers.mjs` і `check-xss-lint.mjs` пройшли.

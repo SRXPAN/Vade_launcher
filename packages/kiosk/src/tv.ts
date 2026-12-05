@@ -1,6 +1,9 @@
+import { resolveScreenState } from '../../protocol/src/tv';
+import type { TvDisplayConfig, TvScene } from '../../protocol/src/types';
 import {
   KIOSK_VERSION,
   resolveKioskConfig,
+  resolvePreviewAt,
   resolvePreviewSceneId,
   resolveScreenId,
   type KioskWindow,
@@ -9,9 +12,11 @@ import {
   type TvConfigPayload,
   type TvSceneType,
 } from './config';
+import { createSeasonalEffect } from './effects/seasonalCanvas';
 import { createI18n } from './i18n';
 import { createMapRenderer, type MapLabels } from './mapRenderer';
 import { createSceneModules, resolveActiveScene } from './scenes';
+import { renderTicker } from './ticker';
 
 (() => {
   'use strict';
@@ -24,6 +29,7 @@ import { createSceneModules, resolveActiveScene } from './scenes';
   const site = siteCfg.site ?? {};
   const screenId = resolveScreenId(location.search);
   const previewSceneId = resolvePreviewSceneId(location.search);
+  const previewAt = resolvePreviewAt(location.search);
   const i18n = createI18n(siteCfg, location.search);
   const mapRenderer = createMapRenderer(kioskCfg.layoutUrl, win.VADE_CLUB_MAP);
   const sceneModules = createSceneModules();
@@ -36,6 +42,9 @@ import { createSceneModules, resolveActiveScene } from './scenes';
 
   const rootEl = document.getElementById('tvRoot');
   const stageEl = document.getElementById('tvSceneStage');
+  const tickerEl = document.getElementById('tvTicker');
+  const seasonalCanvasEl = document.getElementById('tvSeasonalCanvas') as HTMLCanvasElement | null;
+  const seasonalEffect = createSeasonalEffect(seasonalCanvasEl);
   const reconnectEl = document.getElementById('tvReconnect');
   const reconnectTextEl = document.getElementById('tvReconnectText');
   const identifyEl = document.getElementById('tvIdentify');
@@ -112,8 +121,36 @@ import { createSceneModules, resolveActiveScene } from './scenes';
   }
 
   function renderCurrentScene(): void {
-    const scene = resolveActiveScene(lastTvConfig, screenId, previewSceneId);
-    const mod = sceneModules[scene.type] || sceneModules.map_promo;
+    const nowDate = previewAt ?? new Date();
+    const tz = site.timeZone || 'Europe/Warsaw';
+    const baseResolved = resolveScreenState(lastTvConfig as unknown as TvDisplayConfig, screenId, nowDate, tz);
+
+    let activeScene = baseResolved.scene;
+    let activeSlides = baseResolved.slides;
+    if (previewSceneId) {
+      const overridden = resolveActiveScene(lastTvConfig, screenId, previewSceneId);
+      const normalizedOverridden: TvScene = {
+        ...overridden,
+        name: overridden.name || overridden.id,
+      };
+      const existingScenes: TvScene[] = (Array.isArray(lastTvConfig.scenes) ? lastTvConfig.scenes : []).map((sc) => ({
+        ...sc,
+        name: sc.name || sc.id,
+      }));
+      const syntheticCfg = {
+        ...lastTvConfig,
+        scenes: [
+          ...existingScenes,
+          ...(existingScenes.some((s) => s.id === normalizedOverridden.id) ? [] : [normalizedOverridden]),
+        ],
+        screens: [{ id: screenId, name: '', sceneId: normalizedOverridden.id }],
+      } as unknown as TvDisplayConfig;
+      const reResolved = resolveScreenState(syntheticCfg, screenId, nowDate, tz);
+      activeScene = normalizedOverridden;
+      activeSlides = reResolved.slides;
+    }
+
+    const mod = sceneModules[activeScene.type] || sceneModules.map_promo;
 
     if (activeSceneType !== mod.type) {
       if (activeSceneType) {
@@ -126,13 +163,17 @@ import { createSceneModules, resolveActiveScene } from './scenes';
       triggerEnterTransition(isDefaultLayout ? rootEl : stageEl);
     }
 
+    seasonalEffect.setTheme(baseResolved.seasonalTheme);
+    renderTicker(tickerEl, lastTvConfig.ticker, i18n.getLang());
+
     mod.render({
-      scene,
+      scene: activeScene,
       screenId,
       cfg: lastTvConfig,
+      activeSlides,
       status: lastData,
       siteContent: lastSiteContent,
-      now: new Date(),
+      now: nowDate,
       kioskCfg,
       siteCfg,
       i18n,

@@ -1,5 +1,6 @@
-import type { TvQrCardPayload, TvSlidePayload } from '../config';
+import type { TvQrCardPayload } from '../config';
 import { esc } from '../i18n';
+import { applySlideCrop, buildSlidesHtml, createSlideCarousel } from './carousel';
 import {
   computeZoneGroups,
   filterActiveSlides,
@@ -8,60 +9,13 @@ import {
   parseUpdatedDate,
   resolveQrSrc,
   safeCardBgSrc,
-  safeImgSrc,
   slideSignature,
 } from './mediaHelpers';
 import type { KioskRenderState, KioskSceneModule } from './types';
 
-function createCarouselController(
-  containerSelector: () => HTMLElement | null,
-  slides: TvSlidePayload[],
-  defaultSec: number,
-  timerRef: { current: ReturnType<typeof setTimeout> | null },
-): (idx: number) => void {
-  const showSlideAt = (idx: number) => {
-    if (timerRef.current !== null) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    const bannersEl = containerSelector();
-    if (!bannersEl || !slides.length) return;
-    const activeIdx = ((idx % slides.length) + slides.length) % slides.length;
-
-    bannersEl.querySelectorAll('.tv-slide').forEach((el, i) => el.classList.toggle('is-active', i === activeIdx));
-    bannersEl.querySelectorAll('.tv-slide__dot').forEach((el, i) => el.classList.toggle('is-active', i === activeIdx));
-
-    const current = slides[activeIdx];
-    const sec = Math.min(30, Math.max(5, Number(current?.durationSec) || defaultSec));
-    const bar = bannersEl.querySelector('.tv-slide__bar') as HTMLElement | null;
-    if (bar) {
-      bar.style.transition = 'none';
-      bar.style.width = '0%';
-      void bar.offsetWidth;
-      if (slides.length > 1) {
-        bar.style.transition = `width ${sec}s linear`;
-        bar.style.width = '100%';
-      } else {
-        bar.style.width = '100%';
-      }
-    }
-    if (slides.length > 1) {
-      timerRef.current = setTimeout(() => showSlideAt(activeIdx + 1), sec * 1000);
-    }
-  };
-  return showSlideAt;
-}
-
 export function createMapPromoScene(): KioskSceneModule {
   let lastRightSig = '';
-  const slideTimer: { current: ReturnType<typeof setTimeout> | null } = { current: null };
-
-  const stopTimer = () => {
-    if (slideTimer.current !== null) {
-      clearTimeout(slideTimer.current);
-      slideTimer.current = null;
-    }
-  };
+  const carousel = createSlideCarousel(() => document.getElementById('tvBanners'));
 
   return {
     type: 'map_promo',
@@ -103,13 +57,33 @@ export function createMapPromoScene(): KioskSceneModule {
       if (zonesEl) {
         const hasPcs = Boolean(state.status && Array.isArray(state.status.pcs) && state.status.pcs.length);
         const groups = computeZoneGroups(state.status, state.mapRenderer, state.i18n);
-        zonesEl.innerHTML = groups
+        const zonePillsHtml = groups
           .map((g) => {
             const countText = hasPcs ? `${esc(g.free)}/${esc(g.total)}` : `—/${esc(g.total)}`;
             const availCls = hasPcs && g.free > 0 ? ' is-avail' : '';
             return `<span class="tv-zpill${g.stream ? ' tv-zpill--stream' : ''}${availCls}"><b>${esc(g.label)}:</b> <span>${countText}</span></span>`;
           })
           .join('');
+
+        if (state.scene.options?.largeCounters) {
+          let freeCount = 0;
+          let busyCount = 0;
+          if (hasPcs && state.status) {
+            for (const pc of state.status.pcs) {
+              const st = state.mapRenderer.normState(pc.state);
+              if (st === 'free') freeCount++;
+              else if (st === 'busy') busyCount++;
+            }
+          }
+          const kpiHtml = `
+            <div class="tv-kpi-row">
+              <span class="tv-kpi tv-kpi--free"><b>${hasPcs ? esc(freeCount) : '—'}</b><small>${esc(state.i18n.ui('availability.state.free'))}</small></span>
+              <span class="tv-kpi tv-kpi--busy"><b>${hasPcs ? esc(busyCount) : '—'}</b><small>${esc(state.i18n.ui('availability.state.busy'))}</small></span>
+            </div>`;
+          zonesEl.innerHTML = `${kpiHtml}${zonePillsHtml}`;
+        } else {
+          zonesEl.innerHTML = zonePillsHtml;
+        }
       }
 
       if (mapEl) {
@@ -130,13 +104,13 @@ export function createMapPromoScene(): KioskSceneModule {
 
       if (!rootEl || !rightEl || !bannersEl || !qrRowEl) return;
 
-      const slides = filterActiveSlides(state.cfg.slides, state.kioskCfg);
+      const slides = filterActiveSlides(state.activeSlides, state.kioskCfg);
       const cardsWithQr: Array<{ card: TvQrCardPayload; qrSrc: string }> = [];
       for (const c of Array.isArray(state.cfg.qrCards) ? state.cfg.qrCards : []) {
         if (!c || c.enabled === false) continue;
         const scope = c.scope || 'both';
         if (state.kioskCfg.mode === 'lan' ? scope === 'public' : scope === 'lan' || isWifiQrText(c.qrText)) continue;
-        const qrSrc = resolveQrSrc(c, state.kioskCfg, state.qrApi);
+        const qrSrc = resolveQrSrc(c, state.kioskCfg, state.screenId, state.qrApi);
         if (!qrSrc) continue;
         cardsWithQr.push({ card: c, qrSrc });
         if (cardsWithQr.length >= 4) break;
@@ -152,10 +126,10 @@ export function createMapPromoScene(): KioskSceneModule {
             `${c.id}:${c.enabled}:${c.scope || 'both'}:${c.label}:${c.sublabel}:${c.qrSource}:${c.qrText}:${c.bgType}:${c.bgColor}:${c.accentColor || ''}:${refSig(c.qrImageDataUrl)}:${refSig(c.bgImageDataUrl)}`,
         )
         .join('|');
-      const sig = `${state.scene.id}:${state.cfg.lang}:${state.cfg.defaultSlideDurationSec}:${slideSignature(slides, cardsSig)}`;
+      const sig = `${state.scene.id}:${state.screenId}:${state.kioskCfg.siteUrl}:${state.cfg.lang}:${state.cfg.defaultSlideDurationSec}:${Boolean(state.scene.options?.largeCounters)}:${slideSignature(slides, cardsSig)}`;
       if (sig === lastRightSig) return;
       lastRightSig = sig;
-      stopTimer();
+      carousel.stop();
 
       if (!slides.length && !cardsWithQr.length) {
         rightEl.hidden = true;
@@ -169,37 +143,15 @@ export function createMapPromoScene(): KioskSceneModule {
       rightEl.hidden = false;
 
       if (slides.length) {
-        const slidesHtml = slides
-          .map((s, i) => {
-            const imgSrc = safeImgSrc(s.imageDataUrl, state.kioskCfg);
-            const isVideoSlide = /\.(?:mp4|webm)$/i.test(imgSrc);
-            const withText = s.mode === 'with_text' && (s.title || s.subtitle);
-            return `
-              <div class="tv-slide${i === 0 ? ' is-active' : ''}">
-                ${
-                  isVideoSlide
-                    ? `<video class="tv-slide__img" src="${esc(imgSrc)}" autoplay loop muted playsinline></video>`
-                    : `<img class="tv-slide__img" src="${esc(imgSrc)}" alt="${esc(s.title || 'VADE')}">`
-                }
-                ${
-                  withText
-                    ? `<div class="tv-slide__scrim">
-                        ${s.title ? `<h2 class="tv-slide__title">${esc(s.title)}</h2>` : ''}
-                        ${s.subtitle ? `<p class="tv-slide__sub">${esc(s.subtitle)}</p>` : ''}
-                      </div>`
-                    : ''
-                }
-              </div>`;
-          })
-          .join('');
+        const slidesHtml = buildSlidesHtml(slides, state.kioskCfg);
         const dotsHtml =
           slides.length > 1
             ? `<div class="tv-slide__dots">${slides.map((_, i) => `<span class="tv-slide__dot${i === 0 ? ' is-active' : ''}"></span>`).join('')}</div>`
             : '';
         bannersEl.innerHTML = `${slidesHtml}${dotsHtml}<div class="tv-slide__bar-track"><div class="tv-slide__bar"></div></div>`;
+        applySlideCrop(bannersEl, slides);
         const defaultSec = Math.min(30, Math.max(5, Number(state.cfg.defaultSlideDurationSec) || 8));
-        const showSlide = createCarouselController(() => document.getElementById('tvBanners'), slides, defaultSec, slideTimer);
-        showSlide(0);
+        carousel.start(slides, defaultSec);
       } else {
         bannersEl.innerHTML = `
           <div class="tv-promo-fallback">
@@ -250,7 +202,7 @@ export function createMapPromoScene(): KioskSceneModule {
     },
 
     destroy() {
-      stopTimer();
+      carousel.stop();
       lastRightSig = '';
     },
   };

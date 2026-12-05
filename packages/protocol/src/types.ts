@@ -732,6 +732,7 @@ export type TvSceneType =
   | 'announcement'
   | 'night';
 export type TvAnnouncementSeverity = 'info' | 'warn' | 'urgent';
+export type TvSeasonalTheme = 'none' | 'snow' | 'halloween';
 
 export interface TvSceneOptions {
   streamUrl?: string;
@@ -743,6 +744,7 @@ export interface TvSceneOptions {
   slideTag?: string;
   showPackages?: boolean;
   showClock?: boolean;
+  largeCounters?: boolean;
 }
 
 export interface TvScene {
@@ -762,7 +764,13 @@ export interface TvSlide {
   durationSec?: number;
   startAt?: string | null;
   endAt?: string | null;
+  days?: number[];
+  timeFrom?: string;
+  timeTo?: string;
   tags?: string[];
+  focusX?: number;
+  focusY?: number;
+  zoom?: number;
 }
 
 export interface TvQrCard {
@@ -779,10 +787,31 @@ export interface TvQrCard {
   scope?: TvQrScope;
 }
 
+export interface TvScreenScheduleRule {
+  days: number[];
+  from: string;
+  to: string;
+  sceneId: string;
+}
+
 export interface TvScreenConfig {
   id: string;
   name: string;
   sceneId: string;
+  schedule?: TvScreenScheduleRule[];
+  seasonalTheme?: TvSeasonalTheme;
+}
+
+export interface TvTickerText {
+  pl?: string;
+  ua?: string;
+  en?: string;
+}
+
+export interface TvTickerConfig {
+  enabled: boolean;
+  speed: number;
+  text: TvTickerText;
 }
 
 export interface TvDisplayConfig {
@@ -793,6 +822,8 @@ export interface TvDisplayConfig {
   localServerEnabled: boolean;
   localServerPort: number;
   autoPublish?: boolean;
+  seasonalTheme?: TvSeasonalTheme;
+  ticker?: TvTickerConfig;
   slides: TvSlide[];
   qrCards: TvQrCard[];
   scenes: TvScene[];

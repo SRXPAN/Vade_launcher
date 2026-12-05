@@ -6,6 +6,7 @@ import type {
   TvConfigPayload,
   TvScenePayload,
   TvSceneType,
+  TvSlidePayload,
   VadeSiteConfig,
 } from '../config';
 import type { KioskI18n } from '../i18n';
@@ -15,6 +16,7 @@ export interface KioskRenderState {
   scene: TvScenePayload;
   screenId: string;
   cfg: TvConfigPayload;
+  activeSlides: TvSlidePayload[];
   status: StatusPayload | null;
   siteContent: SiteContentPayload | null;
   now: Date;

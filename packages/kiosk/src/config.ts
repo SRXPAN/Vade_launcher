@@ -24,6 +24,7 @@ export function resolveScreenId(search: string): string {
 
 export interface VadeKioskConfig {
   mode?: KioskMode;
+  siteUrl?: string;
   statusUrl?: string;
   configUrl?: string;
   layoutUrl?: string;
@@ -40,6 +41,7 @@ export interface VadeKioskConfig {
 
 export interface ResolvedKioskConfig {
   mode: KioskMode;
+  siteUrl: string;
   statusUrl: string;
   configUrl: string;
   layoutUrl: string;
@@ -62,6 +64,19 @@ export function resolvePreviewSceneId(search: string): string | null {
     if (!raw) return null;
     const trimmed = raw.trim();
     return /^[a-zA-Z0-9_-]{1,32}$/.test(trimmed) ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Extracts optional `?at=<ISO timestamp>` preview override from `location.search`. */
+export function resolvePreviewAt(search: string): Date | null {
+  if (!search) return null;
+  try {
+    const raw = new URLSearchParams(search).get('at');
+    if (!raw) return null;
+    const ms = Date.parse(raw.trim());
+    return Number.isFinite(ms) ? new Date(ms) : null;
   } catch {
     return null;
   }
@@ -93,6 +108,7 @@ export interface VadeSiteConfig {
     tagline?: LocalizedValue;
     logo?: string;
     timeZone?: string;
+    url?: string;
   };
   availability?: {
     endpoint?: string;
@@ -116,6 +132,8 @@ export type TvSceneType =
   | 'announcement'
   | 'night';
 
+export type TvSeasonalTheme = 'none' | 'snow' | 'halloween';
+
 export interface TvSceneOptionsPayload {
   streamUrl?: string;
   muted?: boolean;
@@ -126,6 +144,7 @@ export interface TvSceneOptionsPayload {
   slideTag?: string;
   showPackages?: boolean;
   showClock?: boolean;
+  largeCounters?: boolean;
 }
 
 export interface TvScenePayload {
@@ -145,7 +164,13 @@ export interface TvSlidePayload {
   durationSec?: number;
   startAt?: string | null;
   endAt?: string | null;
+  days?: number[];
+  timeFrom?: string;
+  timeTo?: string;
   tags?: string[];
+  focusX?: number;
+  focusY?: number;
+  zoom?: number;
 }
 
 export interface TvQrCardPayload {
@@ -163,10 +188,29 @@ export interface TvQrCardPayload {
   scope?: 'lan' | 'public' | 'both';
 }
 
+export interface TvScreenScheduleRulePayload {
+  days: number[];
+  from: string;
+  to: string;
+  sceneId: string;
+}
+
 export interface TvScreenPayload {
   id?: string;
   name?: string;
   sceneId?: string;
+  schedule?: TvScreenScheduleRulePayload[];
+  seasonalTheme?: TvSeasonalTheme;
+}
+
+export interface TvTickerPayload {
+  enabled?: boolean;
+  speed?: number;
+  text?: {
+    pl?: string;
+    ua?: string;
+    en?: string;
+  };
 }
 
 export interface TvConfigPayload {
@@ -174,6 +218,8 @@ export interface TvConfigPayload {
   updatedAt?: number;
   lang?: string;
   defaultSlideDurationSec?: number;
+  seasonalTheme?: TvSeasonalTheme;
+  ticker?: TvTickerPayload;
   slides?: TvSlidePayload[];
   qrCards?: TvQrCardPayload[];
   scenes?: TvScenePayload[];
@@ -275,6 +321,11 @@ export function resolveKioskConfig(win: KioskWindow = window as KioskWindow): Re
   const raw = win.VADE_KIOSK_CONFIG ?? {};
   const siteCfg = win.VADE_CONFIG ?? {};
   const mode: KioskMode = raw.mode === 'lan' ? 'lan' : 'site';
+  const locOrigin =
+    mode === 'site' && typeof location !== 'undefined' && typeof location.origin === 'string' && location.origin !== 'null'
+      ? location.origin
+      : '';
+  const siteUrl = nonEmptyUrl(raw.siteUrl, nonEmptyUrl(siteCfg.site?.url, locOrigin));
 
   const statusUrl = nonEmptyUrl(raw.statusUrl, nonEmptyUrl(siteCfg.availability?.endpoint, '/api/status'));
   const configUrl = nonEmptyUrl(raw.configUrl, '/api/tv-config');
@@ -292,6 +343,7 @@ export function resolveKioskConfig(win: KioskWindow = window as KioskWindow): Re
 
   return {
     mode,
+    siteUrl,
     statusUrl,
     configUrl,
     layoutUrl,

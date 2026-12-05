@@ -19,6 +19,24 @@ export function createMapOnlyScene(): KioskSceneModule {
         ? state.i18n.ui('availability.updated', { time: state.i18n.formatClubTime(updatedDate) })
         : state.i18n.ui('availability.tv.loading');
 
+      let kpiHtml = '';
+      if (state.scene.options?.largeCounters) {
+        let freeCount = 0;
+        let busyCount = 0;
+        if (hasPcs && state.status) {
+          for (const pc of state.status.pcs) {
+            const st = state.mapRenderer.normState(pc.state);
+            if (st === 'free') freeCount++;
+            else if (st === 'busy') busyCount++;
+          }
+        }
+        kpiHtml = `
+          <div class="tv-kpi-row">
+            <span class="tv-kpi tv-kpi--free"><b>${hasPcs ? esc(freeCount) : '—'}</b><small>${esc(state.i18n.ui('availability.state.free'))}</small></span>
+            <span class="tv-kpi tv-kpi--busy"><b>${hasPcs ? esc(busyCount) : '—'}</b><small>${esc(state.i18n.ui('availability.state.busy'))}</small></span>
+          </div>`;
+      }
+
       const zoneCardsHtml = groups
         .map((g) => {
           const val = hasPcs ? `${esc(g.free)}` : '—';
@@ -60,7 +78,7 @@ export function createMapOnlyScene(): KioskSceneModule {
                 <h1 class="tv-brand__title">${esc(state.i18n.ui('availability.tv.title'))}</h1>
               </div>
             </div>
-            <div class="tv-maponly-cards">${zoneCardsHtml}</div>
+            <div class="tv-maponly-cards">${kpiHtml}${zoneCardsHtml}</div>
             <div class="tv-clock" aria-live="off">${esc(state.i18n.formatClubTime(state.now))}</div>
           </header>
           <main class="tv-stage tv-stage--full" aria-live="polite">${svgHtml}</main>

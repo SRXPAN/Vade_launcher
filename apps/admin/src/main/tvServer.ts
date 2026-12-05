@@ -37,6 +37,7 @@ export interface TvServerDeps {
   getRuntime: (id: number) => PcRuntime | undefined;
   getMapLayout: () => MapLayout;
   getSiteContent?: () => SiteContent;
+  getSiteUrl?: () => string;
   getLocalIps: () => string[];
   /** Optional override directory containing built `@vade/kiosk` static assets. */
   kioskDistDir?: string;
@@ -736,7 +737,26 @@ export class TvServer extends EventEmitter<{
     }
 
     if (pathname === '/config.js') {
-      this.sendText(res, req.method, 'window.VADE_KIOSK_CONFIG = { mode: "lan" };\n', 'application/javascript; charset=utf-8', 'no-store');
+      let siteUrl = '';
+      const rawSiteUrl = this.d.getSiteUrl?.() ?? '';
+      if (rawSiteUrl.trim()) {
+        try {
+          const parsed = new URL(rawSiteUrl.trim());
+          if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+            siteUrl = parsed.origin;
+          }
+        } catch {
+          // Ignore malformed site URL
+        }
+      }
+      const payload = siteUrl ? `window.VADE_KIOSK_CONFIG = ${JSON.stringify({ mode: 'lan', siteUrl })};\n` : 'window.VADE_KIOSK_CONFIG = { mode: "lan" };\n';
+      this.sendText(
+        res,
+        req.method,
+        payload,
+        'application/javascript; charset=utf-8',
+        'no-store',
+      );
       return;
     }
 
@@ -819,12 +839,7 @@ export class TvServer extends EventEmitter<{
             res.end('Not Found');
             return;
           }
-          res.writeHead(200, {
-            'Content-Type': media.contentType,
-            'Content-Length': String(media.bytes.length),
-            'Cache-Control': 'public, max-age=31536000, immutable',
-          });
-          res.end(req.method === 'HEAD' ? undefined : media.bytes);
+          this.sendRangedBytes(req, res, media.bytes, media.contentType, 'public, max-age=31536000, immutable');
         })
         .catch(() => {
           if (res.writableEnded) return;
@@ -852,12 +867,7 @@ export class TvServer extends EventEmitter<{
       }
       try {
         const bytes = fs.readFileSync(asset.filePath);
-        res.writeHead(200, {
-          'Content-Type': asset.contentType,
-          'Content-Length': String(bytes.length),
-          'Cache-Control': 'public, max-age=31536000, immutable',
-        });
-        res.end(req.method === 'HEAD' ? undefined : bytes);
+        this.sendRangedBytes(req, res, bytes, asset.contentType, 'public, max-age=31536000, immutable');
       } catch {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Not Found');
@@ -867,6 +877,50 @@ export class TvServer extends EventEmitter<{
 
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Not Found');
+  }
+
+  private sendRangedBytes(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    bytes: Buffer,
+    contentType: string,
+    cacheControl: string,
+  ): void {
+    const total = bytes.length;
+    const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
+    if (!rangeHeader) {
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Content-Length': String(total),
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': cacheControl,
+      });
+      res.end(req.method === 'HEAD' ? undefined : bytes);
+      return;
+    }
+
+    const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader);
+    if (!m || (!m[1] && !m[2]) || total === 0) {
+      res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+      res.end();
+      return;
+    }
+    const start = m[1] ? Number(m[1]) : Math.max(0, total - Number(m[2]));
+    const end = m[1] && m[2] ? Math.min(total - 1, Number(m[2])) : m[1] ? total - 1 : total - 1;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end >= total || start > end) {
+      res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+      res.end();
+      return;
+    }
+    const chunk = bytes.subarray(start, end + 1);
+    res.writeHead(206, {
+      'Content-Type': contentType,
+      'Content-Range': `bytes ${start}-${end}/${total}`,
+      'Content-Length': String(chunk.length),
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': cacheControl,
+    });
+    res.end(req.method === 'HEAD' ? undefined : chunk);
   }
 
   private sendJson(res: http.ServerResponse, method: string, data: unknown): void {
