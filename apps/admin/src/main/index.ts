@@ -184,7 +184,7 @@ function start(): void {
     onPublish: (res, source) => {
       const summary = res.ok
         ? `${source} · ${res.url ?? 'ok'}`
-        : `${source} · ${res.error ?? `HTTP ${res.status ?? 'error'}`}`;
+        : `${source} · ${res.errorCode ?? 'error'}${res.status ? ` ${res.status}` : ''}`;
       recordAudit('tv.publish', [], summary);
     },
   });

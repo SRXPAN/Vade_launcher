@@ -1,6 +1,13 @@
 import { EventEmitter } from 'node:events';
 import { deriveTvConfigUrl, toPublicTvConfig, type SiteSettings, type TvDisplayConfig } from '@vade/protocol';
-import type { TvPublishResult, TvPublishStatus, TvRemoteStatus, TvRemoteSyncState } from '../shared/api';
+import type {
+  TvPublishErrorCode,
+  TvPublishErrorParams,
+  TvPublishResult,
+  TvPublishStatus,
+  TvRemoteStatus,
+  TvRemoteSyncState,
+} from '../shared/api';
 
 export const DEFAULT_DEBOUNCE_MS = 3_000;
 /**
@@ -22,6 +29,24 @@ export function isRetryablePublishFailure(result: Pick<TvPublishResult, 'ok' | '
 }
 
 type TimerKind = 'debounce' | 'retry';
+
+const OS_CODE_RE = /^[A-Z][A-Z0-9_]{1,31}$/;
+
+/**
+ * Maps a fetch exception to an error code + params. Only a short OS code (e.g. ECONNREFUSED)
+ * is kept: error messages are dropped so neither the token nor a full URL can leak into status/audit.
+ */
+export function fetchErrorInfo(
+  e: unknown,
+  timeoutMs: number,
+): { errorCode: TvPublishErrorCode; errorParams: TvPublishErrorParams } {
+  const err = (e ?? {}) as { name?: unknown; code?: unknown; cause?: { code?: unknown } };
+  if (err.name === 'TimeoutError') {
+    return { errorCode: 'timeout', errorParams: { sec: Math.max(1, Math.round(timeoutMs / 1000)) } };
+  }
+  const raw = err.cause?.code ?? err.code;
+  return { errorCode: 'network', errorParams: typeof raw === 'string' && OS_CODE_RE.test(raw) ? { code: raw } : {} };
+}
 
 /** `<site>/api/tv-config?meta=1`: the site answers with just `{ "updatedAt": <number|null> }`. */
 export function tvConfigMetaUrl(tvConfigUrl: string): string {
@@ -223,7 +248,7 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
       this.remote.checkedAt !== null ||
       this.remote.remoteUpdatedAt !== null ||
       this.remote.localUpdatedAt !== localUpdatedAt ||
-      this.remote.error !== undefined ||
+      this.remote.errorCode !== undefined ||
       this.remote.status !== undefined;
     this.remote = {
       state: 'unknown',
@@ -237,7 +262,7 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
   /** Publishes the current TV config immediately, serializing concurrent calls cleanly. */
   async publish(source: 'manual' | 'auto' = 'manual'): Promise<TvPublishResult> {
     if (this.stopped) {
-      return { ok: false, error: 'Сервіс зупинено', ms: 0 };
+      return { ok: false, errorCode: 'stopped', ms: 0 };
     }
     // An auto run replaces any scheduled timer. A manual run supersedes a pending debounce,
     // but keeps a scheduled auto-retry: if the manual attempt fails, the retry series continues.
@@ -300,7 +325,7 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
           checkedAt: nowIso,
           localUpdatedAt,
           remoteUpdatedAt: null,
-          error: 'URL сайту не вказано або некоректний',
+          errorCode: 'invalid_url',
         };
         this.emit('status', this.status());
         return { ...this.remote };
@@ -332,7 +357,8 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
             localUpdatedAt: this.safeLocalUpdatedAt(),
             remoteUpdatedAt: null,
             status: res.status,
-            error: `HTTP ${res.status} ${res.statusText}`.trim(),
+            errorCode: 'http_error',
+            errorParams: { status: res.status },
           };
           this.emit('status', this.status());
           return { ...this.remote };
@@ -349,7 +375,7 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
             localUpdatedAt: this.safeLocalUpdatedAt(),
             remoteUpdatedAt: null,
             status: res.status,
-            error: 'Некоректна відповідь сайту',
+            errorCode: 'bad_response',
           };
           this.emit('status', this.status());
           return { ...this.remote };
@@ -378,7 +404,7 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
           checkedAt: nowIso,
           localUpdatedAt: this.safeLocalUpdatedAt(),
           remoteUpdatedAt: null,
-          error: this.formatFetchError(e, timeoutMs),
+          ...fetchErrorInfo(e, timeoutMs),
         };
         this.emit('status', this.status());
         return { ...this.remote };
@@ -457,7 +483,7 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
       return this.finish(
         {
           ok: false,
-          error: 'URL сайту не вказано або некоректний',
+          errorCode: 'invalid_url',
           ms: Date.now() - started,
         },
         activeSource,
@@ -493,7 +519,7 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
           status: res.status,
           ms: Date.now() - started,
           bytes,
-          ...(res.ok ? {} : { error: `HTTP ${res.status} ${res.statusText}`.trim() }),
+          ...(res.ok ? {} : { errorCode: 'http_error' as const, errorParams: { status: res.status } }),
         },
         activeSource,
         hydratedCfg.updatedAt,
@@ -503,7 +529,7 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
         {
           ok: false,
           url,
-          error: this.formatFetchError(e, timeoutMs),
+          ...fetchErrorInfo(e, timeoutMs),
           ms: Date.now() - started,
           bytes,
         },
@@ -573,12 +599,6 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
     } catch {
       return 0;
     }
-  }
-
-  private formatFetchError(e: unknown, timeoutMs: number): string {
-    const err = e as Error & { cause?: { code?: string } };
-    const sec = Math.max(1, Math.round(timeoutMs / 1000));
-    return err.name === 'TimeoutError' ? `сайт не відповів за ${sec} с` : (err.cause?.code ?? err.message);
   }
 
   private clearTimer(): void {

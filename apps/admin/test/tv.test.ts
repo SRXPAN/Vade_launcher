@@ -30,7 +30,13 @@ import {
   type TvServerStatus,
 } from '../src/shared/api';
 import { DICTIONARIES, translate } from '../src/renderer/i18n';
-import { tvLogLevelText, tvLogText, tvServerErrorText, type TvTranslate } from '../src/renderer/tvText';
+import {
+  tvLogLevelText,
+  tvLogText,
+  tvPublishErrorText,
+  tvServerErrorText,
+  type TvTranslate,
+} from '../src/renderer/tvText';
 import { TvStore } from '../src/main/tvStore';
 import { writeZipFile } from '../src/main/zip';
 
@@ -953,7 +959,8 @@ describe('TvPublisher', () => {
     const badRes = await errPublisher.publish();
     expect(badRes.ok).toBe(false);
     expect(badRes.status).toBe(401);
-    expect(badRes.error).toContain('401');
+    expect(badRes.errorCode).toBe('http_error');
+    expect(badRes.errorParams).toEqual({ status: 401 });
 
     const emptyUrlPublisher = new TvPublisher({
       getSiteSettings: () => ({ ...site, url: '' }),
@@ -962,7 +969,7 @@ describe('TvPublisher', () => {
     });
     const noUrlRes = await emptyUrlPublisher.publish();
     expect(noUrlRes.ok).toBe(false);
-    expect(noUrlRes.error).toBeTruthy();
+    expect(noUrlRes.errorCode).toBe('invalid_url');
   });
 
   it('strips lan-only cards, WIFI: payloads, and localServer fields when publishing to website', async () => {
@@ -1261,7 +1268,7 @@ describe('TvPublisher', () => {
     remoteMode = 'networkErr';
     const r4 = await publisher.checkRemote();
     expect(r4.state).toBe('unreachable');
-    expect(r4.error).toContain('ECONNREFUSED');
+    expect(r4.errorCode).toBe('network');
 
     remoteMode = 'badJson';
     const r5 = await publisher.checkRemote();
@@ -1896,6 +1903,7 @@ describe('TvPublisher remote check via ?meta=1 (review fix 04)', () => {
     const st = await publisher.checkRemote();
     expect(st.state).toBe('unreachable');
     expect(st.remoteUpdatedAt).toBeNull();
+    expect(st.errorCode).toBe('bad_response');
 
     expect(parseRemoteUpdatedAt('{"updatedAt":5}', false)).toBe(5);
     expect(parseRemoteUpdatedAt('{"updatedAt":null}', false)).toBeNull();
@@ -1929,6 +1937,113 @@ describe('TvPublisher remote check via ?meta=1 (review fix 04)', () => {
     await publisher.checkRemote();
     expect(urls).toHaveLength(2);
     publisher.stop();
+  });
+});
+
+describe('TvPublisher error codes (review fix 04)', () => {
+  const SECRET_URL = 'https://club.example.test/api/club-status?key=TEST-url-secret';
+
+  function make(fetchImpl: typeof fetch, site: Partial<SiteSettings> = {}) {
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), autoPublish: false });
+    return new TvPublisher({
+      getSiteSettings: () => ({ ...TEST_SITE, ...site }),
+      getHydratedConfig: () => store.getHydratedConfig(),
+      userAgent: 'VadeAdmin/test',
+      timeoutMs: 15_000,
+      fetchImpl,
+    });
+  }
+
+  const leakyError = () =>
+    Object.assign(new Error(`connect failed for ${SECRET_URL} with Bearer TEST-tv-token`), {
+      cause: { code: 'ECONNREFUSED' },
+    });
+
+  it('returns an errorCode (+ params) on every publish and check failure path, without token or URL', async () => {
+    const results: Array<{ errorCode?: string; errorParams?: Record<string, string | number> }> = [];
+    const expectCode = (
+      r: { ok?: boolean; state?: string; errorCode?: string; errorParams?: Record<string, string | number> },
+      code: string,
+      params?: Record<string, string | number>,
+    ) => {
+      expect(r.errorCode).toBe(code);
+      if (params) expect(r.errorParams).toEqual(params);
+      expect(r).not.toHaveProperty('error');
+      results.push(r);
+    };
+
+    // publish
+    expectCode(await make(async () => new Response('x', { status: 500 })).publish(), 'http_error', { status: 500 });
+    expectCode(await make(async () => new Response('x', { status: 400 })).publish(), 'http_error', { status: 400 });
+    expectCode(await make(async () => new Response('x'), { url: '' }).publish(), 'invalid_url');
+    expectCode(
+      await make(async () => {
+        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      }).publish(),
+      'timeout',
+      { sec: 15 },
+    );
+    expectCode(
+      await make(async () => {
+        throw leakyError();
+      }, { url: SECRET_URL }).publish(),
+      'network',
+      { code: 'ECONNREFUSED' },
+    );
+    expectCode(
+      await make(async () => {
+        throw new TypeError('fetch failed: weird thing');
+      }).publish(),
+      'network',
+      {},
+    );
+    const stopped = make(async () => new Response('{}'));
+    stopped.stop();
+    expectCode(await stopped.publish(), 'stopped');
+
+    // remote check
+    expectCode(await make(async () => new Response('x', { status: 503 })).checkRemote(), 'http_error', { status: 503 });
+    expectCode(await make(async () => new Response('<html>')).checkRemote(), 'bad_response');
+    expectCode(await make(async () => new Response('x'), { url: 'not a url' }).checkRemote(), 'invalid_url');
+    expectCode(
+      await make(async () => {
+        throw new DOMException('t', 'TimeoutError');
+      }).checkRemote(),
+      'timeout',
+      { sec: 15 },
+    );
+    expectCode(
+      await make(async () => {
+        throw leakyError();
+      }, { url: SECRET_URL }).checkRemote(),
+      'network',
+      { code: 'ECONNREFUSED' },
+    );
+
+    const blob = JSON.stringify(results);
+    expect(blob).not.toContain('TEST-tv-token');
+    expect(blob).not.toContain('TEST-url-secret');
+    expect(blob).not.toMatch(/[А-Яа-яІіЇїЄєҐґ]/);
+    const errorFields = JSON.stringify(results.map((r) => [r.errorCode, r.errorParams]));
+    expect(errorFields).not.toContain('://');
+    expect(errorFields).not.toContain('club.example.test');
+  });
+
+  it('renderer translates every publish error code in uk/pl/en', () => {
+    const codes = ['stopped', 'bad_response', 'timeout', 'invalid_url', 'http_error', 'network'] as const;
+    for (const lang of ['uk', 'pl', 'en'] as AppLanguage[]) {
+      const tl: TvTranslate = (key, params) => translate(lang, key, params);
+      for (const code of codes) {
+        const text = tvPublishErrorText(tl, { errorCode: code, errorParams: { sec: 20, status: 502 } });
+        expect(text, `${lang} ${code}`).not.toMatch(/^tv\./);
+        expect(text).not.toContain('{');
+      }
+      expect(tvPublishErrorText(tl, { errorCode: 'http_error', errorParams: { status: 502 } })).toContain('502');
+      expect(tvPublishErrorText(tl, { errorCode: 'timeout', errorParams: { sec: 20 } })).toContain('20');
+      expect(tvPublishErrorText(tl, { errorCode: 'network', errorParams: { code: 'ECONNRESET' } })).toContain('ECONNRESET');
+    }
+    expect(tvPublishErrorText((k) => translate('en', k), {})).toBe('Unknown publish error');
   });
 });
 

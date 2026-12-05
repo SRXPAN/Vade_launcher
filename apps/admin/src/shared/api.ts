@@ -324,11 +324,19 @@ export interface TvServerStatus {
   retryDelaySec: number | null;
 }
 
+/**
+ * TV publish / remote check failure codes; the renderer translates them (tv.publishErr*).
+ * Params: `timeout` -> { sec }, `http_error` -> { status }, `network` -> { code? } (raw OS code).
+ */
+export type TvPublishErrorCode = 'stopped' | 'bad_response' | 'timeout' | 'invalid_url' | 'http_error' | 'network';
+export type TvPublishErrorParams = Record<string, string | number>;
+
 export interface TvPublishResult {
   ok: boolean;
   url?: string;
   status?: number;
-  error?: string;
+  errorCode?: TvPublishErrorCode;
+  errorParams?: TvPublishErrorParams;
   ms: number;
   bytes?: number;
 }
@@ -341,7 +349,8 @@ export interface TvRemoteStatus {
   localUpdatedAt: number;
   remoteUpdatedAt: number | null;
   status?: number;
-  error?: string;
+  errorCode?: TvPublishErrorCode;
+  errorParams?: TvPublishErrorParams;
 }
 
 export interface TvPublishStatus {

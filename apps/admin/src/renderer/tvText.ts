@@ -1,4 +1,6 @@
 import type {
+  TvPublishErrorCode,
+  TvPublishErrorParams,
   TvServerErrorCode,
   TvServerLogEntry,
   TvServerLogEvent,
@@ -56,6 +58,29 @@ export function tvLogText(t: TvTranslate, entry: Pick<TvServerLogEntry, 'event' 
 export function tvLogLevelText(t: TvTranslate, level: unknown): string {
   const key = lookup(LOG_LEVEL_KEYS, level);
   return key ? t(key) : String(level ?? '');
+}
+
+const PUBLISH_ERROR_KEYS: Record<TvPublishErrorCode, I18nKey> = {
+  stopped: 'tv.publishErrStopped',
+  bad_response: 'tv.publishErrBadResponse',
+  timeout: 'tv.publishErrTimeout',
+  invalid_url: 'tv.publishErrInvalidUrl',
+  http_error: 'tv.publishErrHttp',
+  network: 'tv.publishErrNetwork',
+};
+
+/** Translated TV publish / remote check error (`errorCode` + `errorParams` from main). */
+export function tvPublishErrorText(
+  t: TvTranslate,
+  r: { errorCode?: TvPublishErrorCode; errorParams?: TvPublishErrorParams; status?: number } | null | undefined,
+): string {
+  const params = cleanParams(r?.errorParams);
+  const code = r?.errorCode;
+  if (code === 'network' && params.code) return t('tv.publishErrNetworkCode', { code: params.code });
+  if (code === 'timeout') return t('tv.publishErrTimeout', { sec: params.sec ?? '' });
+  if (code === 'http_error') return t('tv.publishErrHttp', { status: params.status ?? r?.status ?? '' });
+  const key = lookup(PUBLISH_ERROR_KEYS, code);
+  return key ? t(key) : t('tv.publishErrUnknown');
 }
 
 /** Translated reason why the local TV server is not running, or null when there is no error. */

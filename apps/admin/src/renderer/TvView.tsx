@@ -42,7 +42,7 @@ import { TV_SERVER_MAX_LOGS, type TvServerLogEntry, type TvServerStatus } from '
 import { api, errorText } from './api';
 import { fmtDateTime } from './format';
 import { useI18n } from './i18n';
-import { tvLogLevelText, tvLogText, tvServerErrorText } from './tvText';
+import { tvLogLevelText, tvLogText, tvPublishErrorText, tvServerErrorText } from './tvText';
 import {
   buildWifiQrString,
   estimateDataUrlBytes,
@@ -408,7 +408,7 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
           if (res.ok) {
             toast('ok', tr('tv.publishOkToast'));
           } else {
-            toast('error', res.error ?? `HTTP ${res.status ?? 'error'}`);
+            toast('error', tvPublishErrorText(t, res));
           }
           void api.getTvPublishStatus().then(setPublishStatus).catch(() => undefined);
         } catch (e) {
@@ -958,7 +958,7 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
                     : tr('tv.publishOkStatus', {
                         time: lastPubAt ? fmtDateTime(lastPubAt, locale, tr('common.todayTime')) : '—',
                       })
-                  : tr('tv.publishFailStatus', { error: lastPub.error ?? `HTTP ${lastPub.status ?? ''}` })}
+                  : tr('tv.publishFailStatus', { error: tvPublishErrorText(t, lastPub) })}
               </span>
             ) : (
               <span className="dim">{tr('tv.neverPublished')}</span>
