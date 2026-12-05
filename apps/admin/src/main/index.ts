@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BrowserWindow, ipcMain, Menu, nativeTheme, shell, Tray } from 'electron';
 import {
+  deriveSiteContentUrl,
   deriveTvConfigUrl,
   sanitizeMapLayout,
   type AppSettings,
@@ -272,6 +273,8 @@ function start(): void {
     if (JSON.stringify(prev.site) !== JSON.stringify(saved.site)) {
       site.reconfigure();
       tvPublisher.onSiteSettingsChanged(prev.site, saved.site);
+      if (!deriveSiteContentUrl(saved.site.url)) siteContentPublisher.resetRemote();
+      else void siteContentPublisher.checkRemote();
     }
     if (prev.site.url !== saved.site.url || prev.site.token !== saved.site.token || prev.site.enabled !== saved.site.enabled) {
       mapPublisher.schedulePublish();

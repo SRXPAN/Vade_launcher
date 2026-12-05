@@ -5,6 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildKiosk, kioskDistDir } from '../scripts/build.mjs';
 import { resolveKioskConfig, type KioskWindow } from '../src/config';
 import { createMapRenderer, extractNum, normState, pickLayout } from '../src/mapRenderer';
+import { isSlideInWindow } from '../src/slideWindow';
 
 const PNG_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -535,5 +536,98 @@ describe('@vade/kiosk map layout loading (same rules as the website club-map.js)
     const html = elements.tvQrRow.innerHTML;
     expect(html).toContain('Instagram');
     expect(html).not.toMatch(/Hasło|Promo|Join/);
+  });
+});
+
+describe('@vade/kiosk TV slide date windows (startAt / endAt, Europe/Warsaw)', () => {
+  it('isSlideInWindow: no dates = always; before / inside / after; zone-less times are Warsaw time', () => {
+    const at = (iso: string) => Date.parse(iso);
+    expect(isSlideInWindow({}, at('2026-12-24T12:00:00Z'))).toBe(true);
+    expect(isSlideInWindow({ startAt: null, endAt: null }, at('2026-12-24T12:00:00Z'))).toBe(true);
+    // winter: 18:00 Warsaw = 17:00 UTC
+    const winter = { startAt: '2026-12-24T18:00', endAt: '2026-12-24T22:00' };
+    expect(isSlideInWindow(winter, at('2026-12-24T16:59:59Z'))).toBe(false);
+    expect(isSlideInWindow(winter, at('2026-12-24T17:00:00Z'))).toBe(true);
+    expect(isSlideInWindow(winter, at('2026-12-24T20:59:59Z'))).toBe(true);
+    expect(isSlideInWindow(winter, at('2026-12-24T21:00:00Z'))).toBe(false);
+    // summer: 18:00 Warsaw = 16:00 UTC
+    expect(isSlideInWindow({ startAt: '2026-07-15T18:00' }, at('2026-07-15T16:30:00Z'))).toBe(true);
+    expect(isSlideInWindow({ endAt: '2026-07-15T18:00' }, at('2026-07-15T16:30:00Z'))).toBe(false);
+    // explicit zone and epoch ms
+    expect(isSlideInWindow({ startAt: '2026-12-24T18:00:00Z' }, at('2026-12-24T17:30:00Z'))).toBe(false);
+    expect(isSlideInWindow({ endAt: at('2026-12-24T18:00:00Z') }, at('2026-12-24T17:30:00Z'))).toBe(true);
+    // unreadable dates are ignored like the sanitizers drop them
+    expect(isSlideInWindow({ startAt: 'soon', endAt: 'later' }, at('2026-12-24T17:30:00Z'))).toBe(true);
+  });
+
+  it('built tv.js hides slides outside their window and shows / hides them as time passes', async () => {
+    await buildKiosk();
+    const tvJs = fs.readFileSync(path.join(kioskDistDir, 'tv.js'), 'utf8');
+    let fakeNow = Date.parse('2026-12-24T16:30:00Z');
+    class FakeDate extends Date {
+      constructor(...args: unknown[]) {
+        if (args.length === 0) super(fakeNow);
+        else super(...(args as [string]));
+      }
+      static now(): number {
+        return fakeNow;
+      }
+    }
+    const intervals: Array<{ fn: () => void; ms: number }> = [];
+    const elements: Record<string, ReturnType<typeof makeMockElement>> = {};
+    for (const id of ['tvRoot', 'tvLogo', 'tvBrand', 'tvTitle', 'tvZones', 'tvMap', 'tvLegend', 'tvClock', 'tvReconnect', 'tvReconnectText', 'tvUpdated', 'tvRight', 'tvBanners', 'tvQrRow']) {
+      elements[id] = makeMockElement(id);
+    }
+    const slide = (id: string, extra: Record<string, unknown>) => ({ id, enabled: true, imageDataUrl: PNG_DATA_URL, mode: 'with_text', title: `Slide-${id}`, ...extra });
+    const sandbox: Record<string, unknown> = {
+      console, AbortController, URL, URLSearchParams, Intl, JSON, Math, Set, Map, Array, Object, String, Number, Boolean, RegExp, Promise,
+      Date: FakeDate,
+      encodeURIComponent,
+      setTimeout,
+      clearTimeout,
+      setInterval: (fn: () => void, ms: number) => {
+        intervals.push({ fn, ms });
+        return intervals.length;
+      },
+      fetch: (url: string) => {
+        if (url === '/api/tv-config') {
+          return Promise.resolve(
+            okJson({
+              schemaVersion: 2,
+              updatedAt: 1,
+              slides: [
+                slide('before', { startAt: '2026-12-24T18:00' }),
+                slide('inside', { startAt: '2026-12-24T16:00:00.000Z', endAt: '2026-12-24T20:00' }),
+                slide('after', { endAt: '2026-12-24T17:00' }),
+                slide('always', {}),
+              ],
+              qrCards: [],
+            }),
+          );
+        }
+        return Promise.resolve({ ok: false, json: async () => ({}) });
+      },
+      location: { search: '' },
+      navigator: {},
+      document: { documentElement: makeMockElement('html'), title: '', hidden: false, getElementById: (id: string) => elements[id] ?? null, addEventListener() {} },
+      VADE_KIOSK_CONFIG: { mode: 'site' },
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(tvJs, sandbox, { filename: 'tv.js' });
+    await new Promise((r) => setTimeout(r, 30));
+
+    const shown = () => (elements.tvBanners.innerHTML.match(/Slide-[a-z]+/g) ?? []).filter((v, i, a) => a.indexOf(v) === i);
+    // 16:30 UTC = 17:30 Warsaw: "after" (until 17:00 Warsaw) is gone, "before" (from 18:00 Warsaw) not yet
+    expect(shown()).toEqual(['Slide-inside', 'Slide-always']);
+
+    const tick = intervals.find((i) => i.ms === 5000);
+    expect(tick).toBeTruthy();
+    fakeNow = Date.parse('2026-12-24T17:30:00Z'); // 18:30 Warsaw
+    tick!.fn();
+    expect(shown()).toEqual(['Slide-before', 'Slide-inside', 'Slide-always']);
+
+    fakeNow = Date.parse('2026-12-24T19:30:00Z'); // 20:30 Warsaw: "inside" ended at 20:00
+    tick!.fn();
+    expect(shown()).toEqual(['Slide-before', 'Slide-always']);
   });
 });

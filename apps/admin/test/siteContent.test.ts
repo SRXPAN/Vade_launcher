@@ -15,13 +15,31 @@ import {
   writeBackupZip,
   type BackupStoreLike,
 } from '../src/main/backup';
-import { createSiteContentIpcHandlers } from '../src/main/siteContentIpc';
+import { clampLiveHours, createSiteContentIpcHandlers } from '../src/main/siteContentIpc';
 import { SiteContentPublisher, siteContentAuditDetails } from '../src/main/siteContentPublisher';
 import { SiteContentStore } from '../src/main/siteContentStore';
 import { AdminStore } from '../src/main/store';
 import { readZipFile, writeZipFile } from '../src/main/zip';
 import { RoleController } from '../src/shared/access';
-import { IPC, type SiteContentPublishResult, type SiteContentRollbackResult, type SiteContentStatus } from '../src/shared/api';
+import {
+  IPC,
+  type SiteContentLiveResult,
+  type SiteContentPublishResult, type SiteContentRollbackResult, type SiteContentStatus } from '../src/shared/api';
+import { translate } from '../src/renderer/i18n';
+import {
+  buildPromoTvSlide,
+  formatPromoDateWindow,
+  upcomingExceptions,
+  warsawDateKey,
+  computeStreamAutoOffIso,
+  countSectionMissingTranslations,
+  getMissingLangs,
+  isoToWarsawInput,
+  mergeClubGames,
+  moveListItem,
+  resolveClubGameNames,
+  warsawInputToIso,
+} from '../src/renderer/siteContent/helpers';
 
 let tmp: string;
 
@@ -759,5 +777,285 @@ describe('Backup integration with site_content.json', () => {
     await validateAndImportBackupZip(legacyZip, dstStore);
     const kept = JSON.parse(fs.readFileSync(dstContent.contentFile, 'utf8')) as SiteContent;
     expect(kept.games).toEqual(['KeepExistingContent']);
+  });
+});
+
+describe('SiteContentPublisher remote sync state & renderer helpers (task 10)', () => {
+  const siteCfg: SiteSettings = {
+    enabled: true,
+    url: 'https://vade.club/api/club-status',
+    token: 'vade-secret',
+    heartbeatSec: 600,
+    debounceSec: 2,
+    dailyLimit: 1000,
+  };
+
+  it('checkRemote() compares merged remote against local store and updates syncState without overwriting disk', async () => {
+    const store = new SiteContentStore(tmp);
+    const localDoc: SiteContent = {
+      ...defaultSiteContent(),
+      games: ['CS2', 'Valorant'],
+      promoBar: { enabled: true, text: { pl: 'Promo' }, url: 'https://vade.pl', startAt: null, endAt: null },
+    };
+    store.save(localDoc);
+
+    let remoteMode: 'same' | 'different' | 'down' = 'same';
+    let urlEmpty = false;
+    const publisher = new SiteContentPublisher({
+      getSiteSettings: () => (urlEmpty ? { ...siteCfg, url: '' } : siteCfg),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'Vade-Test/1.0',
+      fetchImpl: (async (input) => {
+        if (remoteMode === 'down') return new Response('down', { status: 503 });
+        const url = String(input);
+        if (url.endsWith('/content.default.json')) {
+          return new Response(JSON.stringify({ ...defaultSiteContent(), games: ['CS2', 'Valorant'] }), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            schemaVersion: 1,
+            updatedAt: 9999,
+            promoBar: {
+              enabled: true,
+              text: { pl: remoteMode === 'same' ? 'Promo' : 'New Promo' },
+              url: 'https://vade.pl',
+              startAt: null,
+              endAt: null,
+            },
+          }),
+          { status: 200 },
+        );
+      }) as typeof fetch,
+    });
+
+    const synced = await publisher.checkRemote();
+    expect(synced.syncState).toBe('synced');
+    expect(synced.remoteUpdatedAt).toBe(9999);
+    expect(synced.checkedAt).toBeTruthy();
+
+    publisher.markLocalChanged();
+    expect(publisher.status().syncState).toBe('outdated');
+
+    remoteMode = 'different';
+    const outdated = await publisher.checkRemote();
+    expect(outdated.syncState).toBe('outdated');
+    // Local disk must NOT be overwritten by checkRemote()
+    expect(store.get().promoBar?.text).toEqual({ pl: 'Promo' });
+
+    remoteMode = 'down';
+    const down = await publisher.checkRemote();
+    expect(down.syncState).toBe('unreachable');
+
+    urlEmpty = true;
+    const unknown = await publisher.checkRemote();
+    expect(unknown.syncState).toBe('unknown');
+
+    publisher.resetRemote();
+    expect(publisher.status().syncState).toBe('unknown');
+    expect(publisher.status().checkedAt).toBeNull();
+  });
+
+  it('pure helpers resolve club games, missing translations, Warsaw datetimes, stream auto-off, and promo TV slide', () => {
+    expect(moveListItem(['a', 'b', 'c'], 2, 1)).toEqual(['a', 'c', 'b']);
+
+    expect(getMissingLangs('CS2')).toEqual([]);
+    expect(getMissingLangs({ pl: 'Start', uk: '', en: 'Start', ru: '' })).toEqual(['uk', 'ru']);
+    expect(getMissingLangs({ pl: '', uk: '', en: '', ru: '' }, false)).toEqual([]);
+    expect(getMissingLangs({ pl: '', uk: '', en: '', ru: '' }, true)).toEqual(['pl', 'uk', 'en', 'ru']);
+
+    const iso = warsawInputToIso('2026-12-05T12:00');
+    expect(iso).toBe('2026-12-05T11:00:00.000Z');
+    expect(isoToWarsawInput(iso)).toBe('2026-12-05T12:00');
+
+    expect(computeStreamAutoOffIso(3, 1_700_000_000_000)).toBe(new Date(1_700_000_000_000 + 3 * 3_600_000).toISOString());
+
+    const resolved = resolveClubGameNames(
+      [730, 570, 999999],
+      [
+        {
+          pcId: 1,
+          ok: true,
+          games: [
+            { appId: 730, name: 'Counter-Strike 2', libraryPath: 'C:/Steam', sizeOnDiskBytes: 1000 },
+            { appId: 999999, name: 'App 999999', libraryPath: 'C:/Steam', sizeOnDiskBytes: 500 },
+          ],
+        },
+        {
+          pcId: 2,
+          ok: true,
+          games: [{ appId: 570, name: 'Dota 2', libraryPath: 'C:/Steam', sizeOnDiskBytes: 1000 }],
+        },
+      ],
+    );
+    expect(resolved).toEqual(['Counter-Strike 2', 'Dota 2']);
+
+    const merged = mergeClubGames(['Valorant', 'dota 2'], resolved);
+    expect(merged.added).toBe(1);
+    expect(merged.next).toEqual(['Valorant', 'dota 2', 'Counter-Strike 2']);
+
+    const slide = buildPromoTvSlide(
+      {
+        enabled: true,
+        text: { pl: 'Noc za 49 zł', uk: 'Ніч за 49 зл' },
+        url: 'https://vade.pl/promo',
+        startAt: '2026-12-05T12:00',
+        endAt: '2026-12-06T06:00',
+      },
+      ['promo-1'],
+      { lang: 'uk', windowWords: tvWords('uk') },
+    );
+    expect(slide.id.startsWith('promo-')).toBe(true);
+    expect(slide.title).toBe('Ніч за 49 зл');
+    expect(slide.startAt).toBe('2026-12-05T11:00:00.000Z');
+    expect(slide.endAt).toBe('2026-12-06T05:00:00.000Z');
+    expect(slide.imageDataUrl.startsWith('data:image/png;base64,')).toBe(true);
+
+    const missing = countSectionMissingTranslations({
+      schemaVersion: 1,
+      promoBar: { enabled: true, text: { pl: 'Promo' }, url: '', startAt: null, endAt: null },
+      faq: [{ q: { pl: 'Q', uk: 'Q' }, a: { pl: 'A' } }],
+    });
+    expect(missing.promo).toBe(3);
+    expect(missing.reviewsFaq).toBe(5);
+  });
+});
+
+/** Window words in a given admin language, as PromoEditor builds them for the TV slide. */
+const tvWords = (lang: 'uk' | 'pl' | 'en') => ({
+  from: (time: string) => translate(lang, 'siteContent.windowFrom', { time }),
+  until: (time: string) => translate(lang, 'siteContent.windowUntil', { time }),
+});
+
+describe('Site content texts follow the target language (review 10)', () => {
+  it('one-sided promo windows use the TV / UI language words, never hard-coded Ukrainian', () => {
+    expect(formatPromoDateWindow('2026-12-24T18:00', null, tvWords('pl'))).toBe('od 24.12 18:00');
+    expect(formatPromoDateWindow(null, '2026-12-31T23:59', tvWords('pl'))).toBe('do 31.12 23:59');
+    expect(formatPromoDateWindow('2026-12-24T18:00', null, tvWords('en'))).toBe('from 24.12 18:00');
+    expect(formatPromoDateWindow(null, '2026-12-31T23:59', tvWords('en'))).toBe('until 31.12 23:59');
+    expect(formatPromoDateWindow('2026-12-24T18:00', null, tvWords('uk'))).toBe('від 24.12 18:00');
+    expect(formatPromoDateWindow('2026-12-24T18:00', '2026-12-26T06:00', tvWords('en'))).toBe('24.12 18:00 – 26.12 06:00');
+    expect(formatPromoDateWindow(null, null, tvWords('en'))).toBe('');
+
+    const slide = buildPromoTvSlide(
+      { enabled: true, text: { pl: 'Promo' }, url: '', startAt: '2026-12-24T18:00', endAt: null },
+      [],
+      { lang: 'pl', windowWords: tvWords('pl') },
+    );
+    expect(slide.subtitle).toBe('od 24.12 18:00');
+    expect(slide.subtitle).not.toMatch(/від|до /);
+  });
+
+  it('preview lists only hours exceptions from today (club date) on', () => {
+    const now = Date.parse('2026-12-05T22:30:00Z'); // 23:30 in Warsaw, still 5 December
+    expect(warsawDateKey(now)).toBe('2026-12-05');
+    expect(warsawDateKey(Date.parse('2026-12-05T23:30:00Z'))).toBe('2026-12-06');
+    const list = upcomingExceptions(
+      [
+        { date: '2026-12-31', hours: '12:00-02:00' },
+        { date: '2026-12-04', hours: 'closed' },
+        { date: '2026-12-05', hours: '12:00-18:00' },
+        { date: '2025-12-24', hours: 'closed' },
+      ],
+      now,
+    );
+    expect(list.map((e) => e.date)).toEqual(['2026-12-05', '2026-12-31']);
+    expect(upcomingExceptions(undefined, now)).toEqual([]);
+  });
+
+  it('site content UI keys exist in uk, pl and en', () => {
+    const keys = [
+      'siteContent.windowFrom',
+      'siteContent.windowUntil',
+      'siteContent.sizeOfLimitKb',
+      'siteContent.sizeKb',
+      'siteContent.bookingUrlPlaceholder',
+      'siteContent.streamLiveHint',
+      'siteContent.liveConfirmText',
+      'siteContent.errNeedsPull',
+      'siteContent.rollbackDirtyWarn',
+    ] as const;
+    for (const lang of ['uk', 'pl', 'en'] as const) {
+      for (const key of keys) expect(translate(lang, key), `${lang} ${key}`).not.toBe(key);
+    }
+    expect(translate('en', 'siteContent.sizeKb', { size: '1.5' })).toBe('1.5 KB');
+    expect(translate('uk', 'siteContent.sizeKb', { size: '1.5' })).toBe('1.5 КБ');
+  });
+});
+
+describe('"We are live" saves and publishes in one action (review 10)', () => {
+  it('owner-only; computes autoOffAt in main at publish time; refuses needs_pull / non-https before saving', async () => {
+    const role = new RoleController({ isPinEnabled: () => true, verifyPin: (p) => p === '1234', getSessionMin: () => 20 });
+    const store = new SiteContentStore(tmp);
+    let baseline: string | null = null;
+    const posted: Array<Record<string, unknown>> = [];
+    const audit: string[] = [];
+    let nowMs = Date.parse('2026-12-05T18:00:00Z');
+    const publisher = new SiteContentPublisher({
+      getSiteSettings: () => makeSite(),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      getBaselinePulledAt: () => baseline,
+      onPublish: (r, note) => audit.push(`publish ${siteContentAuditDetails(r, note)}`),
+      fetchImpl: async (_input, init) => {
+        posted.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return new Response(JSON.stringify({ ok: true, updatedAt: 1 }), { status: 200 });
+      },
+    });
+    const handlers = createSiteContentIpcHandlers({
+      requireOwner: (feature) => role.requireOwner(feature),
+      recordAudit: (action, _t, details) => audit.push(`${action} ${details ?? ''}`.trim()),
+      store,
+      publisher,
+      now: () => nowMs,
+    });
+    const draft: SiteContent = {
+      ...defaultSiteContent(),
+      games: ['CS2'],
+      liveStream: { active: false, url: 'https://twitch.tv/vade', autoOffAt: null, text: 'Live' },
+    };
+
+    await expect(Promise.resolve().then(() => handlers[IPC.siteContentSetLive](draft, { active: true, autoOffHours: 2 }))).rejects.toThrow();
+    expect(store.hasLocalFile()).toBe(false);
+    expect(role.unlock('1234').ok).toBe(true);
+
+    // Fresh store: refused before anything is saved or sent
+    const fresh = (await handlers[IPC.siteContentSetLive](draft, { active: true, autoOffHours: 2 })) as SiteContentLiveResult;
+    expect(fresh).toMatchObject({ ok: false, code: 'needs_pull' });
+    expect(store.hasLocalFile()).toBe(false);
+    expect(posted).toHaveLength(0);
+
+    baseline = '2026-12-01T00:00:00.000Z';
+    const noUrl = (await handlers[IPC.siteContentSetLive](
+      { ...draft, liveStream: { ...draft.liveStream!, url: 'http://twitch.tv/vade' } },
+      { active: true },
+    )) as SiteContentLiveResult;
+    expect(noUrl).toMatchObject({ ok: false, code: 'invalid_content' });
+    expect(posted).toHaveLength(0);
+
+    nowMs = Date.parse('2026-12-05T19:30:00Z');
+    const live = (await handlers[IPC.siteContentSetLive](draft, { active: true, autoOffHours: 2 })) as SiteContentLiveResult;
+    expect(live.ok).toBe(true);
+    expect(live.autoOffAt).toBe('2026-12-05T21:30:00.000Z');
+    expect(store.get().liveStream).toMatchObject({ active: true, autoOffAt: '2026-12-05T21:30:00.000Z' });
+    expect(store.get().games).toEqual(['CS2']);
+    expect(live.content?.liveStream?.active).toBe(true);
+    expect(posted).toHaveLength(1);
+    expect(posted[0].liveStream).toMatchObject({ active: true, autoOffAt: '2026-12-05T21:30:00.000Z' });
+
+    const off = (await handlers[IPC.siteContentSetLive](live.content, { active: false })) as SiteContentLiveResult;
+    expect(off.ok).toBe(true);
+    expect(off.autoOffAt).toBeNull();
+    expect(posted[1].liveStream).toMatchObject({ active: false, autoOffAt: null });
+    expect(audit).toEqual([
+      'site.content_save live on',
+      'publish ok live on',
+      'site.content_save live off',
+      'publish ok live off',
+    ]);
+    expect(clampLiveHours(100)).toBe(48);
+    expect(clampLiveHours(0.1)).toBe(0.5);
+    expect(clampLiveHours('x')).toBe(4);
   });
 });

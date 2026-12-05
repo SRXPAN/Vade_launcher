@@ -1,4 +1,5 @@
 import { deriveSiteEndpointUrl } from './siteUrl';
+import { sanitizeTimestamp } from './warsawTime';
 
 export const SITE_CONTENT_SCHEMA_VERSION = 1 as const;
 export const SUPPORTED_SITE_CONTENT_SCHEMA_VERSIONS = [1] as const;
@@ -189,7 +190,6 @@ const CSS_VAR_COLOR_RE = /^var\(--accent(?:-2)?\)$/;
 const CTRL_RE = /[\u0000-\u001f\u007f]/g;
 const INVISIBLE_FORMAT_RE = /[\u0000-\u001f\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 const STRICT_TEL_RE = /^tel:\+?[0-9]{5,20}$/;
-const WARSAW_TIMEZONE = 'Europe/Warsaw';
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -261,68 +261,6 @@ function sanitizeDateYmd(v: unknown): string | null {
   const parsed = new Date(`${s}T00:00:00Z`);
   if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== s) return null;
   return s;
-}
-
-/** Club time zone: date-times without a zone ("2026-12-24T18:00") are club wall time, not UTC. */
-export const CLUB_TIME_ZONE = WARSAW_TIMEZONE;
-const NAIVE_DATE_TIME_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?)?$/;
-let clubTzFormatter: Intl.DateTimeFormat | null = null;
-
-/** Club zone offset (ms, wall − UTC) at `utcMs`; via Intl, so DST comes from the zone data. */
-function clubTzOffsetMs(utcMs: number): number {
-  if (!clubTzFormatter) {
-    clubTzFormatter = new Intl.DateTimeFormat('en-US', {
-      timeZone: CLUB_TIME_ZONE,
-      hourCycle: 'h23',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
-  }
-  const p: Record<string, string> = {};
-  for (const part of clubTzFormatter.formatToParts(new Date(utcMs))) p[part.type] = part.value;
-  const wallMs = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second);
-  return wallMs - (utcMs - (((utcMs % 1000) + 1000) % 1000));
-}
-
-/**
- * "YYYY-MM-DD[THH:MM[:SS[.mmm]]]" without a zone → UTC ms of that wall time in Europe/Warsaw; null for an
- * invalid date. Same algorithm as the club website (functions/_lib/site-content.js parseNaiveClubDateTime).
- */
-export function parseNaiveClubDateTime(s: string): number | null {
-  const m = NAIVE_DATE_TIME_RE.exec(s);
-  if (!m) return null;
-  const [y, mo, d, h = 0, mi = 0, sec = 0] = m.slice(1, 7).map((x) => (x === undefined ? 0 : Number(x)));
-  const ms = m[7] ? Number(m[7].padEnd(3, '0')) : 0;
-  if (h > 23 || mi > 59 || sec > 59) return null;
-  const wall = Date.UTC(y, mo - 1, d, h, mi, sec, ms);
-  const check = new Date(wall);
-  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) return null;
-  // Two iterations: the offset near the wanted instant is right also around the DST switch.
-  const first = wall - clubTzOffsetMs(wall);
-  return wall - clubTzOffsetMs(first);
-}
-
-function sanitizeTimestamp(v: unknown): number | string | null {
-  if (v === null || v === undefined || v === '') return null;
-  if (typeof v === 'number') {
-    return Number.isFinite(v) && v > 0 ? Math.floor(v) : null;
-  }
-  if (typeof v === 'string') {
-    const s = cleanStr(v, 64);
-    if (!s) return null;
-    if (NAIVE_DATE_TIME_RE.test(s)) {
-      const local = parseNaiveClubDateTime(s);
-      return local === null ? null : new Date(local).toISOString();
-    }
-    // Explicit zone (Z or ±HH:MM) — as is.
-    const ms = Date.parse(s);
-    if (!Number.isNaN(ms)) return new Date(ms).toISOString();
-  }
-  return null;
 }
 
 function sanitizePrice(v: unknown): number | '' {

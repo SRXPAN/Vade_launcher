@@ -1,4 +1,5 @@
 import { deriveSiteEndpointUrl } from './siteUrl';
+import { sanitizeTimestampIso } from './warsawTime';
 import type { PublicTvDisplayConfig, TvDisplayConfig, TvLang, TvQrBgType, TvQrCard, TvQrScope, TvQrSource, TvSlide, TvSlideMode } from './types';
 
 export const TV_SCHEMA_VERSION = 2 as const;
@@ -146,6 +147,8 @@ function sanitizeSlides(
       s.durationSec != null && s.durationSec !== ''
         ? clampInt(s.durationSec, TV_LIMITS.minDurationSec, TV_LIMITS.maxDurationSec, defaultSlideDurationSec)
         : undefined;
+    const startAt = sanitizeTimestampIso(s.startAt);
+    const endAt = sanitizeTimestampIso(s.endAt);
     slides.push({
       id: cleanUniqueId(s.id, slideIds, 'slide'),
       enabled: s.enabled !== false,
@@ -154,6 +157,8 @@ function sanitizeSlides(
       ...(title ? { title } : {}),
       ...(subtitle ? { subtitle } : {}),
       ...(durationSec !== undefined ? { durationSec } : {}),
+      ...(startAt !== null ? { startAt } : {}),
+      ...(endAt !== null ? { endAt } : {}),
     });
   }
   return slides;

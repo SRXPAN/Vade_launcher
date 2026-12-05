@@ -426,6 +426,19 @@ export interface SiteContentPublishResult {
   ms: number;
 }
 
+/** "We are live" / "End stream": the saved content and the result of the publish that followed. */
+export interface SiteContentLiveResult extends SiteContentPublishResult {
+  content?: SiteContent;
+  /** autoOffAt computed in the main process right before publishing (null when the stream was ended). */
+  autoOffAt?: string | null;
+}
+
+export interface SiteContentLiveOptions {
+  active: boolean;
+  /** Hours until the website hides the live button again (0.5..48, default 4). */
+  autoOffHours?: number;
+}
+
 export interface SiteContentPullResult {
   ok: boolean;
   code?: SiteContentErrorCode;
@@ -457,8 +470,12 @@ export interface SiteContentRollbackResult {
   ms: number;
 }
 
+export type SiteContentSyncState = 'unknown' | 'synced' | 'outdated' | 'unreachable';
+
 export interface SiteContentStatus {
   busy: boolean;
+  syncState: SiteContentSyncState;
+  checkedAt: string | null;
   lastPullAt: string | null;
   /** When the content was first pulled from the site (persisted); publishing is refused while null. */
   baselinePulledAt: string | null;
@@ -503,6 +520,8 @@ export interface VadeApi {
   siteContentPublish(note?: string): Promise<SiteContentPublishResult>;
   siteContentVersions(): Promise<SiteContentVersionsResult>;
   siteContentRollback(id: number): Promise<SiteContentRollbackResult>;
+  siteContentCheckRemote(): Promise<SiteContentStatus>;
+  siteContentSetLive(content: SiteContent, opts: SiteContentLiveOptions): Promise<SiteContentLiveResult>;
   siteContentStatus(): Promise<SiteContentStatus>;
   onSiteContentStatus(cb: (s: SiteContentStatus) => void): () => void;
   getRuntimes(): Promise<PcRuntime[]>;
@@ -603,6 +622,8 @@ export const IPC = {
   siteContentPublish: 'site:content-publish',
   siteContentVersions: 'site:content-versions',
   siteContentRollback: 'site:content-rollback',
+  siteContentCheckRemote: 'site:content-check-remote',
+  siteContentSetLive: 'site:content-set-live',
   siteContentStatus: 'site:content-status',
   runtimesGet: 'rt:get',
   actionRun: 'action:run',

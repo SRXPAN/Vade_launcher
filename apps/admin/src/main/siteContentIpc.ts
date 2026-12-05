@@ -1,6 +1,6 @@
-import type { AuditAction, SiteContent } from '@vade/protocol';
+import { sanitizeSiteContent, type AuditAction, type SiteContent } from '@vade/protocol';
 import type { ProtectedFeature } from '../shared/access';
-import { IPC } from '../shared/api';
+import { IPC, type SiteContentLiveResult } from '../shared/api';
 import type { SiteContentPublisher } from './siteContentPublisher';
 import type { SiteContentStore } from './siteContentStore';
 
@@ -8,11 +8,32 @@ export interface SiteContentIpcDeps {
   /** Throws unless the session is in Owner mode (RoleController.requireOwner). */
   requireOwner: (feature: ProtectedFeature) => void;
   recordAudit: (action: AuditAction, targets?: Array<string | number>, details?: string) => void;
+  now?: () => number;
   store: Pick<SiteContentStore, 'get' | 'save' | 'hasLocalFile'>;
-  publisher: Pick<SiteContentPublisher, 'pull' | 'publish' | 'listVersions' | 'rollback' | 'status' | 'ensureBaseline'>;
+  publisher: Pick<
+    SiteContentPublisher,
+    | 'pull'
+    | 'publish'
+    | 'listVersions'
+    | 'rollback'
+    | 'status'
+    | 'ensureBaseline'
+    | 'checkRemote'
+    | 'markLocalChanged'
+    | 'baselinePulledAt'
+  >;
 }
 
 type Handler = (...args: unknown[]) => unknown;
+
+const DEFAULT_LIVE_HOURS = 4;
+const HTTPS_RE = /^https:\/\//i;
+
+/** Hours until auto-off: 0.5..48, default 4. */
+export function clampLiveHours(v: unknown): number {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.min(48, Math.max(0.5, n)) : DEFAULT_LIVE_HOURS;
+}
 
 /**
  * IPC handlers of the Site → Content tab, keyed by channel. Every write (save, pull, publish, rollback)
@@ -29,6 +50,7 @@ export function createSiteContentIpcHandlers(d: SiteContentIpcDeps): Record<stri
     [IPC.siteContentSave]: (content: unknown) => {
       d.requireOwner('site.content');
       const saved = d.store.save(content as SiteContent);
+      d.publisher.markLocalChanged();
       d.recordAudit('site.content_save');
       return saved;
     },
@@ -48,6 +70,34 @@ export function createSiteContentIpcHandlers(d: SiteContentIpcDeps): Record<stri
       d.requireOwner('site.content');
       return d.publisher.rollback(Number(id));
     },
+    // "We are live" / "End stream": saves the given draft with the stream switched and publishes it at once.
+    // autoOffAt is computed here, right before publishing, so the timer starts when the site actually changes.
+    [IPC.siteContentSetLive]: async (content: unknown, opts: unknown): Promise<SiteContentLiveResult> => {
+      d.requireOwner('site.content');
+      const started = Date.now();
+      const o = opts && typeof opts === 'object' ? (opts as Record<string, unknown>) : {};
+      const active = o.active === true;
+      if (!d.publisher.baselinePulledAt()) {
+        return { ok: false, code: 'needs_pull', ms: Date.now() - started };
+      }
+      const clean = sanitizeSiteContent(content);
+      const stream = clean?.liveStream;
+      if (!clean || (active && (!stream || !HTTPS_RE.test(stream.url)))) {
+        return { ok: false, code: 'invalid_content', ms: Date.now() - started };
+      }
+      const nowMs = (d.now ?? Date.now)();
+      const autoOffAt = active ? new Date(nowMs + Math.round(clampLiveHours(o.autoOffHours) * 3_600_000)).toISOString() : null;
+      const saved = d.store.save({
+        ...clean,
+        liveStream: { ...(stream ?? { url: '' }), active, autoOffAt },
+      });
+      d.publisher.markLocalChanged();
+      d.recordAudit('site.content_save', [], active ? 'live on' : 'live off');
+      // audited by the publisher (site.content_publish, with the error code on failure)
+      const res = await d.publisher.publish(active ? 'live on' : 'live off');
+      return { ...res, content: saved, autoOffAt };
+    },
+    [IPC.siteContentCheckRemote]: () => d.publisher.checkRemote(),
     [IPC.siteContentStatus]: () => d.publisher.status(),
   } as Record<string, Handler>;
 }
