@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildKiosk, kioskDistDir } from '../scripts/build.mjs';
 import { resolveKioskConfig, type KioskWindow } from '../src/config';
-import { extractNum, normState } from '../src/mapRenderer';
+import { createMapRenderer, extractNum, normState, pickLayout } from '../src/mapRenderer';
 
 const PNG_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -323,5 +323,217 @@ describe('@vade/kiosk config & dual status parsing (R3)', () => {
     expect(elements.tvQrRow.innerHTML).not.toContain('WiFiSecret');
     expect(elements.tvQrRow.innerHTML).not.toContain('DoorLan');
     expect(elements.tvQrRow.innerHTML).not.toContain('EmptyCard');
+  });
+});
+
+const LAYOUT_A = { version: 1, cols: 10, rows: 6, pcs: [{ id: 1, x: 1, y: 1 }], walls: [], landmarks: [], labels: [], zones: [] };
+const LAYOUT_B = { version: 1, cols: 12, rows: 6, pcs: [{ id: 2, x: 2, y: 2 }], walls: [], landmarks: [], labels: [], zones: [] };
+const okJson = (body: unknown) => ({ ok: true, json: async () => body });
+const flush = async (n = 5) => {
+  for (let i = 0; i < n; i += 1) await new Promise((r) => setImmediate(r));
+};
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe('@vade/kiosk map layout loading (same rules as the website club-map.js)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('pickLayout accepts { ok, updatedAt, layout | null } and the old flat shape; rejects anything else', () => {
+    expect(pickLayout({ ok: true, updatedAt: 1, layout: LAYOUT_A })).toEqual(LAYOUT_A);
+    expect(pickLayout({ ok: true, updatedAt: 0, layout: null })).toBeNull();
+    expect(pickLayout({ ...LAYOUT_B, updatedAt: 3 })).toMatchObject({ cols: 12 });
+    for (const bad of [null, 'nope', [], { ok: true }, { ok: true, layout: { version: 9 } }, { version: 2, cols: 10, rows: 6, pcs: [] }]) {
+      expect(pickLayout(bad)).toBeUndefined();
+    }
+    expect(pickLayout({ ...LAYOUT_A, pcs: [{ id: 100_000, x: 1, y: 1 }] })).toBeUndefined();
+  });
+
+  it('applies both GET shapes, keeps the layout on invalid responses, clears it on layout: null', async () => {
+    const responses: unknown[] = [];
+    vi.stubGlobal('fetch', async () => responses.shift());
+    const r = createMapRenderer('/api/map-layout');
+    responses.push(okJson({ ok: true, updatedAt: 1, layout: LAYOUT_A }));
+    expect(await r.loadRemoteLayout(true)).toBe(true);
+    expect(r.renderSvg(new Map())).toContain('viewBox="-16 -16 632 392"');
+    for (const bad of [{ ok: true, updatedAt: 2, layout: { version: 9 } }, { ok: true }, 'nope']) {
+      responses.push(okJson(bad));
+      expect(await r.loadRemoteLayout(true)).toBe(false);
+    }
+    responses.push({ ok: false, status: 503, json: async () => ({}) });
+    expect(await r.loadRemoteLayout(true)).toBe(false);
+    expect(r.renderSvg(new Map())).toContain('viewBox="-16 -16 632 392"');
+    responses.push(okJson({ ...LAYOUT_B, updatedAt: 3 }));
+    expect(await r.loadRemoteLayout(true)).toBe(true);
+    expect(r.renderSvg(new Map())).toContain('viewBox="-16 -16 752 392"');
+    responses.push(okJson({ ok: true, updatedAt: 0, layout: null }));
+    expect(await r.loadRemoteLayout(true)).toBe(true);
+    expect(r.renderSvg(new Map())).toContain('viewBox="0 0 1440 840"');
+  });
+
+  it('the latest SUCCESSFUL response wins: an older success is dropped only after a newer one was applied', async () => {
+    async function scenario(order: Array<(p: Array<ReturnType<typeof deferred<unknown>>>) => void>) {
+      const pending: Array<ReturnType<typeof deferred<unknown>>> = [];
+      vi.stubGlobal('fetch', () => {
+        const d = deferred<unknown>();
+        pending.push(d);
+        return d.promise;
+      });
+      const r = createMapRenderer('/api/map-layout');
+      void r.loadRemoteLayout(true);
+      void r.loadRemoteLayout(true);
+      for (const step of order) {
+        step(pending);
+        await flush();
+      }
+      return r.renderSvg(new Map());
+    }
+    // newer failed, older succeeded -> older layout kept
+    expect(
+      await scenario([(p) => p[1].reject(new Error('AbortError')), (p) => p[0].resolve(okJson({ ok: true, updatedAt: 1, layout: LAYOUT_A }))]),
+    ).toContain('632 392');
+    // newer success first, late older success dropped
+    expect(
+      await scenario([
+        (p) => p[1].resolve(okJson({ ok: true, updatedAt: 2, layout: LAYOUT_B })),
+        (p) => p[0].resolve(okJson({ ok: true, updatedAt: 1, layout: LAYOUT_A })),
+      ]),
+    ).toContain('752 392');
+    // newer returned invalid data -> older success applied
+    expect(
+      await scenario([
+        (p) => p[1].resolve(okJson({ ok: true, layout: { version: 3 } })),
+        (p) => p[0].resolve(okJson({ ok: true, updatedAt: 1, layout: LAYOUT_A })),
+      ]),
+    ).toContain('632 392');
+  });
+
+  it('whenLayoutReady settles on the first failure, is capped by maxWaitMs, and a late layout still applies', async () => {
+    vi.stubGlobal('fetch', async () => {
+      throw new Error('offline');
+    });
+    const failing = createMapRenderer('/api/map-layout');
+    void failing.loadRemoteLayout(true);
+    await failing.whenLayoutReady(10_000);
+
+    const slow = deferred<unknown>();
+    vi.stubGlobal('fetch', () => slow.promise);
+    const hanging = createMapRenderer('/api/map-layout');
+    void hanging.loadRemoteLayout(true);
+    const started = Date.now();
+    await hanging.whenLayoutReady(30);
+    expect(Date.now() - started).toBeLessThan(1000);
+    slow.resolve(okJson({ ok: true, updatedAt: 1, layout: LAYOUT_A }));
+    await flush();
+    expect(hanging.renderSvg(new Map())).toContain('632 392');
+  });
+
+  it('draws landmarks with localized captions only: no English placeholders, no server, no caption for a blank zone', async () => {
+    const r = createMapRenderer('/api/map-layout');
+    expect(
+      r.setLayout({
+        ...LAYOUT_A,
+        landmarks: ['entrance', 'exit', 'bar', 'sofa', 'console', 'server', 'reception', 'wc'].map((kind, i) => ({ kind, x: i + 0.5, y: 1.5, rot: 0 })),
+        zones: [
+          { name: 'VIP', x: 0, y: 0, w: 2, h: 2, color: '#eab308' },
+          { name: '', x: 3, y: 3, w: 2, h: 2, color: '#22c55e' },
+        ],
+      }),
+    ).toBe(true);
+    const labels = { entrance: 'Wejście', exit: 'Wyjście', bar: 'Bar', lounge: 'Strefa relaksu', console: 'Konsola', admin: 'Admin', wc: 'WC' };
+    const svg = r.renderSvg(new Map(), { labels });
+    for (const caption of Object.values(labels)) expect(svg).toContain(`>${caption}</text>`);
+    expect(svg).not.toMatch(/EXIT|LOUNGE|PS5|SRV|ADMIN|>IN<|map-landmark--server/);
+    expect((svg.match(/map-zbox__dyn-label/g) || []).length).toBe(1);
+    expect(r.renderSvg(new Map())).not.toMatch(/EXIT|BAR|LOUNGE|PS5|SRV|ADMIN|>IN</);
+  });
+
+  it('built tv.js waits for the layout before the first map render and passes localized landmark captions', async () => {
+    await buildKiosk();
+    const tvJs = fs.readFileSync(path.join(kioskDistDir, 'tv.js'), 'utf8');
+    expect(tvJs).toMatch(/whenLayoutReady\(1500\)/);
+    for (const key of ['exit', 'bar', 'lounge', 'console']) expect(tvJs).toContain(`ui("availability.map.${key}")`);
+
+    const layoutReq = deferred<unknown>();
+    const elements: Record<string, ReturnType<typeof makeMockElement>> = {};
+    for (const id of ['tvRoot', 'tvLogo', 'tvBrand', 'tvTitle', 'tvZones', 'tvMap', 'tvLegend', 'tvClock', 'tvReconnect', 'tvReconnectText', 'tvUpdated', 'tvRight', 'tvBanners', 'tvQrRow']) {
+      elements[id] = makeMockElement(id);
+    }
+    const sandbox: Record<string, unknown> = {
+      console, AbortController, URL, URLSearchParams, Intl, JSON, Math, Date, Set, Map, Array, Object, String, Number, Boolean, RegExp, Promise,
+      encodeURIComponent,
+      setTimeout,
+      clearTimeout,
+      setInterval: () => 0,
+      fetch: (url: string) => {
+        if (url === '/api/map-layout') return layoutReq.promise;
+        if (url === '/api/tv-config') return Promise.resolve(okJson({ schemaVersion: 2, updatedAt: 1, slides: [], qrCards: [] }));
+        return Promise.resolve(okJson({ updated: 1700000100, pcs: [{ id: 'vade:1', zone: 'Standard', pos: 1, state: 'free' }] }));
+      },
+      location: { search: '' },
+      navigator: {},
+      document: { documentElement: makeMockElement('html'), title: '', hidden: false, getElementById: (id: string) => elements[id] ?? null, addEventListener() {} },
+      VADE_KIOSK_CONFIG: { mode: 'site' },
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(tvJs, sandbox, { filename: 'tv.js' });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(elements.tvMap.innerHTML).toBe('');
+    layoutReq.resolve(okJson({ ok: true, updatedAt: 5, layout: { ...LAYOUT_A, landmarks: [{ kind: 'exit', x: 2.5, y: 2.5, rot: 0 }] } }));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(elements.tvMap.innerHTML).toContain('data-pc-num="1"');
+    expect(elements.tvMap.innerHTML).toContain('>Wyjście</text>');
+  });
+
+  it('built tv.js in site mode drops unscoped cards whose label looks like Wi-Fi and WIFI: anywhere in a card', async () => {
+    await buildKiosk();
+    const tvJs = fs.readFileSync(path.join(kioskDistDir, 'tv.js'), 'utf8');
+    const elements: Record<string, ReturnType<typeof makeMockElement>> = {};
+    for (const id of ['tvRoot', 'tvLogo', 'tvBrand', 'tvTitle', 'tvZones', 'tvMap', 'tvLegend', 'tvClock', 'tvReconnect', 'tvReconnectText', 'tvUpdated', 'tvRight', 'tvBanners', 'tvQrRow']) {
+      elements[id] = makeMockElement(id);
+    }
+    const sandbox: Record<string, unknown> = {
+      console, AbortController, URL, URLSearchParams, Intl, JSON, Math, Date, Set, Map, Array, Object, String, Number, Boolean, RegExp, Promise,
+      encodeURIComponent,
+      setTimeout,
+      clearTimeout,
+      setInterval: () => 0,
+      fetch: (url: string) => {
+        if (url === '/api/tv-config') {
+          return Promise.resolve(
+            okJson({
+              schemaVersion: 2,
+              updatedAt: 1,
+              slides: [],
+              qrCards: [
+                { id: 'a', enabled: true, label: 'Hasło Wi-Fi', qrSource: 'upload', qrImageDataUrl: PNG_DATA_URL },
+                { id: 'b', enabled: true, label: 'Promo', sublabel: 'x WIFI:S:club;;', qrSource: 'upload', qrImageDataUrl: PNG_DATA_URL, scope: 'public' },
+                { id: 'c', enabled: true, label: 'Join', qrSource: 'upload', qrImageDataUrl: PNG_DATA_URL, qrText: 'see: WIFI:T:WPA;S:a;P:b;;', scope: 'both' },
+                { id: 'd', enabled: true, label: 'Instagram', qrSource: 'upload', qrImageDataUrl: PNG_DATA_URL },
+              ],
+            }),
+          );
+        }
+        return Promise.resolve({ ok: false, json: async () => ({}) });
+      },
+      location: { search: '' },
+      navigator: {},
+      document: { documentElement: makeMockElement('html'), title: '', hidden: false, getElementById: (id: string) => elements[id] ?? null, addEventListener() {} },
+      VADE_KIOSK_CONFIG: { mode: 'site' },
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(tvJs, sandbox, { filename: 'tv.js' });
+    await new Promise((r) => setTimeout(r, 30));
+    const html = elements.tvQrRow.innerHTML;
+    expect(html).toContain('Instagram');
+    expect(html).not.toMatch(/Hasło|Promo|Join/);
   });
 });

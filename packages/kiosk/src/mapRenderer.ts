@@ -8,6 +8,10 @@ export interface MapLabels {
   entrance?: string;
   admin?: string;
   wc?: string;
+  exit?: string;
+  bar?: string;
+  lounge?: string;
+  console?: string;
   regular?: string;
   stream?: string;
   mapAria?: string;
@@ -31,7 +35,17 @@ export interface MapRenderer {
   onLayoutChange: (cb: () => void) => () => void;
   loadRemoteLayout: (force?: boolean) => Promise<boolean>;
   setLayout: (raw: unknown) => boolean;
+  /**
+   * Settles once the first /api/map-layout attempt finished (success or failure) or any attempt applied a layout,
+   * but after at most `maxWaitMs`. The first map render waits for it, so the placeholder never flashes.
+   */
+  whenLayoutReady: (maxWaitMs?: number) => Promise<void>;
 }
+
+/** Largest grid the kiosk draws: the local editor limit (LAN server); the website never sends more than 64. */
+const MAX_LAYOUT_COLS = 80;
+const MAX_LAYOUT_ROWS = 64;
+const MAX_PC_ID = 99_999;
 
 /** Normalizes raw PC status string to `free` | `busy` | `maintenance` | `offline`. */
 export function normState(state: unknown): string {
@@ -66,8 +80,8 @@ function isValidLayout(raw: unknown): raw is MapLayoutV1 {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
   const obj = raw as Record<string, unknown>;
   if (obj.version !== 1) return false;
-  if (typeof obj.cols !== 'number' || !Number.isInteger(obj.cols) || obj.cols < 6 || obj.cols > 64) return false;
-  if (typeof obj.rows !== 'number' || !Number.isInteger(obj.rows) || obj.rows < 4 || obj.rows > 64) return false;
+  if (typeof obj.cols !== 'number' || !Number.isInteger(obj.cols) || obj.cols < 6 || obj.cols > MAX_LAYOUT_COLS) return false;
+  if (typeof obj.rows !== 'number' || !Number.isInteger(obj.rows) || obj.rows < 4 || obj.rows > MAX_LAYOUT_ROWS) return false;
   if (!Array.isArray(obj.pcs) || obj.pcs.length > 500) return false;
   for (const p of obj.pcs) {
     if (!p || typeof p !== 'object') return false;
@@ -76,6 +90,7 @@ function isValidLayout(raw: unknown): raw is MapLayoutV1 {
       typeof slot.id !== 'number' ||
       !Number.isInteger(slot.id) ||
       slot.id <= 0 ||
+      slot.id > MAX_PC_ID ||
       typeof slot.x !== 'number' ||
       !Number.isFinite(slot.x) ||
       typeof slot.y !== 'number' ||
@@ -91,25 +106,40 @@ function isValidLayout(raw: unknown): raw is MapLayoutV1 {
   return true;
 }
 
+/** Keeps only the fields needed to draw (no element ids), like the website's club-map.js. */
 function normalizeLayout(raw: MapLayoutV1): MapLayoutV1 {
+  const str = (v: unknown): string => (typeof v === 'string' ? v : '');
   return {
     version: 1,
     cols: raw.cols,
     rows: raw.rows,
     pcs: raw.pcs.map((p) => ({ id: p.id, x: p.x, y: p.y })),
-    walls: (raw.walls || []).filter(
-      (w) => w && Number.isFinite(w.x1) && Number.isFinite(w.y1) && Number.isFinite(w.x2) && Number.isFinite(w.y2),
-    ),
-    landmarks: (raw.landmarks || []).filter(
-      (m) => m && typeof m.kind === 'string' && Number.isFinite(m.x) && Number.isFinite(m.y),
-    ),
-    labels: (raw.labels || []).filter(
-      (l) => l && typeof l.text === 'string' && l.text.trim() && Number.isFinite(l.x) && Number.isFinite(l.y),
-    ),
-    zones: (raw.zones || []).filter(
-      (z) => z && Number.isFinite(z.x) && Number.isFinite(z.y) && Number.isFinite(z.w) && Number.isFinite(z.h),
-    ),
+    walls: (raw.walls || [])
+      .filter((w) => w && Number.isFinite(w.x1) && Number.isFinite(w.y1) && Number.isFinite(w.x2) && Number.isFinite(w.y2))
+      .map((w) => ({ x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 })),
+    landmarks: (raw.landmarks || [])
+      .filter((m) => m && typeof m.kind === 'string' && Number.isFinite(m.x) && Number.isFinite(m.y))
+      .map((m) => ({ kind: m.kind, x: m.x, y: m.y, rot: m.rot })),
+    labels: (raw.labels || [])
+      .filter((l) => l && typeof l.text === 'string' && l.text.trim() && Number.isFinite(l.x) && Number.isFinite(l.y))
+      .map((l) => ({ text: l.text, x: l.x, y: l.y, zone: str(l.zone) })),
+    zones: (raw.zones || [])
+      .filter((z) => z && Number.isFinite(z.x) && Number.isFinite(z.y) && Number.isFinite(z.w) && Number.isFinite(z.h))
+      .map((z) => ({ name: str(z.name), x: z.x, y: z.y, w: z.w, h: z.h, color: str(z.color) })),
   };
+}
+
+/**
+ * Picks the layout out of a /api/map-layout response: `{ ok, updatedAt, layout: MapLayout | null }`
+ * or the old flat MapLayout (edge cache, LAN server). `undefined` = not a valid response.
+ */
+export function pickLayout(data: unknown): MapLayoutV1 | null | undefined {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return undefined;
+  const obj = data as Record<string, unknown>;
+  if (obj.layout === null) return null;
+  if (obj.layout && typeof obj.layout === 'object') return isValidLayout(obj.layout) ? obj.layout : undefined;
+  if (obj.version === 1 && isValidLayout(obj)) return obj;
+  return undefined;
 }
 
 function renderPcStation(
@@ -148,9 +178,8 @@ function renderLandmark(
   const my = m.y * CELL;
   const rot = m.rot === 90 || m.rot === 180 || m.rot === 270 ? m.rot : 0;
   const rotAttr = rot ? ` transform="rotate(${rot})"` : '';
-  const entranceLabel = labels.entrance || 'IN';
-  const adminLabel = labels.admin || 'ADMIN';
-  const wcLabel = labels.wc || 'WC';
+  // Captions come only from the localized labels; without one the landmark is drawn as an icon.
+  const caption = (key: keyof MapLabels): string => (typeof labels[key] === 'string' ? (labels[key] as string) : '');
 
   let glyph = '';
   let textLabel = '';
@@ -161,14 +190,14 @@ function renderLandmark(
       glyph = `
           <line x1="-20" y1="-18" x2="20" y2="-18" class="map-entrance-glow"/>
           <path d="M 0 -12 V 9 M -7 2 L 0 9 L 7 2" class="map-entrance-arrow"/>`;
-      textLabel = entranceLabel;
+      textLabel = caption('entrance');
       textAccent = true;
       break;
     case 'exit':
       glyph = `
           <rect x="-11" y="-13" width="14" height="20" rx="2" class="map-landmark__ico"/>
           <path d="M 3 -3 H 15 M 11 -7 L 15 -3 L 11 1" class="map-entrance-arrow"/>`;
-      textLabel = 'EXIT';
+      textLabel = caption('exit');
       break;
     case 'reception':
       glyph = `
@@ -177,7 +206,7 @@ function renderLandmark(
             <path d="M -8 2 A 8 7 0 0 1 8 2"/>
             <path d="M -12 4 H 12 M -9 4 V 10 M 9 4 V 10"/>
           </g>`;
-      textLabel = adminLabel;
+      textLabel = caption('admin');
       break;
     case 'wc':
       glyph = `
@@ -188,7 +217,7 @@ function renderLandmark(
             <circle cx="8" cy="-8" r="2.6"/>
             <path d="M 4.5 5 L 6.3 -2.5 H 9.7 L 11.5 5"/>
           </g>`;
-      textLabel = wcLabel;
+      textLabel = caption('wc');
       break;
     case 'bar':
       glyph = `
@@ -196,7 +225,7 @@ function renderLandmark(
             <path d="M -7 -6 H 7 L 5 9 H -5 Z"/>
             <path d="M 0 -6 L 4 -13"/>
           </g>`;
-      textLabel = 'BAR';
+      textLabel = caption('bar');
       break;
     case 'sofa':
       glyph = `
@@ -204,7 +233,7 @@ function renderLandmark(
             <rect x="-13" y="-6" width="26" height="12" rx="3"/>
             <path d="M -10 -6 V -10 H 10 V -6 M -13 0 H 13"/>
           </g>`;
-      textLabel = 'LOUNGE';
+      textLabel = caption('lounge');
       break;
     case 'console':
       glyph = `
@@ -214,17 +243,7 @@ function renderLandmark(
             <circle cx="6" cy="-1.5" r="1"/>
             <circle cx="8.5" cy="1.5" r="1"/>
           </g>`;
-      textLabel = 'PS5';
-      break;
-    case 'server':
-      glyph = `
-          <g class="map-landmark__ico">
-            <rect x="-10" y="-11" width="20" height="22" rx="3"/>
-            <line x1="-6" y1="-5" x2="6" y2="-5"/>
-            <line x1="-6" y1="0" x2="6" y2="0"/>
-            <line x1="-6" y1="5" x2="6" y2="5"/>
-          </g>`;
-      textLabel = 'SRV';
+      textLabel = caption('console');
       break;
     case 'extinguisher':
       glyph = `
@@ -234,6 +253,7 @@ function renderLandmark(
           </g>`;
       break;
     default:
+      // Unknown kinds (including 'server', never shown on a TV in the hall) are not drawn
       return '';
   }
 
@@ -264,7 +284,7 @@ function renderDynamicSvg(layout: MapLayoutV1, byNum: Map<number, IndexedPc>, op
       return `
           <g class="map-zbox map-zbox--dyn" aria-hidden="true">
             <rect class="map-zbox__dyn-rect" x="${zx}" y="${zy}" width="${zw}" height="${zh}" rx="10" fill="${color}" fill-opacity="0.12" stroke="${color}" stroke-opacity="0.65" stroke-width="1.5"/>
-            <text class="map-zbox__dyn-label" x="${zx + 10}" y="${zy + 16}" fill="${color}">${esc(z.name)}</text>
+            ${z.name ? `<text class="map-zbox__dyn-label" x="${zx + 10}" y="${zy + 16}" fill="${color}">${esc(z.name)}</text>` : ''}
           </g>`;
     })
     .join('');
@@ -324,12 +344,24 @@ export function createMapRenderer(layoutUrl: string, externalMap?: ExternalClubM
       loadRemoteLayout: (force = false) =>
         typeof externalMap.loadRemoteLayout === 'function' ? externalMap.loadRemoteLayout(force) : Promise.resolve(false),
       setLayout: (raw) => (typeof externalMap.setLayout === 'function' ? externalMap.setLayout(raw) : false),
+      whenLayoutReady: (maxWaitMs = 1500) =>
+        typeof externalMap.whenLayoutReady === 'function'
+          ? Promise.resolve(externalMap.whenLayoutReady(maxWaitMs)).then(
+              () => undefined,
+              () => undefined,
+            )
+          : Promise.resolve(),
     };
   }
 
   let remoteLayout: MapLayoutV1 | null = null;
   let lastLayoutSig = '';
   let loadSeq = 0;
+  let appliedSeq = 0;
+  let resolveLayoutReady: () => void = () => {};
+  const layoutReady = new Promise<void>((resolve) => {
+    resolveLayoutReady = () => resolve();
+  });
   const layoutListeners = new Set<() => void>();
 
   const notifyListeners = () => {
@@ -368,8 +400,13 @@ export function createMapRenderer(layoutUrl: string, externalMap?: ExternalClubM
     };
   };
 
+  // The latest SUCCESSFUL response wins: an older success is dropped only when a newer request has already been
+  // applied (if the newer one failed or hung, the older good result is kept).
   const loadRemoteLayout = async (force = false): Promise<boolean> => {
-    if (typeof fetch !== 'function') return false;
+    if (typeof fetch !== 'function') {
+      resolveLayoutReady();
+      return false;
+    }
     const seq = ++loadSeq;
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
@@ -379,17 +416,39 @@ export function createMapRenderer(layoutUrl: string, externalMap?: ExternalClubM
         headers: { Accept: 'application/json' },
         ...(controller ? { signal: controller.signal } : {}),
       });
-      if (seq !== loadSeq || !res || !res.ok || typeof res.json !== 'function') return false;
-      const data = (await res.json()) as Record<string, unknown> | null;
-      if (seq !== loadSeq || !data || typeof data !== 'object') return false;
-      if (data.layout === null) return setLayout(null);
-      const candidate = data.layout && typeof data.layout === 'object' ? data.layout : data;
-      return setLayout(candidate);
+      if (!res || !res.ok || typeof res.json !== 'function') return false;
+      const candidate = pickLayout(await res.json());
+      if (candidate === undefined) return false;
+      if (seq < appliedSeq) return false;
+      appliedSeq = seq;
+      const changed = setLayout(candidate);
+      resolveLayoutReady();
+      return changed;
     } catch {
       return false;
     } finally {
       if (timer) clearTimeout(timer);
+      // The first attempt settles layoutReady even when it failed: the map then renders without waiting further.
+      if (seq === 1) resolveLayoutReady();
     }
+  };
+
+  const whenLayoutReady = (maxWaitMs = 1500): Promise<void> => {
+    const ms = Number.isFinite(maxWaitMs) && maxWaitMs >= 0 ? maxWaitMs : 1500;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const cap = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ms);
+    });
+    return Promise.race([layoutReady, cap]).then(() => {
+      if (timer !== null) clearTimeout(timer);
+    });
+  };
+
+  // A layout pushed by the LAN server (SSE) also counts as ready.
+  const applyLayout = (raw: unknown): boolean => {
+    const changed = setLayout(raw);
+    if (raw === null || isValidLayout(raw)) resolveLayoutReady();
+    return changed;
   };
 
   return {
@@ -406,6 +465,7 @@ export function createMapRenderer(layoutUrl: string, externalMap?: ExternalClubM
     },
     onLayoutChange,
     loadRemoteLayout,
-    setLayout,
+    setLayout: applyLayout,
+    whenLayoutReady,
   };
 }
