@@ -8,6 +8,7 @@ import {
 } from './config';
 import { createI18n, esc } from './i18n';
 import { createMapRenderer, type MapLabels } from './mapRenderer';
+import { isSlideInWindow } from './slideWindow';
 
 (() => {
   'use strict';
@@ -286,8 +287,10 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
       slideTimer = null;
     }
 
+    const nowMs = Date.now();
     const slides = (Array.isArray(cfg.slides) ? cfg.slides : []).filter(
-      (s): s is TvSlidePayload => Boolean(s && s.enabled !== false && safeImgSrc(s.imageDataUrl)),
+      (s): s is TvSlidePayload =>
+        Boolean(s && s.enabled !== false && safeImgSrc(s.imageDataUrl) && isSlideInWindow(s, nowMs)),
     );
     const rawCards = Array.isArray(cfg.qrCards) ? cfg.qrCards : [];
     const cardsWithQr: Array<{ card: TvQrCardPayload; qrSrc: string }> = [];
@@ -390,8 +393,11 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
     }
   }
 
+  let lastCfg: TvConfigPayload | null = null;
+
   function applyTvConfig(cfg: TvConfigPayload): void {
     if (!cfg || typeof cfg !== 'object') return;
+    lastCfg = cfg;
     if (i18n.setLangFromConfig(cfg.lang)) {
       applyStaticLocaleTexts();
       updateClock();
@@ -407,8 +413,11 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
       lang: cfg.lang,
       dur: cfg.defaultSlideDurationSec,
       slides: (cfg.slides || []).map(
-        (s) => `${s.id}:${s.enabled}:${s.mode}:${s.title}:${s.subtitle}:${s.durationSec}:${refSig(s.imageDataUrl)}`,
+        (s) =>
+          `${s.id}:${s.enabled}:${s.mode}:${s.title}:${s.subtitle}:${s.durationSec}:${refSig(s.imageDataUrl)}:${s.startAt ?? ''}:${s.endAt ?? ''}`,
       ),
+      // which slides are inside their date window right now: a slide appears / disappears without a config change
+      inWindow: (cfg.slides || []).map((s) => (s && isSlideInWindow(s, Date.now()) ? 1 : 0)).join(''),
       cards: (cfg.qrCards || []).map(
         (c) =>
           `${c.id}:${c.enabled}:${c.scope || 'both'}:${c.label}:${c.sublabel}:${c.qrSource}:${c.qrText}:${c.bgType}:${c.bgColor}:${c.accentColor || ''}:${refSig(c.qrImageDataUrl)}:${refSig(c.bgImageDataUrl)}`,
@@ -556,7 +565,11 @@ import { createMapRenderer, type MapLabels } from './mapRenderer';
     setInterval(() => void pollTvConfig(), kioskCfg.configPollIntervalMs);
   }
 
-  setInterval(updateClock, 5000);
+  setInterval(() => {
+    updateClock();
+    // re-check slide date windows (applyTvConfig re-renders only when the set of visible slides changed)
+    if (lastCfg) applyTvConfig(lastCfg);
+  }, 5000);
 
   // Silent daily reload at 06:00 club time
   const bootMs = Date.now();

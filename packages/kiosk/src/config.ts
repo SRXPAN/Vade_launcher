@@ -70,6 +70,9 @@ export interface TvSlidePayload {
   title?: string;
   subtitle?: string;
   durationSec?: number;
+  /** Shown only from startAt until endAt (ISO; zone-less = Europe/Warsaw); no dates = always. */
+  startAt?: string | number | null;
+  endAt?: string | number | null;
 }
 
 export interface TvQrCardPayload {
