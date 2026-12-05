@@ -242,12 +242,7 @@ function start(): void {
     // Only site settings changes force a new request; other edits must not spend the daily budget.
     if (JSON.stringify(prev.site) !== JSON.stringify(saved.site)) {
       site.reconfigure();
-      if (!deriveTvConfigUrl(saved.site.url)) {
-        tvPublisher.cancelPending();
-        tvPublisher.resetRemote();
-      } else {
-        void tvPublisher.checkRemote();
-      }
+      tvPublisher.onSiteSettingsChanged(prev.site, saved.site);
     }
     if (prev.site.url !== saved.site.url || prev.site.token !== saved.site.token || prev.site.enabled !== saved.site.enabled) {
       mapPublisher.schedulePublish();

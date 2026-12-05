@@ -2047,6 +2047,90 @@ describe('TvPublisher error codes (review fix 04)', () => {
   });
 });
 
+describe('TvPublisher after website settings change (review fix 04)', () => {
+  function setup(autoPublish: boolean) {
+    vi.useFakeTimers();
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), autoPublish });
+    let site: SiteSettings = { ...TEST_SITE, token: 'TEST-old-token' };
+    const calls: Array<{ method: string; auth?: string }> = [];
+    let postStatus = 200;
+    const publisher = new TvPublisher({
+      getSiteSettings: () => site,
+      getHydratedConfig: () => store.getHydratedConfig(),
+      getLocalMeta: () => ({ updatedAt: store.getUpdatedAt(), autoPublish: store.isAutoPublish() }),
+      userAgent: 'VadeAdmin/test',
+      fetchImpl: async (_input, init) => {
+        const method = String(init?.method ?? 'GET');
+        calls.push({ method, auth: (init?.headers as Record<string, string> | undefined)?.Authorization });
+        if (method === 'POST') return new Response('nope', { status: postStatus });
+        return new Response(JSON.stringify({ updatedAt: store.getUpdatedAt() }), { status: 200 });
+      },
+    });
+    const change = (patch: Partial<SiteSettings>) => {
+      const prev = site;
+      site = { ...site, ...patch };
+      publisher.onSiteSettingsChanged(prev, site);
+    };
+    return {
+      publisher,
+      calls,
+      change,
+      setPostStatus: (s: number) => {
+        postStatus = s;
+      },
+    };
+  }
+
+  it('token change with autoPublish on: resets the retry counter and publishes with the new token', async () => {
+    const { publisher, calls, change, setPostStatus } = setup(true);
+    setPostStatus(401); // old token rejected -> retry series
+    publisher.schedulePublish();
+    await vi.advanceTimersByTimeAsync(3_000 + 30_000);
+    expect(publisher.status().retryAttempt).toBe(2);
+    calls.length = 0;
+
+    setPostStatus(200);
+    change({ token: 'TEST-new-token' });
+    expect(publisher.status().retryAttempt).toBe(0);
+    expect(publisher.status().pending).toBe(true);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(calls).toEqual([{ method: 'POST', auth: 'Bearer TEST-new-token' }]);
+    expect(publisher.status().lastResult?.ok).toBe(true);
+    expect(publisher.status().retryAttempt).toBe(0);
+    publisher.stop();
+  });
+
+  it('token change with autoPublish off only checks the site', async () => {
+    const { publisher, calls, change } = setup(false);
+    change({ token: 'TEST-new-token' });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls.map((c) => c.method)).toEqual(['GET']);
+    expect(publisher.status().remote.state).toBe('synced');
+    publisher.stop();
+  });
+
+  it('a non-credential site change only checks; clearing the URL cancels everything', async () => {
+    const { publisher, calls, change } = setup(true);
+    change({ heartbeatSec: 900 });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls.map((c) => c.method)).toEqual(['GET']);
+
+    change({ url: 'https://other.example.test/api/club-status' });
+    expect(publisher.status().remote.state).toBe('unknown');
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(calls.map((c) => c.method)).toEqual(['GET', 'POST']);
+
+    publisher.schedulePublish();
+    change({ url: '' });
+    expect(publisher.status().pending).toBe(false);
+    expect(publisher.status().remote.state).toBe('unknown');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls).toHaveLength(2);
+    publisher.stop();
+  });
+});
+
 describe('Backup integration for TV config & assets', () => {
   function makeBackupStore(dir: string, clubKey: string): BackupStoreLike & { tvStore: TvStore; tvReloads: number } {
     const admin = new AdminStore(dir);

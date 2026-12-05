@@ -240,6 +240,29 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
     }
   }
 
+  /**
+   * Reacts to saved website settings. Without a valid TV URL everything pending is cancelled.
+   * When the URL or token changed and auto-publish is on, the retry counter is reset and a
+   * publish is scheduled (the old site/token may never have received the config); otherwise
+   * the remote state is only re-checked.
+   */
+  onSiteSettingsChanged(prev: SiteSettings, next: SiteSettings): void {
+    if (this.stopped) return;
+    if (!deriveTvConfigUrl(next.url)) {
+      this.cancelPending();
+      this.resetRemote();
+      return;
+    }
+    const urlChanged = prev.url !== next.url;
+    const credsChanged = urlChanged || prev.token !== next.token;
+    if (urlChanged) this.resetRemote();
+    if (credsChanged && this.localMeta().autoPublish) {
+      this.schedulePublish(); // resets retryAttempt
+      return;
+    }
+    void this.checkRemote();
+  }
+
   /** Resets tracked remote status back to `unknown` (e.g. when the website URL is cleared). */
   resetRemote(): void {
     const localUpdatedAt = this.safeLocalUpdatedAt();
