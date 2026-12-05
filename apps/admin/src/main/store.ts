@@ -3,12 +3,14 @@ import path from 'node:path';
 import {
   BROWSER_IDS,
   DEFAULT_CLEAN_LAUNCHERS,
+  defaultMapLayout,
   defaultSettings,
   isValidIPv4,
   LAUNCHER_IDS,
   normalizeMac,
   parseCidr,
   parseHHMM,
+  sanitizeMapLayout,
   SEED_PCS,
   validatePc,
   type AppSettings,
@@ -16,13 +18,13 @@ import {
   type HealthThresholds,
   type JobHistoryEntry,
   type JobState,
+  type MapLayout,
   type PcRecord,
   type PcServiceNote,
   type ThemeMode,
 } from '@vade/protocol';
 import { hashPin, newClubKey, verifyPin } from '@vade/protocol/auth';
 import type { PcServiceNoteInput } from '../shared/api';
-import { defaultMapLayout, sanitizeMapLayout, type MapLayout } from '../shared/mapLayout';
 import { HistoryStore } from './history';
 
 function readJson<T>(file: string): T | null {

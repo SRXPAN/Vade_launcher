@@ -1,8 +1,7 @@
 /** Modals used by the club map editor (pick existing PC, reserve slot, label, zone box). */
 import { Monitor, Search, Square, SquareDashed, Type } from 'lucide-react';
 import { useState } from 'react';
-import type { PcRecord } from '@vade/protocol';
-import { MAP_LIMITS, ZONE_COLORS } from '../../shared/mapLayout';
+import { MAP_LIMITS, ZONE_COLORS, type PcRecord } from '@vade/protocol';
 import { Modal } from '../ui';
 
 /* ------------------------------------------------------------------ */

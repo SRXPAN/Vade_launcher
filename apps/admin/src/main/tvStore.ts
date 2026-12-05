@@ -224,6 +224,7 @@ export class TvStore {
         ...(c.qrText ? { qrText: c.qrText } : {}),
         bgType: c.bgType,
         bgColor: c.bgColor,
+        ...(c.scope ? { scope: c.scope } : {}),
       };
       if (c.qrImageDataUrl) {
         const mapped = transform(c.qrImageDataUrl.trim());

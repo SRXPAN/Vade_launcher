@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  defaultMapLayout,
   defaultSettings,
   defaultTvConfig,
   type PcRecord,
@@ -17,7 +18,6 @@ import { TvPublisher } from '../src/main/tvPublisher';
 import { TvServer } from '../src/main/tvServer';
 import { TvStore } from '../src/main/tvStore';
 import { writeZipFile } from '../src/main/zip';
-import { defaultMapLayout } from '../src/shared/mapLayout';
 
 const PNG_1X1_B64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -206,6 +206,90 @@ describe('TvStore', () => {
     const recovered = store2.reloadFromDisk();
     expect(recovered.slides[0].imageDataUrl).toBe(PNG_DATA_URL);
   });
+
+  it('preserves QR card scope across save/disk/reload/hydrate/localServed and auto-migrates legacy WIFI: cards to lan', () => {
+    const store = new TvStore(tmp);
+    const saved = store.save({
+      ...defaultTvConfig(),
+      qrCards: [
+        {
+          id: 'q-lan',
+          enabled: true,
+          label: 'LAN Info',
+          qrSource: 'generate',
+          qrText: 'http://192.168.1.10',
+          bgType: 'color',
+          bgColor: '#161b26',
+          scope: 'lan',
+        },
+        {
+          id: 'q-pub',
+          enabled: true,
+          label: 'Site Only',
+          qrSource: 'generate',
+          qrText: 'https://vade.club',
+          bgType: 'color',
+          bgColor: '#161b26',
+          scope: 'public',
+        },
+        {
+          id: 'q-both',
+          enabled: true,
+          label: 'Everywhere',
+          qrSource: 'generate',
+          qrText: 'https://t.me/vade',
+          bgType: 'color',
+          bgColor: '#161b26',
+          scope: 'both',
+        },
+      ],
+    });
+
+    expect(saved.qrCards.map((c) => c.scope)).toEqual(['lan', 'public', 'both']);
+    const diskJson = JSON.parse(fs.readFileSync(store.configFile, 'utf8')) as TvDisplayConfig;
+    expect(diskJson.qrCards.map((c) => c.scope)).toEqual(['lan', 'public', 'both']);
+    expect(store.getLocalServedConfig().qrCards.map((c) => c.scope)).toEqual(['lan', 'public', 'both']);
+
+    const reloaded = new TvStore(tmp).getHydratedConfig();
+    expect(reloaded.qrCards.map((c) => c.scope)).toEqual(['lan', 'public', 'both']);
+
+    // Legacy tv-config.json containing a WIFI: card without `scope` auto-migrates to 'lan'
+    fs.writeFileSync(
+      store.configFile,
+      JSON.stringify({
+        updatedAt: 1700000001,
+        lang: 'pl',
+        defaultSlideDurationSec: 8,
+        localServerEnabled: true,
+        localServerPort: 7425,
+        slides: [],
+        qrCards: [
+          {
+            id: 'legacy-wifi',
+            enabled: true,
+            label: 'WI-FI',
+            qrSource: 'generate',
+            qrText: 'WIFI:T:WPA;S:VADE_5G;P:LegacyPass;;',
+            bgType: 'color',
+            bgColor: '#161b26',
+          },
+          {
+            id: 'legacy-ig',
+            enabled: true,
+            label: 'Instagram',
+            qrSource: 'generate',
+            qrText: 'https://instagram.com/vade',
+            bgType: 'color',
+            bgColor: '#161b26',
+          },
+        ],
+      }),
+    );
+
+    const legacyStore = new TvStore(tmp);
+    expect(legacyStore.getHydratedConfig().qrCards.map((c) => c.scope)).toEqual(['lan', 'both']);
+    expect(legacyStore.getLocalServedConfig().qrCards.map((c) => c.scope)).toEqual(['lan', 'both']);
+  });
 });
 
 describe('TvServer', () => {
@@ -269,6 +353,7 @@ describe('TvServer', () => {
         expect(res.headers.get('content-type')).toContain('text/html');
         const html = await res.text();
         expect(html).toContain("EventSource('/api/events')");
+        expect(html).toContain("!== 'public'");
       }
 
       // /api/status
@@ -460,6 +545,90 @@ describe('TvPublisher', () => {
     expect(noUrlRes.ok).toBe(false);
     expect(noUrlRes.error).toBeTruthy();
   });
+
+  it('strips lan-only cards, WIFI: payloads, and localServer fields when publishing to website', async () => {
+    const store = new TvStore(tmp);
+    store.save({
+      ...defaultTvConfig(),
+      lang: 'ua',
+      localServerEnabled: true,
+      localServerPort: 7425,
+      slides: [{ id: 's1', enabled: true, imageDataUrl: PNG_DATA_URL, mode: 'image_only' }],
+      qrCards: [
+        {
+          id: 'lan-card',
+          enabled: true,
+          label: 'LAN Door',
+          qrSource: 'generate',
+          qrText: 'DOOR-4321',
+          bgType: 'color',
+          bgColor: '#161b26',
+          scope: 'lan',
+        },
+        {
+          id: 'wifi-card',
+          enabled: true,
+          label: 'Wi-Fi',
+          qrSource: 'generate',
+          qrText: 'WIFI:T:WPA;S:VADE_HALL;P:TopSecretWifiPwd;;',
+          bgType: 'color',
+          bgColor: '#161b26',
+          scope: 'public',
+        },
+        {
+          id: 'pub-card',
+          enabled: true,
+          label: 'Book Online',
+          qrSource: 'generate',
+          qrText: 'https://vade.club/book',
+          bgType: 'color',
+          bgColor: '#161b26',
+          scope: 'public',
+        },
+        {
+          id: 'both-card',
+          enabled: true,
+          label: 'Telegram',
+          qrSource: 'generate',
+          qrText: 'https://t.me/vadeclub',
+          bgType: 'color',
+          bgColor: '#161b26',
+          scope: 'both',
+        },
+      ],
+    });
+
+    const bodies: string[] = [];
+    const publisher = new TvPublisher({
+      getSiteSettings: () => ({
+        enabled: true,
+        url: 'https://club.vade.gg/api/club-status',
+        token: 'tok',
+        heartbeatSec: 600,
+        debounceSec: 2,
+        dailyLimit: 900,
+      }),
+      getHydratedConfig: () => store.getHydratedConfig(),
+      userAgent: 'VadeAdmin/0.6.0',
+      fetchImpl: async (_input, init) => {
+        bodies.push(String(init?.body ?? ''));
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    });
+
+    const res = await publisher.publish();
+    expect(res.ok).toBe(true);
+    expect(bodies).toHaveLength(1);
+    const rawBody = bodies[0];
+    expect(rawBody).not.toContain('WIFI:');
+    expect(rawBody).not.toContain('TopSecretWifiPwd');
+    expect(rawBody).not.toContain('localServerPort');
+    expect(rawBody).not.toContain('localServerEnabled');
+    expect(rawBody).not.toContain('DOOR-4321');
+
+    const parsed = JSON.parse(rawBody) as { qrCards: Array<{ id: string }> };
+    expect(parsed.qrCards.map((c) => c.id)).toEqual(['pub-card', 'both-card']);
+  });
 });
 
 describe('Backup integration for TV config & assets', () => {
@@ -553,5 +722,50 @@ describe('Backup integration for TV config & assets', () => {
 
     await expect(validateAndImportBackupZip(badZipPath, dst)).rejects.toThrow(/TV/i);
     expect(dst.tvStore.getHydratedConfig().lang).toBe('en');
+  });
+
+  it('keeps QR card scope (lan / public) through backup export and import', async () => {
+    const src = makeBackupStore(path.join(tmp, 'src'), 'source-club-key-0123456789abcdef');
+    src.tvStore.save({
+      ...defaultTvConfig(),
+      qrCards: [
+        {
+          id: 'hall-wifi',
+          enabled: true,
+          label: 'Guests',
+          qrSource: 'upload',
+          qrImageDataUrl: PNG_DATA_URL,
+          bgType: 'color',
+          bgColor: '#161b26',
+          scope: 'lan',
+        },
+        {
+          id: 'site-promo',
+          enabled: true,
+          label: 'Book online',
+          qrSource: 'generate',
+          qrText: 'https://vade.club/book',
+          bgType: 'color',
+          bgColor: '#161b26',
+          scope: 'public',
+        },
+      ],
+    });
+
+    const zipPath = path.join(tmp, 'tv-scope-backup.zip');
+    await writeBackupZip(zipPath, src, '0.6.0');
+
+    const dst = makeBackupStore(path.join(tmp, 'dst'), 'target-club-key-0123456789abcdef');
+    await validateAndImportBackupZip(zipPath, dst);
+    expect(dst.tvReloads).toBe(1);
+
+    const expected = [
+      ['hall-wifi', 'lan'],
+      ['site-promo', 'public'],
+    ];
+    const diskJson = JSON.parse(fs.readFileSync(dst.tvStore.configFile, 'utf8')) as TvDisplayConfig;
+    expect(diskJson.qrCards.map((c) => [c.id, c.scope])).toEqual(expected);
+    expect(dst.tvStore.getHydratedConfig().qrCards.map((c) => [c.id, c.scope])).toEqual(expected);
+    expect(new TvStore(path.join(tmp, 'dst')).getHydratedConfig().qrCards.map((c) => [c.id, c.scope])).toEqual(expected);
   });
 });

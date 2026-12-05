@@ -36,14 +36,17 @@ import {
   formatClockDrift,
   formatGb,
   isClockDrifted,
+  LANDMARK_TITLES,
   STEP_TITLES,
   type AppSettings,
+  type MapLabel,
+  type MapLandmark,
+  type MapZoneBox,
   type PcRecord,
   type PcRuntime,
   type RestartLauncherApp,
 } from '@vade/protocol';
 import type { PcAction } from '../../shared/api';
-import { LANDMARK_TITLES, type MapLabel, type MapLandmark, type MapZoneBox } from '../../shared/mapLayout';
 import { fmtAgo, fmtDateTime, fmtTime, occupancyText, RESULT_LABEL, scheduleLabel } from '../format';
 import { useI18n } from '../i18n';
 import { StatusBadge } from '../ui';

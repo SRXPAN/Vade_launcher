@@ -1,6 +1,5 @@
 /**
- * Club floor map shown on the "Комп'ютери" tab (admin only, never sent to agents).
- * Stored in %APPDATA%\Vade Launcher\data\map_layout.json.
+ * Club floor map shared across the admin dashboard, local TV server, and public website.
  *
  * Coordinates are in grid units, origin top-left:
  *  - PC slots occupy one cell: x = column, y = row (integers);
@@ -8,6 +7,8 @@
  *  - landmarks and labels are centre points, snapped to half a cell.
  * A slot is keyed by the table number, so a slot without a PC in pcs.json is drawn as an inactive place.
  */
+import { deriveSiteEndpointUrl } from './siteUrl';
+import { isWifiQrText, looksLikeWifiLabel } from './tv';
 
 export type LandmarkKind =
   | 'entrance'
@@ -109,12 +110,16 @@ export const ZONE_COLORS = [
   { label: 'Сірий', value: '#64748b' },
 ] as const;
 
+/**
+ * Local editor / storage limits. Never make these stricter than a released version:
+ * saved map_layout.json files and backups are clamped to them on load, so a tighter limit drops PCs and walls.
+ */
 export const MAP_LIMITS = {
   minCols: 6,
   maxCols: 80,
   minRows: 4,
-  maxRows: 60,
-  maxPcs: 400,
+  maxRows: 64,
+  maxPcs: 500,
   maxWalls: 2000,
   maxLandmarks: 200,
   maxLabels: 200,
@@ -122,6 +127,16 @@ export const MAP_LIMITS = {
   maxLabelLength: 40,
   maxZoneNameLength: 40,
 } as const;
+
+/** Limits of the public website map (/api/map-layout); used only when publishing. Keep in sync with the club website. */
+export const PUBLIC_MAP_LIMITS = {
+  maxCols: 64,
+  maxRows: 64,
+  maxPcs: 500,
+} as const;
+
+/** The website shows live status for at most this many PCs. */
+export const PUBLIC_MAP_STATUS_CAP = 100;
 
 /* ------------------------------------------------------------------ */
 /* Seed: the real club hall                                            */
@@ -207,7 +222,13 @@ const half = (v: number) => Math.round(v * 2) / 2;
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 
 /** Smallest grid that still contains every element (the editor never shrinks below it). */
-export function minGridSize(l: Pick<MapLayout, 'pcs' | 'walls' | 'landmarks' | 'labels'> & { zones?: MapZoneBox[] }): { cols: number; rows: number } {
+export function minGridSize(l: {
+  pcs: readonly MapPcSlot[];
+  walls: readonly MapWall[];
+  landmarks: readonly (MapLandmark | PublicMapLandmark)[];
+  labels: readonly (MapLabel | PublicMapLabel)[];
+  zones?: readonly (MapZoneBox | PublicMapZoneBox)[];
+}): { cols: number; rows: number } {
   let cols: number = MAP_LIMITS.minCols;
   let rows: number = MAP_LIMITS.minRows;
   for (const p of l.pcs) {
@@ -307,7 +328,7 @@ export function sanitizeMapLayout(input: unknown): MapLayout {
     const y = num(t.y);
     if (!text || x == null || y == null) continue;
     const label: MapLabel = { id: cleanId(t.id, labelIds, 'label'), text, x: half(clamp(x, 0, cols)), y: half(clamp(y, 0, rows)) };
-    if (typeof t.zone === 'string' && t.zone.trim()) label.zone = t.zone.trim().slice(0, 40);
+    if (typeof t.zone === 'string' && t.zone.trim()) label.zone = t.zone.trim().slice(0, MAP_LIMITS.maxZoneNameLength);
     labels.push(label);
     if (labels.length >= MAP_LIMITS.maxLabels) break;
   }
@@ -331,4 +352,97 @@ export function sanitizeMapLayout(input: unknown): MapLayout {
   }
 
   return { version: 1, cols, rows, pcs, walls, landmarks, labels, zones };
+}
+
+/* ------------------------------------------------------------------ */
+/* Public website map                                                  */
+/* ------------------------------------------------------------------ */
+
+export type PublicMapLandmark = Omit<MapLandmark, 'id'>;
+export type PublicMapLabel = Omit<MapLabel, 'id'>;
+export type PublicMapZoneBox = Omit<MapZoneBox, 'id'>;
+
+/** The map as the public website sees it: geometry and table numbers only, no element ids. */
+export interface PublicMapLayout {
+  version: 1;
+  cols: number;
+  rows: number;
+  pcs: MapPcSlot[];
+  walls: MapWall[];
+  landmarks: PublicMapLandmark[];
+  labels: PublicMapLabel[];
+  zones: PublicMapZoneBox[];
+}
+
+export type PublicMapErrorCode = 'map_too_large';
+export type PublicMapResult = { ok: true; layout: PublicMapLayout } | { ok: false; code: PublicMapErrorCode };
+
+/** Control, zero-width and bidi characters removed from public map texts. Keep in sync with the club website. */
+const PUBLIC_TEXT_STRIP_RE = /[\u0000-\u001f\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+const PUBLIC_TEXT_MAX = 40;
+const PUBLIC_PC_ID_MAX = 99_999;
+
+/** Strips control / zero-width / bidi characters, trims and caps a public map text at 40 characters. */
+export function cleanPublicMapText(v: unknown): string {
+  return typeof v === 'string' ? v.replace(PUBLIC_TEXT_STRIP_RE, '').trim().slice(0, PUBLIC_TEXT_MAX) : '';
+}
+
+const looksLikeWifi = (...texts: unknown[]): boolean => texts.some((t) => looksLikeWifiLabel(t) || isWifiQrText(t));
+
+/**
+ * Builds the public map for the club website. Rules (the website applies the same ones):
+ *  - pcs keep only { id, x, y }; ids outside 1..99999 are dropped;
+ *  - walls / landmarks / labels / zones carry no `id`; 'server' landmarks are dropped;
+ *  - texts lose control / zero-width / bidi characters, are trimmed and capped at 40 characters;
+ *    a label that mentions Wi-Fi or a password is dropped, such a zone keeps its box with an empty name;
+ *  - colours are #rrggbb only.
+ * A grid larger than PUBLIC_MAP_LIMITS is shrunk when the content fits into it; otherwise the result is
+ * `{ ok: false, code: 'map_too_large' }` and nothing should be published (content is never clamped away).
+ */
+export function toPublicMapLayout(input: unknown): PublicMapResult {
+  const src = sanitizeMapLayout(input);
+
+  const pcs: MapPcSlot[] = src.pcs
+    .filter((p) => Number.isInteger(p.id) && p.id >= 1 && p.id <= PUBLIC_PC_ID_MAX)
+    .map(({ id, x, y }) => ({ id, x, y }));
+  const walls: MapWall[] = src.walls.map(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2 }));
+  const landmarks: PublicMapLandmark[] = src.landmarks
+    .filter((m) => m.kind !== 'server')
+    .map(({ kind, x, y, rot }) => ({ kind, x, y, rot }));
+
+  const labels: PublicMapLabel[] = [];
+  for (const l of src.labels) {
+    const text = cleanPublicMapText(l.text);
+    const zone = cleanPublicMapText(l.zone);
+    if (!text || looksLikeWifi(l.text, text, l.zone, zone)) continue;
+    labels.push(zone ? { text, x: l.x, y: l.y, zone } : { text, x: l.x, y: l.y });
+  }
+
+  const zones: PublicMapZoneBox[] = src.zones.map((z) => {
+    const name = cleanPublicMapText(z.name);
+    return {
+      name: looksLikeWifi(z.name, name) ? '' : name,
+      x: z.x,
+      y: z.y,
+      w: z.w,
+      h: z.h,
+      color: HEX_COLOR.test(z.color) ? z.color.toLowerCase() : ZONE_COLORS[0].value,
+    };
+  });
+
+  let { cols, rows } = src;
+  if (cols > PUBLIC_MAP_LIMITS.maxCols || rows > PUBLIC_MAP_LIMITS.maxRows) {
+    const need = minGridSize({ pcs, walls, landmarks, labels, zones });
+    if (need.cols > PUBLIC_MAP_LIMITS.maxCols || need.rows > PUBLIC_MAP_LIMITS.maxRows) return { ok: false, code: 'map_too_large' };
+    cols = Math.min(cols, PUBLIC_MAP_LIMITS.maxCols);
+    rows = Math.min(rows, PUBLIC_MAP_LIMITS.maxRows);
+  }
+  if (pcs.length > PUBLIC_MAP_LIMITS.maxPcs) return { ok: false, code: 'map_too_large' };
+
+  return { ok: true, layout: { version: 1, cols, rows, pcs, walls, landmarks, labels, zones } };
+}
+
+/** Derives the club website map layout endpoint (/api/map-layout) from the configured site webhook URL. */
+export function deriveMapLayoutUrl(siteStatusUrl: string): string | null {
+  return deriveSiteEndpointUrl(siteStatusUrl, '/api/map-layout');
 }

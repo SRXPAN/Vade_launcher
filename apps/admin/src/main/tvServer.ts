@@ -4,12 +4,12 @@ import http from 'node:http';
 import {
   publicPcStatus,
   qrToSvg,
+  type MapLayout,
   type PcRecord,
   type PcRuntime,
   type TvDisplayConfig,
 } from '@vade/protocol';
 import type { TvServerStatus } from '../shared/api';
-import type { MapLayout } from '../shared/mapLayout';
 
 export interface TvServerDeps {
   getConfig: () => TvDisplayConfig;
@@ -1202,7 +1202,7 @@ function renderKioskHtml(): string {
         stopSlideTimers();
         const cfg = state.config;
         const slides = cfg && Array.isArray(cfg.slides) ? cfg.slides.filter((s) => s.enabled !== false && (safeImgSrc(s.imageDataUrl) || s.mode === 'with_text')) : [];
-        const cards = cfg && Array.isArray(cfg.qrCards) ? cfg.qrCards.filter((c) => c.enabled !== false).slice(0, 4) : [];
+        const cards = cfg && Array.isArray(cfg.qrCards) ? cfg.qrCards.filter((c) => c.enabled !== false && (c.scope || 'both') !== 'public').slice(0, 4) : [];
 
         if (slides.length === 0 && cards.length === 0) {
           el.root.classList.add('no-right');

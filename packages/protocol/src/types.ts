@@ -305,6 +305,7 @@ export type AuditAction =
   | 'settings.regen_key'
   | 'settings.pin_change'
   | 'map.save'
+  | 'map.publish'
   | 'backup.export'
   | 'backup.import'
   | 'shift.open'
@@ -714,6 +715,7 @@ export type TvLang = 'pl' | 'ua' | 'en';
 export type TvSlideMode = 'image_only' | 'with_text';
 export type TvQrSource = 'upload' | 'generate';
 export type TvQrBgType = 'color' | 'image';
+export type TvQrScope = 'lan' | 'public' | 'both';
 
 export interface TvSlide {
   id: string;
@@ -736,6 +738,7 @@ export interface TvQrCard {
   bgType: TvQrBgType;
   bgColor: string;
   bgImageDataUrl?: string;
+  scope?: TvQrScope;
 }
 
 export interface TvDisplayConfig {
@@ -747,3 +750,5 @@ export interface TvDisplayConfig {
   slides: TvSlide[];
   qrCards: TvQrCard[];
 }
+
+export type PublicTvDisplayConfig = Omit<TvDisplayConfig, 'localServerEnabled' | 'localServerPort'>;

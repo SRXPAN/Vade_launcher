@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { BrowserWindow, ipcMain, Menu, nativeTheme, shell, Tray } from 'electron';
-import type { AppSettings, AuditAction, DiagNotifyArgs, PcRecord, RestartLauncherApp, ThemeMode, TvDisplayConfig } from '@vade/protocol';
+import { sanitizeMapLayout, type AppSettings, type AuditAction, type DiagNotifyArgs, type PcRecord, type RestartLauncherApp, type ThemeMode, type TvDisplayConfig } from '@vade/protocol';
 import { app, dialog } from 'electron';
 import { requiresOwnerForAction, RoleController } from '../shared/access';
 import {
@@ -15,7 +15,6 @@ import {
   type QueueStartRequest,
   type SteamLoginRequest,
 } from '../shared/api';
-import { sanitizeMapLayout } from '../shared/mapLayout';
 import { agentPackageAvailable, agentPackageDir, exportAgentPackage, exportAgentZip } from './agentPackage';
 import { AgentUpdater, fileSource, readBundledSource, sha256OfFile } from './agentUpdater';
 import { AuditStore } from './audit';
@@ -27,6 +26,7 @@ import { AgentHub } from './hub';
 import { appIcon } from './icon';
 import { MaintenanceQueue } from './maintenanceQueue';
 import { localIpv4, scanNetwork } from './scanner';
+import { MapPublisher, mapPublishAuditDetails } from './mapPublisher';
 import { WolScheduler } from './scheduler';
 import { SitePublisher } from './sitePublisher';
 import { AdminStore } from './store';
@@ -181,6 +181,14 @@ function start(): void {
     getHydratedConfig: () => tvStore.getHydratedConfig(),
     userAgent: `VadeLauncher/${app.getVersion()}`,
   });
+  const mapPublisher = new MapPublisher({
+    getSiteSettings: () => store.settings.site,
+    getMapLayout: () => store.mapLayout,
+    stateFile: path.join(store.dir, 'map-publish.json'),
+    userAgent: `VadeLauncher/${app.getVersion()}`,
+    // every attempt (auto and manual, success and failure) lands in the audit log
+    onAttempt: (r) => recordAudit('map.publish', [], mapPublishAuditDetails(r)),
+  });
   const icon = appIcon(32);
 
   hub.on('runtimes', (r) => {
@@ -196,6 +204,7 @@ function start(): void {
   site.on('status', (s) => win?.webContents.send(IPC.siteUpdate, s));
   tvServer.on('status', (s) => win?.webContents.send(IPC.tvServerUpdate, s));
   tvPublisher.on('status', (s) => win?.webContents.send(IPC.tvPublishUpdate, s));
+  mapPublisher.on('status', (st) => win?.webContents.send(IPC.mapPublishUpdate, st));
   queue.on('status', (s) => win?.webContents.send(IPC.queueUpdate, s));
   updater.on('status', (s) => win?.webContents.send(IPC.agentUpdateUpdate, s));
   deploy.on('status', (s) => win?.webContents.send(IPC.deployUpdate, s));
@@ -220,6 +229,9 @@ function start(): void {
     discovery.reconfigure();
     // Only site settings changes force a new request; other edits must not spend the daily budget.
     if (JSON.stringify(prev.site) !== JSON.stringify(saved.site)) site.reconfigure();
+    if (prev.site.url !== saved.site.url || prev.site.token !== saved.site.token || prev.site.enabled !== saved.site.enabled) {
+      mapPublisher.schedulePublish();
+    }
     if (JSON.stringify(prev.backup) !== JSON.stringify(saved.backup)) autoBackup.reconfigure();
     if (prev.security.ownerSessionMin !== saved.security.ownerSessionMin) role.syncPinConfig();
     recordAudit('settings.save');
@@ -308,8 +320,15 @@ function start(): void {
     const saved = store.saveMapLayout(layout);
     tvServer.notifyLayout();
     recordAudit('map.save');
+    mapPublisher.schedulePublish();
     return saved;
   });
+  ipcMain.handle(IPC.mapPublish, () => {
+    role.requireOwner('map.edit');
+    // audited by mapPublisher.onAttempt
+    return mapPublisher.publish();
+  });
+  ipcMain.handle(IPC.mapPublishStatus, () => mapPublisher.status());
   ipcMain.handle(IPC.mapExport, async (_e, layout: unknown) => {
     if (!win) return { ok: false };
     try {
@@ -523,6 +542,7 @@ function start(): void {
         nativeTheme.themeSource = store.settings.ui.theme;
         tvServer.notifyStatus();
         tvServer.notifyLayout();
+        mapPublisher.schedulePublish();
         win?.webContents.send(IPC.pcsChanged, store.pcs);
         recordAudit('backup.import', [], r.path);
         return { ...r, settings: store.settings, pcs: store.pcs };
@@ -713,6 +733,7 @@ function start(): void {
     discovery.stop();
     wol.stop();
     site.stop();
+    mapPublisher.stop();
     void tvServer.stop();
     autoBackup.stop();
     role.stop();

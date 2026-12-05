@@ -17,6 +17,7 @@ import type {
   JobHistoryEntry,
   JobMode,
   LogLine,
+  MapLayout,
   PcRecord,
   PcRuntime,
   RestartLauncherApp,
@@ -24,7 +25,6 @@ import type {
   ThemeMode,
   TvDisplayConfig,
 } from '@vade/protocol';
-import type { MapLayout } from './mapLayout';
 
 export type PcAction =
   | 'wake'
@@ -301,6 +301,34 @@ export interface TvPublishStatus {
   lastResult: TvPublishResult | null;
 }
 
+/** Map publish failure codes; the renderer translates them (map.publishErr.*). */
+export type MapPublishErrorCode = 'no_url' | 'map_too_large' | 'payload_too_large' | 'timeout' | 'network' | `http_${number}`;
+/** Non-blocking notes about a successful publish. */
+export type MapPublishWarning = 'site_status_cap';
+export type MapPublishTrigger = 'auto' | 'manual';
+
+export interface MapPublishResult {
+  ok: boolean;
+  trigger: MapPublishTrigger;
+  url?: string;
+  /** HTTP status when the site answered */
+  status?: number;
+  code?: MapPublishErrorCode;
+  warnings?: MapPublishWarning[];
+  ms: number;
+  bytes?: number;
+  /** Number of PCs in the published map */
+  pcs?: number;
+}
+
+export interface MapPublishStatus {
+  lastPublishAt: string | null;
+  lastResult: MapPublishResult | null;
+  pending: boolean;
+  /** When the next automatic retry runs (ISO), null when none is scheduled */
+  retryAt: string | null;
+}
+
 export interface VadeApi {
   getAppInfo(): Promise<AppInfo>;
   getSettings(): Promise<AppSettings>;
@@ -327,6 +355,9 @@ export interface VadeApi {
   saveMapLayout(layout: MapLayout): Promise<MapLayout>;
   exportMapLayout(layout: MapLayout): Promise<{ ok: boolean; path?: string; error?: string }>;
   importMapLayout(): Promise<{ ok: boolean; layout?: MapLayout; error?: string }>;
+  publishMapLayout(): Promise<MapPublishResult>;
+  getMapPublishStatus(): Promise<MapPublishStatus>;
+  onMapPublishStatus(cb: (s: MapPublishStatus) => void): () => void;
   getRuntimes(): Promise<PcRuntime[]>;
   runAction(action: PcAction, pcIds: number[], opts?: ActionOptions): Promise<ActionResult[]>;
   getLogs(pcId: number): Promise<UiLogLine[]>;
@@ -413,6 +444,8 @@ export const IPC = {
   mapSave: 'map:save',
   mapExport: 'map:export',
   mapImport: 'map:import',
+  mapPublish: 'map:publish',
+  mapPublishStatus: 'map:publish-status',
   runtimesGet: 'rt:get',
   actionRun: 'action:run',
   logsGet: 'logs:get',
@@ -477,4 +510,5 @@ export const IPC = {
   auditUpdate: 'audit:update',
   tvServerUpdate: 'tv:server-update',
   tvPublishUpdate: 'tv:publish-update',
+  mapPublishUpdate: 'map:publish-update',
 } as const;

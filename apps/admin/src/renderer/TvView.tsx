@@ -25,6 +25,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   deriveTvConfigUrl,
+  isWifiQrText,
   qrToSvgDataUrl,
   TV_LIMITS,
   type AppSettings,
@@ -32,6 +33,7 @@ import {
   type TvLang,
   type TvQrBgType,
   type TvQrCard,
+  type TvQrScope,
   type TvQrSource,
   type TvSlide,
   type TvSlideMode,
@@ -285,7 +287,7 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
   }, [draft, saved]);
 
   const enabledSlides = useMemo(() => (draft ? draft.slides.filter((s) => s.enabled && s.imageDataUrl) : []), [draft]);
-  const enabledCards = useMemo(() => (draft ? draft.qrCards.filter((c) => c.enabled) : []), [draft]);
+  const enabledCards = useMemo(() => (draft ? draft.qrCards.filter((c) => c.enabled && (c.scope ?? 'both') !== 'public') : []), [draft]);
 
   useEffect(() => {
     if (enabledSlides.length === 0) {
@@ -474,6 +476,7 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
         qrText: '',
         bgType: 'color',
         bgColor: '#161b26',
+        scope: 'both',
       });
     });
   };
@@ -1524,7 +1527,10 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
                             onChange={(e) =>
                               mutateDraft((d) => {
                                 const item = d.qrCards.find((x) => x.id === card.id);
-                                if (item) item.qrText = e.target.value;
+                                if (!item) return;
+                                item.qrText = e.target.value;
+                                // Wi-Fi payloads carry the password: keep such cards in the hall only.
+                                if (item.qrSource === 'generate' && isWifiQrText(item.qrText)) item.scope = 'lan';
                               })
                             }
                           />
@@ -1592,6 +1598,7 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
                                       if (!item) return;
                                       item.qrSource = 'generate';
                                       item.qrText = payload;
+                                      item.scope = 'lan';
                                     });
                                     patchWifiDraft(card.id, { open: false });
                                   }}
@@ -1628,6 +1635,34 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
                           </div>
                         </div>
                       )}
+
+                      <div className="field full">
+                        <label>{tr('tv.qrScope')}</label>
+                        <div>
+                          <Segmented<TvQrScope>
+                            value={card.scope ?? 'both'}
+                            options={[
+                              { value: 'lan', label: tr('tv.qrScopeLan') },
+                              { value: 'public', label: tr('tv.qrScopePublic') },
+                              { value: 'both', label: tr('tv.qrScopeBoth') },
+                            ]}
+                            onChange={(scope) =>
+                              mutateDraft((d) => {
+                                const item = d.qrCards.find((x) => x.id === card.id);
+                                if (item) item.scope = scope;
+                              })
+                            }
+                          />
+                        </div>
+                        {isWifiQrText(card.qrText) && (card.scope ?? 'both') !== 'lan' && (
+                          <span className="hint" style={{ color: 'var(--warn)' }}>
+                            {tr('tv.wifiLanOnlyNote')}
+                          </span>
+                        )}
+                        {card.qrSource === 'upload' && (card.scope ?? 'both') !== 'lan' && (
+                          <span className="hint">{tr('tv.qrUploadScopeHint')}</span>
+                        )}
+                      </div>
 
                       <div className="field full">
                         <label>{tr('tv.qrBgType')}</label>

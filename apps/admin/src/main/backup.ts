@@ -4,9 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { dialog, shell, type BrowserWindow } from 'electron';
-import { defaultTvConfig, sanitizeTvConfig, type AppSettings, type PcRecord } from '@vade/protocol';
+import { defaultTvConfig, sanitizeMapLayout, sanitizeTvConfig, type AppSettings, type MapLayout, type PcRecord } from '@vade/protocol';
 import type { BackupStatus } from '../shared/api';
-import { sanitizeMapLayout, type MapLayout } from '../shared/mapLayout';
 import { preprocessTvRefsForSanitize } from './tvStore';
 import { readZipFile, writeZipFile, type ZipEntry } from './zip';
 

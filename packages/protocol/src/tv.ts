@@ -1,9 +1,42 @@
 import { TV_LIMITS } from './defaults';
-import type { TvDisplayConfig, TvLang, TvQrBgType, TvQrCard, TvQrSource, TvSlide, TvSlideMode } from './types';
+import { deriveSiteEndpointUrl } from './siteUrl';
+import type { PublicTvDisplayConfig, TvDisplayConfig, TvLang, TvQrBgType, TvQrCard, TvQrScope, TvQrSource, TvSlide, TvSlideMode } from './types';
 
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:webp|jpeg|jpg|png|svg\+xml);base64,[A-Za-z0-9+/=]+$/i;
 const SAFE_LOCAL_ASSET_RE = /^\/tv-assets\/[a-f0-9]{16}\.(?:webp|jpg|jpeg|png|svg)$/i;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const INVISIBLE_FORMAT_RE = /[\u0000-\u001f\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+const INVISIBLE_OR_SPACE_RE = /[\s\u0000-\u0020\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+
+const WIFI_LABEL_RE = /wi-?fi|wlan|has[lł]o|пароль|password/i;
+
+/**
+ * Checks whether a text contains a Wi-Fi credentials payload: `WIFI:` anywhere in it, case-insensitive,
+ * ignoring whitespace and invisible/format characters. Keep in sync with the club website (functions/api/tv-config.js).
+ */
+export function isWifiQrText(v: unknown): boolean {
+  return typeof v === 'string' && /WIFI:/i.test(v.replace(INVISIBLE_OR_SPACE_RE, ''));
+}
+
+/**
+ * Heuristic for QR cards without a valid explicit scope (e.g. a Wi-Fi QR uploaded as an image):
+ * true if any text mentions Wi-Fi, WLAN or a password.
+ */
+export function looksLikeWifiLabel(...texts: unknown[]): boolean {
+  return texts.some((t) => typeof t === 'string' && WIFI_LABEL_RE.test(t.replace(INVISIBLE_FORMAT_RE, '')));
+}
+
+function parseQrScope(raw: unknown): TvQrScope | null {
+  const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return s === 'lan' || s === 'public' || s === 'both' ? s : null;
+}
+
+/** Resolves a card's scope from RAW (uncleaned) input; cards without a valid scope that look like Wi-Fi stay in the hall. */
+function normalizeQrScope(rawScope: unknown, rawQrText: unknown, rawLabel: unknown, rawSublabel: unknown): TvQrScope {
+  const explicit = parseQrScope(rawScope);
+  if (explicit) return explicit;
+  return isWifiQrText(rawQrText) || looksLikeWifiLabel(rawLabel, rawSublabel) ? 'lan' : 'both';
+}
 
 /** Checks whether a TV banner or QR image reference is a safe base64 data URI or local /tv-assets/ path. */
 export function isSafeTvImageRef(v: unknown): v is string {
@@ -103,6 +136,7 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
     const bgColorRaw = typeof c.bgColor === 'string' ? c.bgColor.trim() : '';
     const bgColor = HEX_COLOR_RE.test(bgColorRaw) ? bgColorRaw.toLowerCase() : '#161b26';
     const bgImageDataUrl = isSafeTvImageRef(c.bgImageDataUrl) ? c.bgImageDataUrl.trim() : undefined;
+    const scope = normalizeQrScope(c.scope, c.qrText, c.label, c.sublabel);
     qrCards.push({
       id: cleanUniqueId(c.id, cardIds, 'qr'),
       enabled: c.enabled !== false,
@@ -114,6 +148,7 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
       bgType,
       bgColor,
       ...(bgImageDataUrl ? { bgImageDataUrl } : {}),
+      scope,
     });
   }
 
@@ -128,22 +163,33 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
   };
 }
 
+/**
+ * Builds the config published to the public club website: no localServer* fields, no disabled slides/cards,
+ * no LAN-scoped or Wi-Fi QR cards (`WIFI:` in qrText, label or sublabel), and no slide title/subtitle containing `WIFI:`.
+ * An explicit 'public'/'both' scope on a non-Wi-Fi card is respected even if its label looks like Wi-Fi.
+ */
+export function toPublicTvConfig(cfg: TvDisplayConfig): PublicTvDisplayConfig {
+  const clean = sanitizeTvConfig(cfg);
+  const slides = clean.slides
+    .filter((s) => s.enabled)
+    .map(({ title, subtitle, ...rest }): TvSlide => ({
+      ...rest,
+      ...(title && !isWifiQrText(title) ? { title } : {}),
+      ...(subtitle && !isWifiQrText(subtitle) ? { subtitle } : {}),
+    }));
+  const qrCards = clean.qrCards.filter(
+    (c) => c.enabled && c.scope !== 'lan' && !isWifiQrText(c.qrText) && !isWifiQrText(c.label) && !isWifiQrText(c.sublabel),
+  );
+  return {
+    updatedAt: clean.updatedAt,
+    lang: clean.lang,
+    defaultSlideDurationSec: clean.defaultSlideDurationSec,
+    slides,
+    qrCards,
+  };
+}
+
 /** Derives the club website TV config endpoint (/api/tv-config) from the configured site webhook URL. */
 export function deriveTvConfigUrl(siteStatusUrl: string): string | null {
-  const raw = String(siteStatusUrl ?? '').trim();
-  if (!raw) return null;
-  try {
-    const u = new URL(raw);
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
-    if (/\/api\/[^/]*$/i.test(u.pathname)) {
-      u.pathname = u.pathname.replace(/\/api\/[^/]*$/i, '/api/tv-config');
-    } else {
-      u.pathname = '/api/tv-config';
-    }
-    u.search = '';
-    u.hash = '';
-    return u.toString();
-  } catch {
-    return null;
-  }
+  return deriveSiteEndpointUrl(siteStatusUrl, '/api/tv-config');
 }
