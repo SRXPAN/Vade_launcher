@@ -3,9 +3,25 @@ import { deriveTvConfigUrl, toPublicTvConfig, type SiteSettings, type TvDisplayC
 import type { TvPublishResult, TvPublishStatus, TvRemoteStatus, TvRemoteSyncState } from '../shared/api';
 
 export const DEFAULT_DEBOUNCE_MS = 3_000;
+/**
+ * Auto-publish retry delays. After the last entry is used, retries keep going with the
+ * last delay (every 10 min) for as long as auto-publish stays possible.
+ */
 export const DEFAULT_RETRY_DELAYS_MS = [30_000, 120_000, 600_000] as const;
 export const DEFAULT_REMOTE_POLL_MS = 5 * 60_000;
 const DEFAULT_TIMEOUT_MS = 20_000;
+
+/** HTTP statuses that are worth retrying (auth/rate-limit/timeouts); every other 4xx waits for the next save. */
+const RETRYABLE_4XX = new Set([401, 403, 408, 429]);
+
+/** Whether a failed publish should be retried automatically (network/timeout, 5xx, 401/403/408/429). */
+export function isRetryablePublishFailure(result: Pick<TvPublishResult, 'ok' | 'status'>): boolean {
+  if (result.ok) return false;
+  if (result.status === undefined) return true;
+  return result.status >= 500 || RETRYABLE_4XX.has(result.status);
+}
+
+type TimerKind = 'debounce' | 'retry';
 
 export interface TvPublisherDeps {
   getSiteSettings: () => SiteSettings;
@@ -32,6 +48,9 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
   private retryAttempt = 0;
   private remote: TvRemoteStatus;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private timerKind: TimerKind | null = null;
+  /** Local `updatedAt` whose publish failed with a non-retryable error: no automatic republish until the next save. */
+  private blockedUpdatedAt: number | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private inFlight: Promise<TvPublishResult> | null = null;
   private rerunRequested: { source: 'manual' | 'auto' } | null = null;
@@ -80,13 +99,10 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
     }
 
     const debounceMs = Math.max(0, this.d.debounceMs ?? DEFAULT_DEBOUNCE_MS);
+    this.blockedUpdatedAt = null;
     this.pending = true;
+    this.setTimer('debounce', debounceMs);
     this.emit('status', this.status());
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      void this.publish('auto');
-    }, debounceMs);
-    this.timer.unref?.();
   }
 
   /** Cancels any pending debounced publish or scheduled retry. */
@@ -137,12 +153,11 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
     if (this.stopped) {
       return { ok: false, error: 'Сервіс зупинено', ms: 0 };
     }
-    this.clearTimer();
-    this.nextRetryAt = null;
-    this.pending = false;
-    if (source === 'manual') {
-      this.retryAttempt = 0;
-    }
+    // An auto run replaces any scheduled timer. A manual run supersedes a pending debounce,
+    // but keeps a scheduled auto-retry: if the manual attempt fails, the retry series continues.
+    if (source === 'auto' || this.timerKind === 'debounce') this.clearTimer();
+    if (this.timerKind !== 'retry') this.nextRetryAt = null;
+    this.pending = this.timer !== null;
 
     if (this.inFlight) {
       if (!this.rerunRequested || source === 'manual') {
@@ -259,6 +274,9 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
           status: res.status,
         };
         this.emit('status', this.status());
+        // The site holds an older config than this PC: republish if auto-publish would have done it anyway.
+        // A newer remote (e.g. published from another PC) is left alone.
+        if (remoteUpdatedAt < latestLocalUpdatedAt) this.maybeAutoRepublish(latestLocalUpdatedAt);
         return { ...this.remote };
       } catch (e) {
         if (this.stopped || this.publishEpoch !== epochBefore) return { ...this.remote };
@@ -293,7 +311,7 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
     this.pollTimer.unref?.();
   }
 
-  /** Stops all pending publish, retry, and remote polling timers. */
+  /** Stops all pending publish, retry, and remote polling timers. Nothing fires after this. */
   stop(): void {
     this.stopped = true;
     this.clearTimer();
@@ -302,6 +320,37 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
     this.pending = false;
     this.nextRetryAt = null;
     this.retryAttempt = 0;
+  }
+
+  /** Auto-publish (and its retries) is possible: enabled, site URL + token configured, service running. */
+  private canAutoPublish(): boolean {
+    if (this.stopped) return false;
+    try {
+      if (this.d.getHydratedConfig().autoPublish === false) return false;
+    } catch {
+      return false;
+    }
+    const site = this.d.getSiteSettings();
+    return Boolean(deriveTvConfigUrl(site.url)) && site.token.trim() !== '';
+  }
+
+  private maybeAutoRepublish(localUpdatedAt: number): void {
+    if (this.timer !== null || this.inFlight || this.pending) return;
+    if (this.blockedUpdatedAt === localUpdatedAt) return;
+    if (!this.canAutoPublish()) return;
+    this.schedulePublish();
+  }
+
+  private setTimer(kind: TimerKind, delayMs: number): void {
+    this.clearTimer();
+    this.timerKind = kind;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.timerKind = null;
+      if (this.stopped) return;
+      void this.publish('auto');
+    }, delayMs);
+    this.timer.unref?.();
   }
 
   private async publishOnce(activeSource: 'manual' | 'auto'): Promise<TvPublishResult> {
@@ -377,15 +426,15 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
     publishedUpdatedAt: number,
   ): TvPublishResult {
     this.lastResult = result;
-    const hasDebounceTimer = this.timer !== null;
-    this.pending = hasDebounceTimer;
 
     if (result.ok) {
       const nowIso = new Date().toISOString();
+      if (this.timerKind === 'retry') this.clearTimer();
       this.publishEpoch++;
       this.lastPublishAt = nowIso;
       this.retryAttempt = 0;
       this.nextRetryAt = null;
+      this.blockedUpdatedAt = null;
       const latestLocalUpdatedAt = this.safeLocalUpdatedAt();
       this.remote = {
         state: latestLocalUpdatedAt === publishedUpdatedAt ? 'synced' : 'outdated',
@@ -393,32 +442,24 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
         localUpdatedAt: latestLocalUpdatedAt,
         remoteUpdatedAt: publishedUpdatedAt,
       };
-    } else {
-      const cfg = this.d.getHydratedConfig();
-      const url = deriveTvConfigUrl(this.d.getSiteSettings().url);
-      const delays = this.d.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
-      if (
-        activeSource === 'auto' &&
-        cfg.autoPublish !== false &&
-        Boolean(url) &&
-        !this.stopped &&
-        !this.rerunRequested &&
-        !hasDebounceTimer &&
-        this.retryAttempt < delays.length
-      ) {
-        const delay = Math.max(0, delays[this.retryAttempt++]);
-        this.pending = true;
-        this.nextRetryAt = new Date(Date.now() + delay).toISOString();
-        this.clearTimer();
-        this.timer = setTimeout(() => {
-          this.timer = null;
-          void this.publish('auto');
-        }, delay);
-        this.timer.unref?.();
-      } else if (activeSource === 'auto') {
-        this.nextRetryAt = null;
-      }
+    } else if (!isRetryablePublishFailure(result) || !this.canAutoPublish()) {
+      // Rejected payload (400/413/422/...) or auto-publish not possible: end the series and
+      // wait for the next save. A rejected payload is not republished by remote checks either.
+      if (this.timerKind === 'retry') this.clearTimer();
+      this.retryAttempt = 0;
+      this.nextRetryAt = null;
+      if (!isRetryablePublishFailure(result)) this.blockedUpdatedAt = publishedUpdatedAt;
+    } else if (this.timer === null && !this.rerunRequested) {
+      // Start or continue the retry series (manual failures included). After the configured
+      // delays run out, keep retrying with the last one. A pending debounce/retry timer or a
+      // queued rerun already covers the next attempt.
+      const delays = this.d.retryDelaysMs?.length ? this.d.retryDelaysMs : DEFAULT_RETRY_DELAYS_MS;
+      const delay = Math.max(0, delays[Math.min(this.retryAttempt, delays.length - 1)]);
+      this.retryAttempt++;
+      this.nextRetryAt = new Date(Date.now() + delay).toISOString();
+      this.setTimer('retry', delay);
     }
+    this.pending = this.timer !== null;
 
     this.emit('status', this.status());
     this.d.onPublish?.(result, activeSource);
@@ -444,6 +485,7 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
       clearTimeout(this.timer);
       this.timer = null;
     }
+    this.timerKind = null;
   }
 
   private stopRemotePolling(): void {

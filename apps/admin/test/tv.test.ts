@@ -1091,7 +1091,7 @@ describe('TvPublisher', () => {
     publisher.stop();
   });
 
-  it('retries failed auto-publishes with 30s -> 2m -> 10m backoff, stops after 3 retries, and resets on manual/cancel/stop', async () => {
+  it('retries failed auto-publishes with 30s -> 2m -> 10m backoff, then every 10 min, and resets on manual/cancel/stop', async () => {
     vi.useFakeTimers();
     const store = new TvStore(tmp);
     store.save({ ...defaultTvConfig(), autoPublish: true });
@@ -1140,25 +1140,24 @@ describe('TvPublisher', () => {
     expect(onPublishCalls).toHaveLength(3);
     expect(publisher.status().retryAttempt).toBe(3);
 
-    // Retry #3 after 10 min (600s) -> stops retrying after 3rd retry fails
+    // Retry #3 after 10 min (600s) -> the series keeps going every 10 min
     await vi.advanceTimersByTimeAsync(599_999);
     expect(onPublishCalls).toHaveLength(3);
     await vi.advanceTimersByTimeAsync(1);
     expect(onPublishCalls).toHaveLength(4);
-    expect(publisher.status().pending).toBe(false);
-    expect(publisher.status().nextRetryAt).toBeNull();
+    expect(publisher.status().pending).toBe(true);
+    expect(publisher.status().retryAttempt).toBe(4);
+    expect(publisher.status().nextRetryAt).toBeTruthy();
 
-    // No 4th retry even after long wait
-    await vi.advanceTimersByTimeAsync(1_200_000);
-    expect(onPublishCalls).toHaveLength(4);
-
-    // Manual publish resets retryAttempt and clears pending retry
+    // A new save restarts the series from the first step
     publisher.schedulePublish();
+    expect(publisher.status().retryAttempt).toBe(0);
     await vi.advanceTimersByTimeAsync(3_000);
     expect(onPublishCalls).toHaveLength(5);
     expect(publisher.status().pending).toBe(true);
     expect(publisher.status().retryAttempt).toBe(1);
 
+    // Manual success resets retryAttempt and clears the pending retry
     fail = false;
     const manualRes = await publisher.publish('manual');
     expect(manualRes.ok).toBe(true);
@@ -1366,6 +1365,291 @@ describe('TvPublisher', () => {
     expect(audited).toHaveLength(auditsBeforeStop);
     const afterStopCheck = await publisher.checkRemote();
     expect(afterStopCheck.state).toBe('unknown');
+  });
+});
+
+const TEST_SITE: SiteSettings = {
+  enabled: true,
+  url: 'https://club.example.test/api/club-status',
+  token: 'TEST-tv-token',
+  heartbeatSec: 600,
+  debounceSec: 2,
+  dailyLimit: 900,
+};
+
+interface FakeSite {
+  posts: number;
+  gets: string[];
+  postStatus: number;
+  /** `updatedAt` returned by GET; a function receives the local value. */
+  remoteUpdatedAt: (local: number) => number | null;
+  fetchImpl: typeof fetch;
+}
+
+function fakeSite(): FakeSite {
+  const site: FakeSite = {
+    posts: 0,
+    gets: [],
+    postStatus: 200,
+    remoteUpdatedAt: (local) => local,
+    fetchImpl: async () => new Response('{}'),
+  };
+  let lastLocal = 0;
+  site.fetchImpl = async (input, init) => {
+    if (init?.method === 'POST') {
+      site.posts++;
+      if (site.postStatus === 200) lastLocal = (JSON.parse(String(init.body)) as { updatedAt: number }).updatedAt;
+      return new Response(site.postStatus === 200 ? '{"ok":true}' : 'nope', { status: site.postStatus });
+    }
+    site.gets.push(String(input));
+    return new Response(JSON.stringify({ updatedAt: site.remoteUpdatedAt(lastLocal) }), { status: 200 });
+  };
+  return site;
+}
+
+describe('TvPublisher retry policy (review fix 04)', () => {
+  function setup(opts: { autoPublish?: boolean; site?: Partial<SiteSettings> } = {}) {
+    vi.useFakeTimers();
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), autoPublish: opts.autoPublish ?? true });
+    const fake = fakeSite();
+    const sources: Array<{ ok: boolean; source: 'manual' | 'auto' }> = [];
+    const publisher = new TvPublisher({
+      getSiteSettings: () => ({ ...TEST_SITE, ...opts.site }),
+      getHydratedConfig: () => store.getHydratedConfig(),
+      userAgent: 'VadeAdmin/test',
+      fetchImpl: fake.fetchImpl,
+      onPublish: (res, source) => sources.push({ ok: res.ok, source }),
+    });
+    return { store, fake, sources, publisher };
+  }
+
+  it('after 3 failed retries tries again 10 min later and then every 10 min; success resets the counter', async () => {
+    const { fake, publisher } = setup();
+    fake.postStatus = 503;
+    publisher.schedulePublish();
+    await vi.advanceTimersByTimeAsync(3_000 + 30_000 + 120_000 + 600_000);
+    expect(fake.posts).toBe(4); // first attempt + 3 retries
+    expect(publisher.status().retryAttempt).toBe(4);
+    expect(publisher.status().pending).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(599_999);
+    expect(fake.posts).toBe(4);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.posts).toBe(5);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(fake.posts).toBe(6);
+    expect(publisher.status().retryAttempt).toBe(6);
+
+    fake.postStatus = 200;
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(fake.posts).toBe(7);
+    expect(publisher.status().lastResult?.ok).toBe(true);
+    expect(publisher.status().retryAttempt).toBe(0);
+    expect(publisher.status().pending).toBe(false);
+    expect(publisher.status().nextRetryAt).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(fake.posts).toBe(7);
+
+    // After the reset a new failure starts again from the first (30 s) step
+    fake.postStatus = 500;
+    publisher.schedulePublish();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(publisher.status().retryAttempt).toBe(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(fake.posts).toBe(9);
+    publisher.stop();
+  });
+
+  it('retries network errors, timeouts, 5xx, 429 and 401/403 but not 400/413/422', async () => {
+    for (const status of [500, 502, 429, 401, 403]) {
+      const { fake, publisher } = setup();
+      fake.postStatus = status;
+      publisher.schedulePublish();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(publisher.status().pending, `HTTP ${status} retried`).toBe(true);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(fake.posts, `HTTP ${status} retried`).toBe(2);
+      publisher.stop();
+      vi.useRealTimers();
+    }
+
+    for (const status of [400, 413, 422]) {
+      const { fake, publisher } = setup();
+      fake.postStatus = status;
+      publisher.schedulePublish();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(fake.posts).toBe(1);
+      expect(publisher.status().lastResult?.status).toBe(status);
+      expect(publisher.status().pending, `HTTP ${status} not retried`).toBe(false);
+      expect(publisher.status().nextRetryAt).toBeNull();
+      expect(publisher.status().retryAttempt).toBe(0);
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      expect(fake.posts, `HTTP ${status} not retried`).toBe(1);
+
+      // Remote checks do not republish the rejected config either; only the next save does
+      fake.remoteUpdatedAt = () => 1;
+      expect((await publisher.checkRemote()).state).toBe('outdated');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fake.posts).toBe(1);
+      publisher.schedulePublish();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(fake.posts).toBe(2);
+      publisher.stop();
+      vi.useRealTimers();
+    }
+
+    // Network error and timeout are retried
+    for (const err of [Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNREFUSED' } }), new DOMException('t', 'TimeoutError')]) {
+      vi.useFakeTimers();
+      const store = new TvStore(tmp);
+      store.save({ ...defaultTvConfig(), autoPublish: true });
+      let posts = 0;
+      const publisher = new TvPublisher({
+        getSiteSettings: () => TEST_SITE,
+        getHydratedConfig: () => store.getHydratedConfig(),
+        userAgent: 'VadeAdmin/test',
+        fetchImpl: async () => {
+          posts++;
+          throw err;
+        },
+      });
+      publisher.schedulePublish();
+      await vi.advanceTimersByTimeAsync(3_000 + 30_000);
+      expect(posts, err.name).toBe(2);
+      publisher.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('a failed manual publish keeps the scheduled auto-retry, or starts a series when there is none', async () => {
+    const { fake, sources, publisher } = setup();
+    fake.postStatus = 500;
+    publisher.schedulePublish();
+    await vi.advanceTimersByTimeAsync(3_000);
+    const scheduledAt = publisher.status().nextRetryAt;
+    expect(scheduledAt).toBeTruthy();
+    expect(publisher.status().retryAttempt).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    const manual = await publisher.publish('manual');
+    expect(manual.ok).toBe(false);
+    expect(publisher.status().pending).toBe(true);
+    expect(publisher.status().nextRetryAt).toBe(scheduledAt);
+
+    // the auto-retry still fires on its original schedule (30 s after the first failure)
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(sources.map((s) => s.source)).toEqual(['auto', 'manual', 'auto']);
+    expect(publisher.status().retryAttempt).toBe(2);
+    publisher.stop();
+    vi.useRealTimers();
+
+    // No series running: a failed manual publish starts one
+    const second = setup();
+    second.fake.postStatus = 502;
+    expect((await second.publisher.publish('manual')).ok).toBe(false);
+    expect(second.publisher.status().pending).toBe(true);
+    expect(second.publisher.status().retryAttempt).toBe(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(second.sources.map((s) => s.source)).toEqual(['manual', 'auto']);
+    second.publisher.stop();
+    vi.useRealTimers();
+
+    // autoPublish off: a failed manual publish is not retried
+    const off = setup({ autoPublish: false });
+    off.fake.postStatus = 502;
+    expect((await off.publisher.publish('manual')).ok).toBe(false);
+    expect(off.publisher.status().pending).toBe(false);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(off.fake.posts).toBe(1);
+    off.publisher.stop();
+  });
+
+  it('does not retry without a site token', async () => {
+    const { fake, publisher } = setup({ site: { token: '  ' } });
+    fake.postStatus = 401;
+    publisher.schedulePublish();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(fake.posts).toBe(1);
+    expect(publisher.status().pending).toBe(false);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(fake.posts).toBe(1);
+    publisher.stop();
+  });
+
+  it('a remote check that finds an older site config schedules a publish; a newer remote is left alone', async () => {
+    const { store, fake, publisher } = setup();
+    const local = store.getHydratedConfig().updatedAt;
+
+    fake.remoteUpdatedAt = () => local + 60_000; // newer remote, e.g. published from another PC
+    expect((await publisher.checkRemote()).state).toBe('outdated');
+    expect(publisher.status().pending).toBe(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fake.posts).toBe(0);
+
+    fake.remoteUpdatedAt = () => local - 60_000; // the site is behind
+    expect((await publisher.checkRemote()).state).toBe('outdated');
+    expect(publisher.status().pending).toBe(true);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(fake.posts).toBe(1);
+    expect(publisher.status().remote.state).toBe('synced');
+    publisher.stop();
+    vi.useRealTimers();
+
+    // autoPublish off -> the check only reports
+    const off = setup({ autoPublish: false });
+    off.fake.remoteUpdatedAt = () => 1;
+    expect((await off.publisher.checkRemote()).state).toBe('outdated');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(off.fake.posts).toBe(0);
+    off.publisher.stop();
+  });
+
+  it('after stop() no timer fires: no retries, no polling, no republish from an in-flight check', async () => {
+    vi.useFakeTimers();
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), autoPublish: true });
+    let posts = 0;
+    let gets = 0;
+    let releaseGet: ((res: Response) => void) | null = null;
+    const publisher = new TvPublisher({
+      getSiteSettings: () => TEST_SITE,
+      getHydratedConfig: () => store.getHydratedConfig(),
+      userAgent: 'VadeAdmin/test',
+      remotePollMs: 60_000,
+      fetchImpl: async (_input, init) => {
+        if (init?.method === 'POST') {
+          posts++;
+          return new Response('down', { status: 503 });
+        }
+        gets++;
+        return new Promise<Response>((r) => {
+          releaseGet = r;
+        });
+      },
+    });
+
+    publisher.schedulePublish();
+    await vi.advanceTimersByTimeAsync(3_000 + 30_000 + 120_000 + 600_000);
+    expect(posts).toBe(4);
+    expect(publisher.status().pending).toBe(true); // the series is still running after 3 retries
+
+    publisher.startRemotePolling();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(gets).toBe(1);
+    publisher.stop();
+    expect(publisher.status().pending).toBe(false);
+    expect(publisher.status().nextRetryAt).toBeNull();
+
+    // the in-flight check resolves after stop with an older remote: nothing gets scheduled
+    releaseGet!(new Response(JSON.stringify({ updatedAt: 1 }), { status: 200 }));
+    await vi.advanceTimersByTimeAsync(0);
+    publisher.schedulePublish();
+    await vi.advanceTimersByTimeAsync(24 * 3_600_000);
+    expect(posts).toBe(4);
+    expect(gets).toBe(1);
+    expect(publisher.status().pending).toBe(false);
   });
 });
 
