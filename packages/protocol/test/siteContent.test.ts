@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CLUB_TIME_ZONE,
+  parseNaiveClubDateTime,
   ALLOWED_CONTENT_KEYS,
   cleanVersionNote,
   defaultSiteContent,
@@ -222,6 +224,41 @@ describe('siteContent protocol & sanitizer', () => {
     })!;
     expect(edgeTs.liveStream?.autoOffAt).toBeNull();
     expect(edgeTs.promoBar?.startAt).toBe('2026-07-15T10:00:00.500Z');
+  });
+
+  it('reads date-times without zone as Europe/Warsaw like the website (winter, summer, DST days); explicit zones kept', () => {
+    // Same cases as the club website's tests/site-content.test.mjs — both sanitizers must give the same output.
+    const promoAt = (startAt: unknown, endAt: unknown = null) =>
+      sanitizeSiteContent({ promoBar: { enabled: true, text: { pl: 'Promo' }, startAt, endAt } })!.promoBar!;
+    const liveOff = (autoOffAt: unknown) =>
+      sanitizeSiteContent({ liveStream: { active: true, url: 'https://twitch.tv/vade', autoOffAt } })!.liveStream!.autoOffAt;
+
+    // Winter: CET = UTC+1
+    expect(promoAt('2026-12-24T18:00').startAt).toBe('2026-12-24T17:00:00.000Z');
+    expect(promoAt('2026-12-24 18:00:30').startAt).toBe('2026-12-24T17:00:30.000Z');
+    expect(promoAt('2026-01-01T00:30').startAt).toBe('2025-12-31T23:30:00.000Z');
+    // Summer: CEST = UTC+2
+    expect(promoAt('2026-07-15T18:00').startAt).toBe('2026-07-15T16:00:00.000Z');
+    expect(liveOff('2026-07-15T23:59:59.5')).toBe('2026-07-15T21:59:59.500Z');
+    // DST days: 29.03.2026 02:00 CET -> 03:00 CEST; 25.10.2026 03:00 CEST -> 02:00 CET
+    expect(promoAt('2026-03-29T01:30').startAt).toBe('2026-03-29T00:30:00.000Z');
+    expect(promoAt('2026-03-29T03:30').startAt).toBe('2026-03-29T01:30:00.000Z');
+    expect(promoAt('2026-10-25T01:30').startAt).toBe('2026-10-24T23:30:00.000Z');
+    expect(promoAt('2026-10-25T04:00').startAt).toBe('2026-10-25T03:00:00.000Z');
+    // Date only: midnight at the club
+    expect(promoAt('2026-12-24').startAt).toBe('2026-12-23T23:00:00.000Z');
+
+    // Explicit zone: unchanged
+    expect(promoAt('2026-12-24T18:00:00Z').startAt).toBe('2026-12-24T18:00:00.000Z');
+    expect(promoAt('2026-07-15T18:00+05:00').startAt).toBe('2026-07-15T13:00:00.000Z');
+    expect(promoAt('2026-12-24T18:00', '2026-12-24T20:00:00-01:00').endAt).toBe('2026-12-24T21:00:00.000Z');
+
+    // Invalid zone-less dates are dropped
+    expect(promoAt('2026-02-30T10:00').startAt).toBeNull();
+    expect(promoAt('2026-12-24T24:00').startAt).toBeNull();
+    expect(parseNaiveClubDateTime('2026-12-24T18:00')).toBe(Date.UTC(2026, 11, 24, 17, 0));
+    expect(parseNaiveClubDateTime('2026-12-24T18:00Z')).toBeNull();
+    expect(CLUB_TIME_ZONE).toBe('Europe/Warsaw');
   });
 
   it('merges objects recursively, blocks __proto__ pollution, supports flat overlays and [] replacement', () => {
