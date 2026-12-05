@@ -1,4 +1,5 @@
 import {
+  explicitScreenId,
   KIOSK_VERSION,
   resolveKioskConfig,
   resolveScreenId,
@@ -22,6 +23,7 @@ import { isSlideInWindow } from './slideWindow';
 
   const site = siteCfg.site ?? {};
   const screenId = resolveScreenId(location.search);
+  const heartbeatScreenId = explicitScreenId(location.search);
   const i18n = createI18n(siteCfg, location.search);
   const mapRenderer = createMapRenderer(kioskCfg.layoutUrl, win.VADE_CLUB_MAP);
 
@@ -587,14 +589,14 @@ import { isSlideInWindow } from './slideWindow';
   }
 
   async function sendSiteHeartbeat(): Promise<void> {
-    if (kioskCfg.mode !== 'site') return;
+    if (kioskCfg.mode !== 'site' || !heartbeatScreenId) return;
     const { width, height } = getScreenDimensions();
     try {
       await fetch(kioskCfg.heartbeatUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          screen: screenId,
+          screen: heartbeatScreenId,
           width,
           height,
         }),
@@ -721,10 +723,12 @@ import { isSlideInWindow } from './slideWindow';
     connectLanEvents();
     setInterval(() => void pollStatus(), kioskCfg.pollIntervalMs);
   } else {
-    void sendSiteHeartbeat();
     setInterval(() => void pollStatus(), kioskCfg.pollIntervalMs);
     setInterval(() => void pollTvConfig(), kioskCfg.configPollIntervalMs);
-    setInterval(() => void sendSiteHeartbeat(), kioskCfg.heartbeatIntervalMs);
+    if (heartbeatScreenId) {
+      void sendSiteHeartbeat();
+      setInterval(() => void sendSiteHeartbeat(), kioskCfg.heartbeatIntervalMs);
+    }
   }
 
   setInterval(() => {

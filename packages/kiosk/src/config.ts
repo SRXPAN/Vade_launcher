@@ -22,6 +22,23 @@ export function resolveScreenId(search: string): string {
   }
 }
 
+/**
+ * The screen id given explicitly as a valid `?screen=<id>`, or `null` (missing / invalid).
+ * Site mode sends /api/tv-heartbeat only for an explicit id: the site accepts heartbeats only
+ * for screens listed in the published TV config, and a public /tv without ?screen= is not a screen.
+ */
+export function explicitScreenId(search: string): string | null {
+  if (!search) return null;
+  try {
+    const raw = new URLSearchParams(search).get('screen');
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    return SCREEN_ID_RE.test(trimmed) ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface VadeKioskConfig {
   mode?: KioskMode;
   statusUrl?: string;

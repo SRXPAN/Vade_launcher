@@ -3,7 +3,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildKiosk, kioskDistDir } from '../scripts/build.mjs';
-import { DEFAULT_SCREEN_ID, resolveKioskConfig, resolveScreenId, sanitizeScreenId, type KioskWindow } from '../src/config';
+import { DEFAULT_SCREEN_ID, explicitScreenId, resolveKioskConfig, resolveScreenId, sanitizeScreenId, type KioskWindow } from '../src/config';
 import { createMapRenderer, extractNum, normState, pickLayout } from '../src/mapRenderer';
 import { isSlideInWindow } from '../src/slideWindow';
 
@@ -529,6 +529,57 @@ describe('@vade/kiosk config & dual status parsing (R3)', () => {
       width: 3840,
       height: 2160,
     });
+  });
+
+  it('site mode sends /api/tv-heartbeat only with a valid ?screen= (review 12)', async () => {
+    expect(explicitScreenId('?screen=lobby-1')).toBe('lobby-1');
+    expect(explicitScreenId('?screen=%20bar-2%20')).toBe('bar-2');
+    for (const s of ['', '?', '?screen=', '?screen=bad%20id!', '?screen=../x', `?screen=${'a'.repeat(33)}`, '?other=1']) {
+      expect(explicitScreenId(s), s).toBeNull();
+    }
+
+    const tvJs = fs.readFileSync(path.join(kioskDistDir, 'tv.js'), 'utf8');
+    const run = async (search: string) => {
+      const heartbeats: Array<Record<string, unknown>> = [];
+      const intervals: number[] = [];
+      const sandbox: Record<string, unknown> = {
+        console, AbortController, URL, URLSearchParams, Intl, JSON, Math, Date, Set, Map, Array, Object, String, Number,
+        Boolean, RegExp, encodeURIComponent, setTimeout, clearTimeout,
+        setInterval: (_fn: () => void, ms: number) => {
+          intervals.push(ms);
+          return intervals.length;
+        },
+        innerWidth: 1920,
+        innerHeight: 1080,
+        fetch: async (url: string, init?: { method?: string; body?: string }) => {
+          if (url === '/api/tv-heartbeat') heartbeats.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+          return { ok: true, json: async () => ({ pcs: [], slides: [], qrCards: [], screens: [] }) };
+        },
+        location: { search },
+        navigator: {},
+        document: {
+          documentElement: makeMockElement('html'),
+          title: '',
+          hidden: false,
+          getElementById: () => null,
+          addEventListener() {},
+        },
+        VADE_KIOSK_CONFIG: { mode: 'site' },
+      };
+      sandbox.window = sandbox;
+      vm.runInNewContext(tvJs, sandbox, { filename: 'tv.js' });
+      await new Promise((r) => setTimeout(r, 20));
+      return { heartbeats, intervals };
+    };
+
+    for (const search of ['', '?screen=', '?screen=bad%20id!']) {
+      const r = await run(search);
+      expect(r.heartbeats, search).toEqual([]);
+      expect(r.intervals, search).not.toContain(60_000);
+    }
+    const ok = await run('?screen=lobby-1');
+    expect(ok.heartbeats).toEqual([{ screen: 'lobby-1', width: 1920, height: 1080 }]);
+    expect(ok.intervals).toContain(60_000);
   });
 });
 
