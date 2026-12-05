@@ -19,10 +19,33 @@ function normalizeLf(text) {
  * Writes a file atomically (temp file + rename) so readers running in parallel — the LAN TV server tests,
  * the site sync test — never see a missing or half-written kiosk file while another test rebuilds it.
  */
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 function writeAtomic(filePath, contents) {
+  // Unchanged output is not rewritten: parallel rebuilds then never touch a file another process is reading.
+  try {
+    if (fs.readFileSync(filePath, 'utf8') === contents) return;
+  } catch {
+    // missing file: write it
+  }
   const tmp = `${filePath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
   fs.writeFileSync(tmp, contents, 'utf8');
-  fs.renameSync(tmp, filePath);
+  // Windows refuses to replace a file that is open in another process (EPERM / EBUSY): retry briefly.
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      fs.renameSync(tmp, filePath);
+      return;
+    } catch (err) {
+      const code = err && typeof err === 'object' ? err.code : undefined;
+      if (attempt >= 20 || !['EPERM', 'EBUSY', 'EACCES'].includes(code)) {
+        fs.rmSync(tmp, { force: true });
+        throw err;
+      }
+      sleepSync(25 * (attempt + 1));
+    }
+  }
 }
 
 /** Bundles `src/tv.ts` to `dist/tv.js` and copies static kiosk assets with deterministic LF line endings. */
