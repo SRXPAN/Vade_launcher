@@ -15,13 +15,21 @@ function normalizeLf(text) {
   return text.replace(/\r\n/g, '\n');
 }
 
+/**
+ * Writes a file atomically (temp file + rename) so readers running in parallel — the LAN TV server tests,
+ * the site sync test — never see a missing or half-written kiosk file while another test rebuilds it.
+ */
+function writeAtomic(filePath, contents) {
+  const tmp = `${filePath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  fs.writeFileSync(tmp, contents, 'utf8');
+  fs.renameSync(tmp, filePath);
+}
+
 /** Bundles `src/tv.ts` to `dist/tv.js` and copies static kiosk assets with deterministic LF line endings. */
 export async function buildKiosk() {
-  fs.rmSync(kioskDistDir, { recursive: true, force: true });
   fs.mkdirSync(kioskDistDir, { recursive: true });
 
-  const outJs = path.join(kioskDistDir, 'tv.js');
-  await build({
+  const result = await build({
     absWorkingDir: kioskRoot,
     entryPoints: ['src/tv.ts'],
     bundle: true,
@@ -31,14 +39,19 @@ export async function buildKiosk() {
     minify: false,
     outfile: 'dist/tv.js',
     logLevel: 'warning',
+    write: false,
   });
+  const jsOut = result.outputFiles?.find((o) => path.basename(o.path) === 'tv.js');
+  if (!jsOut) throw new Error('esbuild produced no tv.js');
 
-  const jsText = normalizeLf(fs.readFileSync(outJs, 'utf8'));
-  fs.writeFileSync(outJs, jsText, 'utf8');
-
+  const outputs = new Map([['tv.js', normalizeLf(jsOut.text)]]);
   for (const name of STATIC_ASSETS) {
-    const raw = fs.readFileSync(path.join(kioskSrcDir, name), 'utf8');
-    fs.writeFileSync(path.join(kioskDistDir, name), normalizeLf(raw), 'utf8');
+    outputs.set(name, normalizeLf(fs.readFileSync(path.join(kioskSrcDir, name), 'utf8')));
+  }
+  for (const [name, text] of outputs) writeAtomic(path.join(kioskDistDir, name), text);
+  // Drop files that are no longer part of the build (the directory itself is never removed while in use)
+  for (const name of fs.readdirSync(kioskDistDir)) {
+    if (!outputs.has(name) && !name.endsWith('.tmp')) fs.rmSync(path.join(kioskDistDir, name), { force: true, recursive: true });
   }
 
   return kioskDistDir;
