@@ -44,7 +44,7 @@ export function SiteView({ settings, onSaved, pcs, runtimes }: Props) {
 
   const payload = useMemo(() => buildSitePayload(pcs, (id) => runtimes[id]), [pcs, runtimes]);
   const counts = useMemo(() => {
-    const c: Record<PublicPcStatus, number> = { free: 0, occupied: 0, maintenance: 0, offline: 0 };
+    const c: Record<PublicPcStatus, number> = { free: 0, occupied: 0, reserved: 0, maintenance: 0, offline: 0 };
     for (const p of payload.pcs) c[p.status]++;
     return c;
   }, [payload]);

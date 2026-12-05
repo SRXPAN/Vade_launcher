@@ -20,11 +20,16 @@ import type {
   MapLayout,
   MediaItem,
   PcRecord,
+  PcReservation,
   PcRuntime,
   RestartLauncherApp,
   SiteContent,
   SteamLoginResult,
   ThemeMode,
+  Tournament,
+  TvAnnouncementOverlay,
+  TvAnnouncementSeverity,
+  TvAnnouncementText,
   TvDisplayConfig,
 } from '@vade/protocol';
 
@@ -261,6 +266,25 @@ export interface PcServiceNoteInput {
   outOfService: boolean;
   text: string;
   author?: string;
+}
+
+export interface TvAnnounceRequest {
+  text: TvAnnouncementText;
+  durationMin: number;
+  screens?: string[];
+  severity?: TvAnnouncementSeverity;
+  notifyPcs?: boolean;
+  confirmOccupied?: boolean;
+}
+
+export interface TvAnnounceResult {
+  ok: boolean;
+  needsConfirmOccupied?: boolean;
+  occupiedPcIds?: number[];
+  announcement?: TvAnnouncementOverlay | null;
+  notifiedCount?: number;
+  config?: TvDisplayConfig;
+  error?: string;
 }
 
 export interface BackupImportResult {
@@ -601,6 +625,7 @@ export interface VadeApi {
   savePc(pc: PcRecord, originalId: number | null): Promise<SavePcResult>;
   deletePcs(ids: number[]): Promise<PcRecord[]>;
   setPcServiceNote(pcId: number, note: PcServiceNoteInput | null): Promise<PcRecord[]>;
+  setPcReservation(pcId: number, reservation: PcReservation | null): Promise<PcRecord[]>;
   /** Club floor map (map_layout.json) */
   getMapLayout(): Promise<MapLayout>;
   /** Normalises and saves the map; returns what was written */
@@ -678,6 +703,16 @@ export interface VadeApi {
   checkTvRemote(): Promise<TvRemoteStatus>;
   openTvPreview(opts?: string | TvPreviewOptions): Promise<{ ok: boolean; url?: string; error?: string }>;
   pickTvVideoSlide(): Promise<TvPickVideoResult>;
+  tvAnnounce(req: TvAnnounceRequest): Promise<TvAnnounceResult>;
+  tvAnnounceClear(): Promise<{ ok: boolean; config?: TvDisplayConfig }>;
+  tvSaveAnnouncementTemplates(templates: string[]): Promise<TvDisplayConfig>;
+  onTvConfigChanged(cb: (cfg: TvDisplayConfig) => void): () => void;
+  listTournaments(): Promise<Tournament[]>;
+  saveTournament(t: Tournament): Promise<{ ok: boolean; tournaments: Tournament[]; tournament?: Tournament; error?: string }>;
+  deleteTournament(id: string): Promise<Tournament[]>;
+  startTournament(id: string): Promise<{ ok: boolean; tournaments: Tournament[]; error?: string }>;
+  finishTournament(id: string): Promise<{ ok: boolean; tournaments: Tournament[]; error?: string }>;
+  onTournamentsChanged(cb: (tournaments: Tournament[]) => void): () => void;
   pickDeployFile(): Promise<PickedDeployFile | null>;
   startDeployExec(req: DeployExecRequest): Promise<{ ok: boolean; error?: string }>;
   startDeployFile(req: DeployFileRequest): Promise<{ ok: boolean; error?: string }>;
@@ -714,6 +749,7 @@ export const IPC = {
   pcsSave: 'pcs:save',
   pcsDelete: 'pcs:delete',
   pcSetServiceNote: 'pcs:set-service-note',
+  pcSetReservation: 'pcs:set-reservation',
   mapGet: 'map:get',
   mapSave: 'map:save',
   mapExport: 'map:export',
@@ -779,6 +815,16 @@ export const IPC = {
   tvCheckRemote: 'tv:check-remote',
   tvOpenPreview: 'tv:open-preview',
   tvPickVideo: 'tv:pick-video',
+  tvAnnounce: 'tv:announce',
+  tvAnnounceClear: 'tv:announce-clear',
+  tvSaveAnnounceTemplates: 'tv:announce-templates-save',
+  tvConfigChanged: 'tv:config-changed',
+  tournamentsList: 'tournaments:list',
+  tournamentsSave: 'tournaments:save',
+  tournamentsDelete: 'tournaments:delete',
+  tournamentsStart: 'tournaments:start',
+  tournamentsFinish: 'tournaments:finish',
+  tournamentsChanged: 'tournaments:changed',
   deployPickFile: 'deploy:pick-file',
   deployExecStart: 'deploy:exec-start',
   deployFileStart: 'deploy:file-start',

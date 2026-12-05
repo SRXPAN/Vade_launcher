@@ -32,6 +32,7 @@ import {
   formatClockDrift,
   formatGb,
   isClockDrifted,
+  isReservationWindowActive,
   STEP_TITLES,
   type AlertSettings,
   type PcRecord,
@@ -61,6 +62,7 @@ interface Props {
   onUpdateAgent: (ids: number[]) => void;
   onToggleRepair?: (pc: PcRecord) => void;
   onEditNote?: (pc: PcRecord) => void;
+  onEditReservation?: (pc: PcRecord) => void;
   onNotify?: (pc: PcRecord) => void;
   onRestoreHz?: (pc: PcRecord) => void;
   onRestartLauncher?: (pc: PcRecord, app: RestartLauncherApp) => void;
@@ -85,6 +87,7 @@ function PcCardImpl({
   onUpdateAgent,
   onToggleRepair,
   onEditNote,
+  onEditReservation,
   onNotify,
   onRestoreHz,
   onRestartLauncher,
@@ -113,6 +116,8 @@ function PcCardImpl({
 
   const hasNoteText = Boolean(pc.serviceNote?.text?.trim());
   const outOfService = Boolean(pc.serviceNote?.outOfService);
+  const reservationActive = isReservationWindowActive(pc.reservation);
+  const reservedFromLabel = reservationActive && pc.reservation ? fmtTime(pc.reservation.from) : '';
 
   return (
     <div
@@ -145,8 +150,30 @@ function PcCardImpl({
           </span>
         )}
       </div>
-      {(outOfService || hasNoteText) && (
+      {(outOfService || hasNoteText || reservationActive) && (
         <div className="pc-service-strip" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {reservationActive && (
+            <span
+              className="reserved-badge"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                alignSelf: 'flex-start',
+                padding: '2px 7px',
+                borderRadius: 5,
+                fontSize: 11,
+                fontWeight: 700,
+                color: '#38bdf8',
+                background: 'rgba(56, 189, 248, 0.14)',
+                border: '1px solid rgba(56, 189, 248, 0.42)',
+              }}
+              title={pc.reservation?.note}
+            >
+              <Clock size={11} />
+              {tr('res.badgeFrom', { time: reservedFromLabel })}
+            </span>
+          )}
           {outOfService && (
             <span
               className="repair-badge"
@@ -359,9 +386,10 @@ function PcCardImpl({
                     {onRestartLauncher && fnItem(tr('diag.restartRiot'), <RotateCw size={15} />, () => onRestartLauncher(pc, 'riot'))}
                   </>
                 )}
-                {(onToggleRepair || onEditNote) && (
+                {(onToggleRepair || onEditNote || onEditReservation) && (
                   <>
                     <hr />
+                    {onEditReservation && fnItem(tr('res.menuAction'), <Clock size={15} />, () => onEditReservation(pc), false)}
                     {onToggleRepair &&
                       fnItem(outOfService ? tr('note.clearRepair') : tr('note.markRepair'), <Wrench size={15} />, () => onToggleRepair(pc), false)}
                     {onEditNote && fnItem(pc.serviceNote ? tr('note.editNote') : tr('note.addNote'), <StickyNote size={15} />, () => onEditNote(pc), false)}

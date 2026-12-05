@@ -261,11 +261,18 @@ export interface SiteSettings {
 }
 
 /** What the public booking map gets. No IPs, MACs, names, keys or logs. */
-export type PublicPcStatus = 'free' | 'occupied' | 'maintenance' | 'offline';
+export type PublicPcStatus = 'free' | 'occupied' | 'reserved' | 'maintenance' | 'offline';
+
+export interface PcReservation {
+  from: string;
+  to: string;
+  /** Internal staff note; never published to the public website or kiosk. */
+  note?: string;
+}
 
 export interface SitePayload {
   updatedAt: string;
-  pcs: Array<{ id: number; zone: string; status: PublicPcStatus }>;
+  pcs: Array<{ id: number; zone: string; status: PublicPcStatus; reservedFrom?: string }>;
 }
 
 export type ThemeMode = 'light' | 'dark' | 'system';
@@ -321,6 +328,9 @@ export type AuditAction =
   | 'tv.video_import'
   | 'site.content_save'
   | 'tv.screen_command'
+  | 'tv.announce'
+  | 'tournament.start'
+  | 'tournament.finish'
   | 'site.content_publish'
   | 'site.content_rollback'
   | 'media.upload'
@@ -408,6 +418,7 @@ export interface PcRecord {
   name?: string;
   overrides?: PcOverrides;
   serviceNote?: PcServiceNote;
+  reservation?: PcReservation | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -732,9 +743,66 @@ export type TvSceneType =
   | 'prices'
   | 'stream'
   | 'announcement'
-  | 'night';
+  | 'night'
+  | 'tournament';
 export type TvAnnouncementSeverity = 'info' | 'warn' | 'urgent';
 export type TvSeasonalTheme = 'none' | 'snow' | 'halloween';
+
+export type TvAnnouncementText = string | { pl?: string; ua?: string; en?: string };
+
+export interface TvAnnouncementOverlay {
+  text: TvAnnouncementText;
+  until: string;
+  screens?: string[];
+  severity?: TvAnnouncementSeverity;
+}
+
+export type TournamentFormat = 'single_elimination' | 'table';
+export type TournamentStatus = 'draft' | 'active' | 'finished';
+export type TournamentMatchStatus = 'pending' | 'live' | 'done';
+
+export interface TournamentMatch {
+  id: string;
+  round: number;
+  slot: number;
+  teamA: string;
+  teamB: string;
+  scoreA?: number;
+  scoreB?: number;
+  winner?: string;
+  pcIds?: number[];
+  status: TournamentMatchStatus;
+}
+
+export interface TournamentStanding {
+  participant: string;
+  played: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  scoreFor: number;
+  scoreAgainst: number;
+  points: number;
+}
+
+export interface Tournament {
+  id: string;
+  name: string;
+  game: string;
+  startAt: string;
+  pcIds: number[];
+  participants: string[];
+  format: TournamentFormat;
+  matches: TournamentMatch[];
+  status: TournamentStatus;
+  screenIds: string[];
+  previousScreenScenes?: Record<string, string>;
+  notifiedT10?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type PublicTournament = Omit<Tournament, 'previousScreenScenes' | 'notifiedT10'>;
 
 export interface TvSceneOptions {
   streamUrl?: string;
@@ -747,6 +815,7 @@ export interface TvSceneOptions {
   showPackages?: boolean;
   showClock?: boolean;
   largeCounters?: boolean;
+  tournamentId?: string;
 }
 
 export interface TvScene {
@@ -826,6 +895,9 @@ export interface TvDisplayConfig {
   autoPublish?: boolean;
   seasonalTheme?: TvSeasonalTheme;
   ticker?: TvTickerConfig;
+  announcement?: TvAnnouncementOverlay | null;
+  announcementTemplates?: string[];
+  activeTournament?: PublicTournament | null;
   slides: TvSlide[];
   qrCards: TvQrCard[];
   scenes: TvScene[];
@@ -848,7 +920,7 @@ export type PublicTvScene = Omit<TvScene, 'name'>;
 
 export type PublicTvDisplayConfig = Omit<
   TvDisplayConfig,
-  'localServerEnabled' | 'localServerPort' | 'autoPublish' | 'screens' | 'scenes'
+  'localServerEnabled' | 'localServerPort' | 'autoPublish' | 'announcementTemplates' | 'screens' | 'scenes'
 > & {
   /** Missing in configs stored by schemaVersion 1/2 launchers: readers treat it as one map_promo scene. */
   scenes?: PublicTvScene[];

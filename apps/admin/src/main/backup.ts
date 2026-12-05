@@ -9,6 +9,7 @@ import {
   MAX_SITE_CONTENT_BYTES,
   sanitizeMapLayout,
   sanitizeSiteContent,
+  sanitizeTournament,
   sanitizeTvConfig,
   type AppSettings,
   type MapLayout,
@@ -29,6 +30,7 @@ export interface BackupStoreLike {
   reloadFromDisk?: () => void;
   tvReloadFromDisk?: () => void;
   siteContentReloadFromDisk?: () => void;
+  tournamentsReloadFromDisk?: () => void;
 }
 
 export interface BackupManifest {
@@ -170,6 +172,12 @@ export function buildBackupEntries(store: BackupStoreLike, appVersion: string, n
   if (fs.existsSync(siteContentFile)) {
     packedFiles.push('site_content.json');
     entries.push({ name: 'site_content.json', data: fs.readFileSync(siteContentFile), mtime: now });
+  }
+
+  const tournamentsFile = path.join(store.dir, 'tournaments.json');
+  if (fs.existsSync(tournamentsFile)) {
+    packedFiles.push('tournaments.json');
+    entries.push({ name: 'tournaments.json', data: fs.readFileSync(tournamentsFile), mtime: now });
   }
 
   const manifest: BackupManifest = {
@@ -324,13 +332,24 @@ export async function validateAndImportBackupZip(
     restoredSiteContentBuf = Buffer.from(JSON.stringify(cleanSiteContent, null, 2), 'utf8');
   }
 
+  let restoredTournamentsBuf: Buffer | null = null;
+  if (entries.has('tournaments.json')) {
+    const { value: rawTournaments } = parseJsonEntry(entries, 'tournaments.json');
+    if (!Array.isArray(rawTournaments)) {
+      throw new Error('Некоректний файл tournaments.json у резервній копії');
+    }
+    const cleanList = rawTournaments.map((t) => sanitizeTournament(t)).filter((t) => t !== null);
+    restoredTournamentsBuf = Buffer.from(JSON.stringify(cleanList, null, 2), 'utf8');
+  }
+
   // 5. All checks passed: snapshot current files before overwriting
   const tvConfigFile = path.join(store.dir, 'tv-config.json');
   const tvAssetsDir = path.join(store.dir, 'tv-assets');
   const siteContentFile = path.join(store.dir, 'site_content.json');
+  const tournamentsFile = path.join(store.dir, 'tournaments.json');
   const preBackupDir = uniquePreBackupDir(store.dir, new Date());
   fs.mkdirSync(preBackupDir, { recursive: true });
-  for (const src of [store.settingsFile, store.pcsFile, store.mapFile, tvConfigFile, siteContentFile]) {
+  for (const src of [store.settingsFile, store.pcsFile, store.mapFile, tvConfigFile, siteContentFile, tournamentsFile]) {
     if (fs.existsSync(src)) {
       fs.copyFileSync(src, path.join(preBackupDir, path.basename(src)));
     }
@@ -381,6 +400,9 @@ export async function validateAndImportBackupZip(
   if (restoredSiteContentBuf !== null) {
     writeAtomicWithBak(siteContentFile, restoredSiteContentBuf);
   }
+  if (restoredTournamentsBuf !== null) {
+    writeAtomicWithBak(tournamentsFile, restoredTournamentsBuf);
+  }
 
   if ('reloadFromDisk' in store && typeof store.reloadFromDisk === 'function') {
     store.reloadFromDisk();
@@ -390,6 +412,9 @@ export async function validateAndImportBackupZip(
   }
   if ('siteContentReloadFromDisk' in store && typeof store.siteContentReloadFromDisk === 'function') {
     store.siteContentReloadFromDisk();
+  }
+  if ('tournamentsReloadFromDisk' in store && typeof store.tournamentsReloadFromDisk === 'function') {
+    store.tournamentsReloadFromDisk();
   }
 
   return { preBackupDir, manifest };

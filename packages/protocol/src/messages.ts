@@ -185,6 +185,8 @@ export interface MsgResponse {
 
 /** job.start / session.clean refused: a player is on the PC (repeat with force: true to override) */
 export const ERR_OCCUPIED = 'occupied';
+/** Maintenance refused: the PC is currently reserved or part of an active tournament (repeat with force: true to override) */
+export const ERR_RESERVED = 'reserved';
 /** Another job / clean / update is running */
 export const ERR_BUSY = 'busy';
 /** Downloaded agent does not match the expected sha256 */

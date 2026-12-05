@@ -10,6 +10,7 @@ import {
   resolveQrSrc,
   safeCardBgSrc,
   slideSignature,
+  summarizeReservedPcs,
 } from './mediaHelpers';
 import type { KioskRenderState, KioskSceneModule } from './types';
 
@@ -43,18 +44,28 @@ export function createMapPromoScene(): KioskSceneModule {
       if (titleEl) titleEl.textContent = state.i18n.ui('availability.tv.title');
       if (clockEl) clockEl.textContent = state.i18n.formatClubTime(state.now);
 
+      const reservedSummary = summarizeReservedPcs(state.status, state.mapRenderer, state.i18n);
+
       if (legendEl) {
-        const nextLegendHtml = [
+        const legendItems = [
           { cls: 'free', label: state.i18n.ui('availability.state.free') },
           { cls: 'busy', label: state.i18n.ui('availability.state.busy') },
+          ...(reservedSummary.count > 0
+            ? [{ cls: 'reserved', label: state.i18n.ui('availability.state.reserved') }]
+            : []),
           { cls: 'maint', label: state.i18n.ui('availability.state.maintenance') },
           { cls: 'off', label: state.i18n.ui('availability.state.offline') },
-        ]
+        ];
+        const keysHtml = legendItems
           .map(
             (item) =>
               `<span class="tv-key tv-key--${item.cls}"><i aria-hidden="true"></i><span>${esc(item.label)}</span></span>`,
           )
           .join('');
+        const resNoteHtml = reservedSummary.labelText
+          ? `<span class="tv-reserved-note">${esc(reservedSummary.labelText)}</span>`
+          : '';
+        const nextLegendHtml = `${keysHtml}${resNoteHtml}`;
         if (nextLegendHtml !== lastLegendHtml) {
           lastLegendHtml = nextLegendHtml;
           legendEl.innerHTML = nextLegendHtml;

@@ -47,11 +47,11 @@ const MAX_LAYOUT_COLS = 80;
 const MAX_LAYOUT_ROWS = 64;
 const MAX_PC_ID = 99_999;
 
-/** Normalizes raw PC status string to `free` | `busy` | `maintenance` | `offline`. */
+/** Normalizes raw PC status string to `free` | `busy` | `reserved` | `maintenance` | `offline`. */
 export function normState(state: unknown): string {
   const s = String(state || '').toLowerCase();
   if (s === 'occupied') return 'busy';
-  if (s === 'free' || s === 'busy' || s === 'maintenance' || s === 'offline') return s;
+  if (s === 'free' || s === 'busy' || s === 'reserved' || s === 'maintenance' || s === 'offline') return s;
   return 'offline';
 }
 

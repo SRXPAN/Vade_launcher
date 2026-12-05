@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { ERR_OCCUPIED, orderQueue, type JobMode, type LogLevel, type PcRecord, type PcRuntime } from '@vade/protocol';
+import { ERR_OCCUPIED, ERR_RESERVED, orderQueue, type JobMode, type LogLevel, type PcRecord, type PcRuntime } from '@vade/protocol';
 import type { QueueRunStatus } from '../shared/api';
 import { WorkQueue, type WorkerContext, type WorkerResult } from './workQueue';
 
@@ -11,6 +11,7 @@ export interface QueueHost {
   startJob(id: number, mode: JobMode, force: boolean): Promise<string>;
   waitFor(id: number, pred: (rt: PcRuntime) => boolean, timeoutMs: number, signal?: AbortSignal): Promise<boolean>;
   log(id: number, level: LogLevel, msg: string): void;
+  isReserved?: (id: number) => boolean;
 }
 
 export interface QueueStartOptions {
@@ -102,6 +103,10 @@ export class MaintenanceQueue extends EventEmitter<{ status: [QueueRunStatus | n
 
   private async work(id: number, mode: JobMode, ctx: WorkerContext): Promise<WorkerResult> {
     const { host } = this;
+    if (host.isReserved?.(id)) {
+      host.log(id, 'warn', 'Черга: ПК заброньовано — обслуговування пропущено');
+      return { state: 'skipped', message: 'заброньовано' };
+    }
     if (host.runtime(id).link !== 'online') {
       ctx.setMessage('Wake-on-LAN, чекаю підключення…');
       await host.wake(id, 'черга обслуговування').catch((e) => host.log(id, 'error', `WoL: ${e instanceof Error ? e.message : e}`));
@@ -120,9 +125,14 @@ export class MaintenanceQueue extends EventEmitter<{ status: [QueueRunStatus | n
     try {
       jobId = await host.startJob(id, mode, false);
     } catch (e) {
-      if ((e as { code?: string }).code === ERR_OCCUPIED) {
+      const code = (e as { code?: string }).code;
+      if (code === ERR_OCCUPIED) {
         host.log(id, 'warn', 'Черга: ПК зайнятий гравцем — спроба в кінці черги');
         return { state: 'requeue', message: 'зайнятий гравцем' };
+      }
+      if (code === ERR_RESERVED) {
+        host.log(id, 'warn', 'Черга: ПК заброньовано — обслуговування пропущено');
+        return { state: 'skipped', message: 'заброньовано' };
       }
       throw e;
     }

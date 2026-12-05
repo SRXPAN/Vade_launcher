@@ -24,6 +24,7 @@ const SCENE_TYPE_KEY: Record<TvSceneType, string> = {
   stream: 'tv.sceneType.stream',
   announcement: 'tv.sceneType.announcement',
   night: 'tv.sceneType.night',
+  tournament: 'tv.sceneType.tournament',
 };
 
 interface ScenesEditorProps {
@@ -351,6 +352,24 @@ export function TvScenesEditor({
                   </label>
                 </div>
               )}
+
+              {sc.type === 'tournament' && (
+                <div className="form-grid" style={{ marginTop: 8 }}>
+                  <div className="field">
+                    <label>{tr('tv.sceneOptTournamentId')}</label>
+                    <input
+                      className="input mono"
+                      maxLength={48}
+                      value={opts.tournamentId ?? ''}
+                      onChange={(e) =>
+                        updateScene(sc.id, (s) => {
+                          s.options = { ...(s.options ?? {}), tournamentId: e.target.value };
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           );
         })}
@@ -567,6 +586,26 @@ export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, re
           <div style={{ fontSize: 10, fontWeight: 800, color: borderCol }}>{tr(`tv.sceneSeverity.${sev}`)}</div>
           <div style={{ fontSize: 15, fontWeight: 800, marginTop: 4 }}>{opts.title || (scene.name === 'Map + Promo' ? tr('tv.sceneDefaultName') : scene.name)}</div>
           <div style={{ fontSize: 11.5, color: '#cbd5e1', marginTop: 4 }}>{opts.body || '—'}</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (scene.type === 'tournament') {
+    return (
+      <div className="tv-mini-viewport">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <strong style={{ fontSize: 12.5 }}>{tr('tv.sceneType.tournament')}</strong>
+          <span className="pill" style={{ color: '#38bdf8', borderColor: 'rgba(56,189,248,0.45)' }}>
+            4 / 8 / 16
+          </span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, flex: 1 }}>
+          {[1, 2, 3].map((r) => (
+            <div key={r} style={{ background: '#131722', borderRadius: 8, padding: 8, border: '1px solid #222a3a', fontSize: 11 }}>
+              Round {r}
+            </div>
+          ))}
         </div>
       </div>
     );

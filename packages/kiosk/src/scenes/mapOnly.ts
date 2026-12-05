@@ -1,5 +1,5 @@
 import { esc } from '../i18n';
-import { computeZoneGroups, parseUpdatedDate } from './mediaHelpers';
+import { computeZoneGroups, parseUpdatedDate, summarizeReservedPcs } from './mediaHelpers';
 import type { KioskRenderState, KioskSceneModule } from './types';
 
 export function createMapOnlyScene(): KioskSceneModule {
@@ -61,17 +61,22 @@ export function createMapOnlyScene(): KioskSceneModule {
           })
         : '';
 
-      const legendHtml = [
+      const reservedSummary = summarizeReservedPcs(state.status, state.mapRenderer, state.i18n);
+      const legendItems = [
         { cls: 'free', label: state.i18n.ui('availability.state.free') },
         { cls: 'busy', label: state.i18n.ui('availability.state.busy') },
+        ...(reservedSummary.count > 0
+          ? [{ cls: 'reserved', label: state.i18n.ui('availability.state.reserved') }]
+          : []),
         { cls: 'maint', label: state.i18n.ui('availability.state.maintenance') },
         { cls: 'off', label: state.i18n.ui('availability.state.offline') },
-      ]
+      ];
+      const legendHtml = `${legendItems
         .map(
           (item) =>
             `<span class="tv-key tv-key--${item.cls}"><i aria-hidden="true"></i><span>${esc(item.label)}</span></span>`,
         )
-        .join('');
+        .join('')}${reservedSummary.labelText ? `<span class="tv-reserved-note">${esc(reservedSummary.labelText)}</span>` : ''}`;
 
       const titleText = state.i18n.ui('availability.tv.title');
       const sig = `${state.scene.id}|${site.logo || ''}|${site.name || ''}|${titleText}|${kpiHtml}|${zoneCardsHtml}|${svgHtml}|${legendHtml}`;

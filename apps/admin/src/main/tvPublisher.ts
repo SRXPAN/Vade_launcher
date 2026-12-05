@@ -1,5 +1,13 @@
 import { EventEmitter } from 'node:events';
-import { deriveTvConfigUrl, isSecureTokenUrl, toPublicTvConfig, type SiteSettings, type TvDisplayConfig } from '@vade/protocol';
+import {
+  deriveTvConfigUrl,
+  isSecureTokenUrl,
+  toPublicTournament,
+  toPublicTvConfig,
+  type PublicTournament,
+  type SiteSettings,
+  type TvDisplayConfig,
+} from '@vade/protocol';
 import type {
   MediaUploadResult,
   TvPublishErrorCode,
@@ -140,6 +148,7 @@ export interface TvPublisherDeps {
   getHydratedConfig: () => TvDisplayConfig;
   /** Cheap `updatedAt`/`autoPublish` lookup; falls back to `getHydratedConfig()` when omitted. */
   getLocalMeta?: () => TvLocalMeta;
+  getActiveTournament?: () => PublicTournament | null;
   uploadMedia?: (bytes: Buffer, filenameHint?: string) => Promise<MediaUploadResult>;
   resolveLocalRefBytes?: (ref: string) => { bytes: Buffer; contentType: string; filename: string } | null;
   userAgent: string;
@@ -527,9 +536,17 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
 
     // Local video banners (/tv-assets/*.mp4|webm) are LAN-only: upload them to the media library (R2) first,
     // otherwise the public sanitizer drops them from the website payload.
-    const hasLocalVideo = hydratedCfg.slides.some((s) => LOCAL_VIDEO_ASSET_REF_RE.test((s.imageDataUrl ?? '').trim()));
-    const withRemoteVideos = hasLocalVideo ? await this.offloadLocalVideosBeforePublic(hydratedCfg) : hydratedCfg;
-    const publicCfg = toPublicTvConfig(withRemoteVideos);
+    const needsVideoOffload = Boolean(
+      this.d.uploadMedia &&
+        this.d.resolveLocalRefBytes &&
+        hydratedCfg.slides.some((s) => LOCAL_VIDEO_ASSET_REF_RE.test((s.imageDataUrl ?? '').trim())),
+    );
+    const withRemoteVideos = needsVideoOffload ? await this.offloadLocalVideosBeforePublic(hydratedCfg) : hydratedCfg;
+    const activeT = this.d.getActiveTournament?.() ?? null;
+    const withTournament: TvDisplayConfig = activeT
+      ? { ...withRemoteVideos, activeTournament: toPublicTournament(activeT) }
+      : { ...withRemoteVideos, activeTournament: null };
+    const publicCfg = toPublicTvConfig(withTournament);
     const cfg = this.d.uploadMedia ? await this.offloadPublicMedia(publicCfg) : publicCfg;
     const body = JSON.stringify(cfg);
     const bytes = Buffer.byteLength(body, 'utf8');

@@ -1,6 +1,20 @@
+import type { TvAnnouncementText } from '../../../protocol/src/types';
 import { esc } from '../i18n';
 import { computeZoneGroups } from './mediaHelpers';
 import type { KioskRenderState, KioskSceneModule } from './types';
+
+function resolveAnnouncementText(raw: TvAnnouncementText, lang: string): string {
+  if (typeof raw === 'string') return raw.trim();
+  if (!raw || typeof raw !== 'object') return '';
+  const mappedLang = lang === 'uk' ? 'ua' : lang;
+  const candidate =
+    (mappedLang === 'pl' ? raw.pl : mappedLang === 'ua' ? raw.ua : mappedLang === 'en' ? raw.en : undefined) ??
+    raw.pl ??
+    raw.ua ??
+    raw.en ??
+    '';
+  return String(candidate).trim();
+}
 
 export function createAnnouncementScene(): KioskSceneModule {
   let lastSig = '';
@@ -14,9 +28,23 @@ export function createAnnouncementScene(): KioskSceneModule {
 
       const site = state.siteCfg.site ?? {};
       const opts = state.scene.options ?? {};
-      const sev = opts.severity === 'urgent' || opts.severity === 'warn' ? opts.severity : 'info';
-      const title = opts.title?.trim() || state.scene.name || state.i18n.ui('availability.scenes.announcementTitle');
-      const body = opts.body?.trim() || '';
+      const overlay = state.announcement;
+      const sevRaw = overlay?.severity ?? opts.severity;
+      const sev = sevRaw === 'urgent' || sevRaw === 'warn' ? sevRaw : 'info';
+
+      const overlayBody = overlay ? resolveAnnouncementText(overlay.text, state.i18n.getLang()) : '';
+      const untilMs = overlay?.until ? Date.parse(overlay.until) : NaN;
+      const untilText = Number.isFinite(untilMs)
+        ? state.i18n.ui('availability.scenes.untilTime', { time: state.i18n.formatClubTime(new Date(untilMs)) })
+        : '';
+
+      const title = overlay
+        ? overlayBody || state.i18n.ui('availability.scenes.announcementTitle')
+        : opts.title?.trim() || state.scene.name || state.i18n.ui('availability.scenes.announcementTitle');
+      const body = overlay ? untilText : opts.body?.trim() || '';
+      const badgeLabel = overlay
+        ? state.i18n.ui('availability.scenes.emergencyBadge')
+        : sev.toUpperCase();
 
       const hasPcs = Boolean(state.status && Array.isArray(state.status.pcs) && state.status.pcs.length);
       const groups = computeZoneGroups(state.status, state.mapRenderer, state.i18n);
@@ -28,7 +56,9 @@ export function createAnnouncementScene(): KioskSceneModule {
         .join('');
 
       const heading = state.i18n.ui('availability.scenes.announcementTitle');
-      const sevLabel = state.i18n.ui(`availability.scenes.severity.${sev}`);
+      const sevLabel = overlay
+        ? state.i18n.ui('availability.scenes.emergencyBadge')
+        : state.i18n.ui(`availability.scenes.severity.${sev}`);
       const sig = `${state.scene.id}|${site.logo || ''}|${site.name || ''}|${heading}|${sevLabel}|${sev}|${title}|${body}|${pillsHtml}`;
       if (sig === lastSig && stage.querySelector('.tv-scene--announcement')) {
         const clockEl = stage.querySelector('.tv-clock');

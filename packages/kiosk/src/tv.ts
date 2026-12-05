@@ -1,5 +1,10 @@
-import { resolveScreenState, selectSceneSlides, type TvScreenStateInput } from '../../protocol/src/tv';
-import type { TvSceneOptions } from '../../protocol/src/types';
+import {
+  resolveActiveAnnouncement,
+  resolveScreenState,
+  selectSceneSlides,
+  type TvScreenStateInput,
+} from '../../protocol/src/tv';
+import type { PublicTournament, TvAnnouncementOverlay, TvSceneOptions } from '../../protocol/src/types';
 import {
   explicitScreenId,
   KIOSK_VERSION,
@@ -67,6 +72,9 @@ import { renderTicker } from './ticker';
     screens: [],
   };
   let lastSiteContent: SiteContentPayload | null = null;
+  let lastTournament: PublicTournament | null = null;
+  let sseAnnouncement: TvAnnouncementOverlay | null | undefined = undefined;
+  let announceExpiryTimer: ReturnType<typeof setTimeout> | null = null;
   let activeSceneType: TvSceneType | null = null;
   let mapLayoutSettled = false;
   let identifyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -130,6 +138,24 @@ import { renderTicker } from './ticker';
     el.classList.add('tv-scene-enter');
   }
 
+  function scheduleAnnouncementExpiry(ann: TvAnnouncementOverlay | null, nowMs: number): void {
+    if (announceExpiryTimer !== null) {
+      clearTimeout(announceExpiryTimer);
+      announceExpiryTimer = null;
+    }
+    if (!ann || previewAt) return;
+    const untilMs = Date.parse(ann.until);
+    if (!Number.isFinite(untilMs) || untilMs <= nowMs) return;
+    const delayMs = Math.min(2_147_483_647, Math.max(50, untilMs - nowMs + 50));
+    announceExpiryTimer = setTimeout(() => {
+      announceExpiryTimer = null;
+      if (sseAnnouncement && Date.parse(sseAnnouncement.until) <= Date.now()) {
+        sseAnnouncement = undefined;
+      }
+      renderCurrentScene();
+    }, delayMs);
+  }
+
   function renderCurrentScene(): void {
     // Scene schedule + banner timing (resolveScreenState, Europe/Warsaw) are re-evaluated on every render;
     // the 5 s tick below keeps a schedule rule or a banner window switching on time without a reload.
@@ -146,6 +172,20 @@ import { renderTicker } from './ticker';
         nowDate,
         clubTimeZone,
       );
+    }
+
+    const candidateAnn = sseAnnouncement !== undefined ? sseAnnouncement : (lastTvConfig.announcement ?? null);
+    const activeAnnouncement = resolveActiveAnnouncement(candidateAnn, screenId, nowDate);
+    if (!previewSceneId && activeAnnouncement) {
+      activeScene = {
+        id: '__emergency_announce__',
+        name: '',
+        type: 'announcement',
+      };
+      scheduleAnnouncementExpiry(activeAnnouncement, nowDate.getTime());
+    } else if (announceExpiryTimer !== null && !activeAnnouncement) {
+      clearTimeout(announceExpiryTimer);
+      announceExpiryTimer = null;
     }
 
     const mod = sceneModules[activeScene.type] || sceneModules.map_promo;
@@ -171,6 +211,8 @@ import { renderTicker } from './ticker';
       activeSlides,
       status: lastData,
       siteContent: lastSiteContent,
+      announcement: activeAnnouncement,
+      tournament: lastTournament ?? lastTvConfig.activeTournament ?? null,
       now: nowDate,
       timeZone: clubTimeZone,
       kioskCfg,
@@ -186,6 +228,12 @@ import { renderTicker } from './ticker';
   function applyTvConfig(cfg: TvConfigPayload): void {
     if (!cfg || typeof cfg !== 'object') return;
     lastTvConfig = cfg;
+    sseAnnouncement = undefined;
+    if (kioskCfg.mode === 'site') {
+      lastTournament = cfg.activeTournament ?? null;
+    } else if (cfg.activeTournament !== undefined) {
+      lastTournament = cfg.activeTournament ?? null;
+    }
     if (i18n.setLangFromConfig(cfg.lang)) {
       applyStaticLocaleTexts();
     }
@@ -298,6 +346,27 @@ import { renderTicker } from './ticker';
       }
     } finally {
       contentInflight = false;
+    }
+  }
+
+  let tournamentInflight = false;
+
+  async function pollTournament(): Promise<void> {
+    if (kioskCfg.mode !== 'lan' || tournamentInflight) return;
+    tournamentInflight = true;
+    try {
+      const res = await fetch(kioskCfg.tournamentUrl, {
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) return;
+      const parsed = (await res.json()) as PublicTournament | null;
+      lastTournament = parsed && typeof parsed === 'object' ? parsed : null;
+      renderCurrentScene();
+    } catch {
+      // Ignore optional tournament fetch errors on offline startup.
+    } finally {
+      tournamentInflight = false;
     }
   }
 
@@ -484,11 +553,34 @@ import { renderTicker } from './ticker';
         // Ignore malformed SSE payload
       }
     });
+    es.addEventListener('announce', (ev) => {
+      try {
+        const raw = (ev as MessageEvent<string>).data;
+        const payload = raw ? (JSON.parse(raw) as TvAnnouncementOverlay | null) : null;
+        sseAnnouncement = payload && typeof payload === 'object' ? payload : null;
+        if (reconnectEl) reconnectEl.hidden = true;
+        renderCurrentScene();
+      } catch {
+        // Ignore malformed announce SSE payload
+      }
+    });
+    es.addEventListener('tournament', (ev) => {
+      try {
+        const raw = (ev as MessageEvent<string>).data;
+        const payload = raw ? (JSON.parse(raw) as PublicTournament | null) : null;
+        lastTournament = payload && typeof payload === 'object' ? payload : null;
+        if (reconnectEl) reconnectEl.hidden = true;
+        renderCurrentScene();
+      } catch {
+        // Ignore malformed tournament SSE payload
+      }
+    });
   }
 
   void pollStatus();
   void pollTvConfig();
   void pollSiteContent();
+  void pollTournament();
 
   if (kioskCfg.mode === 'lan') {
     connectLanEvents();
