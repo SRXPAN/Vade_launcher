@@ -534,6 +534,7 @@ describe('generated site schema bundles', () => {
       expect(siteTv.defaultPublicTvConfig()).toEqual(defaultPublicTvConfig());
       const withScreens = {
         ...defaultPublicTvConfig(),
+        updatedAt: 1_700_000_000_000,
         screens: [{ id: 'lobby-1', name: 'Secret name', sceneId: 'map_promo' }, { id: '../x' }],
       };
       expect(siteTv.sanitizePublicTvConfig(withScreens)).toEqual(sanitizePublicTvConfig(withScreens));
