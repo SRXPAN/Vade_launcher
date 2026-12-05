@@ -20,6 +20,9 @@ export const MEDIA_NEGATIVE_CACHE_MS = 5 * 60_000;
 /** A hash-cache hit is re-checked on the site (HEAD /media/<key>) at most this often. */
 export const MEDIA_CACHE_RECHECK_MS = 10 * 60_000;
 const HEAD_TIMEOUT_MS = 10_000;
+/** `GET /api/media` returns up to 1000 items per page; follow `cursor` for at most this many pages. */
+export const MEDIA_LIST_MAX_PAGES = 20;
+const LIST_CURSOR_RE = /^[!-~]{1,1024}$/;
 
 /** Local copy of an R2 file, verified (signature + sha256 prefix = key) before it was written. */
 export interface CachedMediaFile {
@@ -339,23 +342,49 @@ export class MediaClient {
       const token = site.token.trim();
       if (token) headers.Authorization = `Bearer ${token}`;
 
-      const res = await (this.d.fetchImpl ?? fetch)(apiUrl, {
-        method: 'GET',
-        cache: 'no-store',
-        headers,
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      const byKey = new Map<string, MediaItem>();
+      const seenCursors = new Set<string>();
+      let cursor: string | null = null;
+      let status = 0;
+      let truncated = false;
+      for (let page = 0; page < MEDIA_LIST_MAX_PAGES; page++) {
+        const pageUrl = new URL(apiUrl);
+        if (cursor) pageUrl.searchParams.set('cursor', cursor);
+        const res = await (this.d.fetchImpl ?? fetch)(pageUrl.toString(), {
+          method: 'GET',
+          cache: 'no-store',
+          headers,
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        status = res.status;
 
-      const parsed = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-      if (!res.ok || !parsed || parsed.ok === false || !Array.isArray(parsed.items)) {
-        const errText =
-          (typeof parsed?.error === 'string' && parsed.error.trim()) ||
-          `HTTP ${res.status} ${res.statusText}`.trim();
-        return { ok: false, items: [], status: res.status, error: errText, ms: Date.now() - started };
+        const parsed = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+        if (!res.ok || !parsed || parsed.ok === false || !Array.isArray(parsed.items)) {
+          const errText =
+            (typeof parsed?.error === 'string' && parsed.error.trim()) ||
+            `HTTP ${res.status} ${res.statusText}`.trim();
+          return { ok: false, items: [], status: res.status, error: errText, ms: Date.now() - started };
+        }
+        for (const item of parsed.items.map(parseMediaItem)) {
+          if (item && !byKey.has(item.key)) byKey.set(item.key, item);
+        }
+
+        const next = parsed.truncated === true && typeof parsed.cursor === 'string' ? parsed.cursor : null;
+        if (!next || !LIST_CURSOR_RE.test(next) || seenCursors.has(next)) {
+          truncated = false;
+          break;
+        }
+        seenCursors.add(next);
+        cursor = next;
+        truncated = true; // stays true only if the page cap is hit
       }
-
-      const items = parsed.items.map(parseMediaItem).filter((x): x is MediaItem => x !== null);
-      return { ok: true, items, status: res.status, ms: Date.now() - started };
+      return {
+        ok: true,
+        items: [...byKey.values()],
+        status,
+        ...(truncated ? { truncated: true } : {}),
+        ms: Date.now() - started,
+      };
     } catch (e) {
       const err = e as Error & { cause?: { code?: string } };
       return { ok: false, items: [], error: err.cause?.code ?? err.message, ms: Date.now() - started };

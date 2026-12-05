@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { defaultSiteContent, defaultTvConfig, MEDIA_MAX_IMAGE_BYTES, type SiteSettings } from '@vade/protocol';
-import { MediaClient } from '../src/main/mediaClient';
+import { MEDIA_LIST_MAX_PAGES, MediaClient } from '../src/main/mediaClient';
 import { TvPublisher } from '../src/main/tvPublisher';
 import { TvStore } from '../src/main/tvStore';
 import { collectMediaUsage } from '../src/shared/mediaUsage';
@@ -310,6 +310,46 @@ describe('MediaClient, TvPublisher R2 offload, TvStore & usage map (task 11)', (
     });
     expect(await third.uploadBuffer(ONE_BY_ONE_PNG, 'a.png')).toMatchObject({ ok: true, deduplicated: true });
     expect(posts).toBe(2);
+  });
+
+  it('list() follows the site cursor until truncated is false (capped)', async () => {
+    const item = (i: number) => ({
+      key: `${i.toString(16).padStart(24, '0')}.webp`,
+      contentType: 'image/webp',
+      size: 10,
+      uploadedAt: '2026-12-05T12:00:00.000Z',
+    });
+    const urls: string[] = [];
+    const pages = (total: number) =>
+      (async (input: RequestInfo | URL) => {
+        const url = new URL(String(input));
+        urls.push(url.toString());
+        const page = Number(url.searchParams.get('cursor')?.replace('c', '') ?? '0');
+        const more = page + 1 < total;
+        return new Response(
+          JSON.stringify({ ok: true, items: [item(page * 2), item(page * 2 + 1)], truncated: more, cursor: more ? `c${page + 1}` : null }),
+          { status: 200 },
+        );
+      }) as typeof fetch;
+
+    const client = new MediaClient({ dataDir: tmp, getSiteSettings: () => siteCfg, userAgent: 'Vade-Test/1.0', fetchImpl: pages(3) });
+    const res = await client.list();
+    expect(res.ok).toBe(true);
+    expect(res.items).toHaveLength(6);
+    expect(res.truncated).toBeUndefined();
+    expect(urls).toEqual([
+      'https://vade.club/api/media',
+      'https://vade.club/api/media?cursor=c1',
+      'https://vade.club/api/media?cursor=c2',
+    ]);
+
+    urls.length = 0;
+    const endless = new MediaClient({ dataDir: tmp, getSiteSettings: () => siteCfg, userAgent: 'Vade-Test/1.0', fetchImpl: pages(1000) });
+    const capped = await endless.list();
+    expect(capped.ok).toBe(true);
+    expect(urls).toHaveLength(MEDIA_LIST_MAX_PAGES);
+    expect(capped.items).toHaveLength(MEDIA_LIST_MAX_PAGES * 2);
+    expect(capped.truncated).toBe(true);
   });
 
   it('collectMediaUsage maps /media/… across TV slides, QR cards, and SiteContent gallery', () => {

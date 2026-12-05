@@ -507,6 +507,8 @@ export interface MediaUploadResult {
 export interface MediaListResult {
   ok: boolean;
   items: MediaItem[];
+  /** More files exist on the site than were listed (page cap reached). */
+  truncated?: boolean;
   status?: number;
   error?: string;
   code?: MediaErrorCode;
