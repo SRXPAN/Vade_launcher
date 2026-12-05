@@ -21,6 +21,7 @@ import type {
   PcRecord,
   PcRuntime,
   RestartLauncherApp,
+  SiteContent,
   SteamLoginResult,
   ThemeMode,
   TvDisplayConfig,
@@ -390,6 +391,60 @@ export interface MapPublishStatus {
   retryAt: string | null;
 }
 
+export interface SiteContentVersion {
+  id: number;
+  createdAt: number;
+  note: string;
+  bytes: number;
+}
+
+export interface SiteContentPublishResult {
+  ok: boolean;
+  url?: string;
+  status?: number;
+  updatedAt?: number;
+  bytes?: number;
+  error?: string;
+  ms: number;
+}
+
+export interface SiteContentPullResult {
+  ok: boolean;
+  content?: SiteContent;
+  updatedAt?: number | null;
+  hasDefaults?: boolean;
+  hasRemote?: boolean;
+  error?: string;
+  ms: number;
+}
+
+export interface SiteContentVersionsResult {
+  ok: boolean;
+  versions: SiteContentVersion[];
+  status?: number;
+  error?: string;
+  ms: number;
+}
+
+export interface SiteContentRollbackResult {
+  ok: boolean;
+  rolledBackTo?: number;
+  updatedAt?: number;
+  bytes?: number;
+  status?: number;
+  error?: string;
+  ms: number;
+}
+
+export interface SiteContentStatus {
+  busy: boolean;
+  lastPullAt: string | null;
+  lastPublishAt: string | null;
+  lastResult: SiteContentPublishResult | null;
+  remoteUpdatedAt: number | null;
+  lastError: string | null;
+}
+
 export interface VadeApi {
   getAppInfo(): Promise<AppInfo>;
   getSettings(): Promise<AppSettings>;
@@ -419,6 +474,14 @@ export interface VadeApi {
   publishMapLayout(): Promise<MapPublishResult>;
   getMapPublishStatus(): Promise<MapPublishStatus>;
   onMapPublishStatus(cb: (s: MapPublishStatus) => void): () => void;
+  siteContentGet(): Promise<SiteContent>;
+  siteContentSave(content: SiteContent): Promise<SiteContent>;
+  siteContentPull(): Promise<SiteContentPullResult>;
+  siteContentPublish(note?: string): Promise<SiteContentPublishResult>;
+  siteContentVersions(): Promise<SiteContentVersionsResult>;
+  siteContentRollback(id: number): Promise<SiteContentRollbackResult>;
+  siteContentStatus(): Promise<SiteContentStatus>;
+  onSiteContentStatus(cb: (s: SiteContentStatus) => void): () => void;
   getRuntimes(): Promise<PcRuntime[]>;
   runAction(action: PcAction, pcIds: number[], opts?: ActionOptions): Promise<ActionResult[]>;
   getLogs(pcId: number): Promise<UiLogLine[]>;
@@ -511,6 +574,13 @@ export const IPC = {
   mapImport: 'map:import',
   mapPublish: 'map:publish',
   mapPublishStatus: 'map:publish-status',
+  siteContentGet: 'site:content-get',
+  siteContentSave: 'site:content-save',
+  siteContentPull: 'site:content-pull',
+  siteContentPublish: 'site:content-publish',
+  siteContentVersions: 'site:content-versions',
+  siteContentRollback: 'site:content-rollback',
+  siteContentStatus: 'site:content-status',
   runtimesGet: 'rt:get',
   actionRun: 'action:run',
   logsGet: 'logs:get',
@@ -580,4 +650,5 @@ export const IPC = {
   tvServerLogsUpdate: 'tv:server-logs-update',
   tvPublishUpdate: 'tv:publish-update',
   mapPublishUpdate: 'map:publish-update',
+  siteContentStatusUpdate: 'site:content-status-update',
 } as const;

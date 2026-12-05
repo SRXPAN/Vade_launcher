@@ -23,9 +23,14 @@ describe('site schema and kiosk bundle sync', () => {
   it('generates CSP-safe site schemas and kiosk assets free of forbidden patterns', async () => {
     const genScriptUrl = pathToFileURL(path.join(repoRoot, 'scripts', 'generate-site-schemas.mjs')).href;
     const { buildSiteSchemaOutputs } = (await import(genScriptUrl)) as {
-      buildSiteSchemaOutputs: () => Promise<{ 'tv-schema.js': string; 'map-schema.js': string }>;
+      buildSiteSchemaOutputs: () => Promise<{
+        'tv-schema.js': string;
+        'map-schema.js': string;
+        'site-content-schema.js': string;
+      }>;
     };
     const schemaOutputs = await buildSiteSchemaOutputs();
+    expect(Object.keys(schemaOutputs).sort()).toEqual(['map-schema.js', 'site-content-schema.js', 'tv-schema.js']);
 
     for (const [name, content] of Object.entries(schemaOutputs)) {
       expect(content.includes('\r\n'), name).toBe(false);
@@ -54,9 +59,14 @@ describe('site schema and kiosk bundle sync', () => {
 
     const genScriptUrl = pathToFileURL(path.join(repoRoot, 'scripts', 'generate-site-schemas.mjs')).href;
     const { buildSiteSchemaOutputs } = (await import(genScriptUrl)) as {
-      buildSiteSchemaOutputs: () => Promise<{ 'tv-schema.js': string; 'map-schema.js': string }>;
+      buildSiteSchemaOutputs: () => Promise<{
+        'tv-schema.js': string;
+        'map-schema.js': string;
+        'site-content-schema.js': string;
+      }>;
     };
     const schemaOutputs = await buildSiteSchemaOutputs();
+    expect(Object.keys(schemaOutputs).sort()).toEqual(['map-schema.js', 'site-content-schema.js', 'tv-schema.js']);
 
     for (const [name, expected] of Object.entries(schemaOutputs)) {
       const sitePath = path.join(siteRepoDir, 'functions', '_lib', name);

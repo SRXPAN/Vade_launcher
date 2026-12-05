@@ -428,6 +428,8 @@ export const uk = {
   'audit.action.tv.publish': 'Опубліковано TV-екран на сайт',
   'audit.action.tv.server_toggle': 'Змінено стан локального TV-сервера',
   'audit.action.tv.server_restart': 'Перезапущено локальний TV-сервер',
+  'audit.action.site.content_publish': 'Опубліковано контент сайту',
+  'audit.action.site.content_rollback': 'Відкочено контент сайту до попередньої версії',
   'tv.title': 'TV-екран залу',
   'tv.subtitle': 'Жива 2D-карта ПК (60%) + промо-банери 16:9 та QR-картки (40%)',
   'tv.unlockHint': 'Для редагування банерів, QR-карток і публікації потрібен режим «Власник» (PIN).',
