@@ -399,8 +399,12 @@ export interface SiteContentRollbackResult {
   ms: number;
 }
 
+export type SiteContentSyncState = 'unknown' | 'synced' | 'outdated' | 'unreachable';
+
 export interface SiteContentStatus {
   busy: boolean;
+  syncState: SiteContentSyncState;
+  checkedAt: string | null;
   lastPullAt: string | null;
   lastPublishAt: string | null;
   lastResult: SiteContentPublishResult | null;
@@ -443,6 +447,7 @@ export interface VadeApi {
   siteContentPublish(note?: string): Promise<SiteContentPublishResult>;
   siteContentVersions(): Promise<SiteContentVersionsResult>;
   siteContentRollback(id: number): Promise<SiteContentRollbackResult>;
+  siteContentCheckRemote(): Promise<SiteContentStatus>;
   siteContentStatus(): Promise<SiteContentStatus>;
   onSiteContentStatus(cb: (s: SiteContentStatus) => void): () => void;
   getRuntimes(): Promise<PcRuntime[]>;
@@ -543,6 +548,7 @@ export const IPC = {
   siteContentPublish: 'site:content-publish',
   siteContentVersions: 'site:content-versions',
   siteContentRollback: 'site:content-rollback',
+  siteContentCheckRemote: 'site:content-check-remote',
   siteContentStatus: 'site:content-status',
   runtimesGet: 'rt:get',
   actionRun: 'action:run',

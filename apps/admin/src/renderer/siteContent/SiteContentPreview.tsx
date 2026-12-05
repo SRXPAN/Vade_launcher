@@ -1,0 +1,293 @@
+import { ArrowUpRight, CalendarCheck, Eye, Radio, Star, Tag } from 'lucide-react';
+import { useState } from 'react';
+import { sanitizeTimestampIso, type SiteContent, type SiteContentLang } from '@vade/protocol';
+import { useI18n } from '../i18n';
+import {
+  formatPromoDateWindow,
+  resolveLocalized,
+  SITE_CONTENT_LANG_LABELS,
+  SITE_CONTENT_LANGS,
+  WEEK_DAYS,
+  type ContentSectionId,
+} from './helpers';
+
+interface PreviewProps {
+  content: SiteContent;
+  activeSection: ContentSectionId;
+}
+
+const PROMO_BADGE_UI: Record<SiteContentLang, string> = {
+  pl: 'Promo',
+  uk: 'Акція',
+  en: 'Promo',
+  ru: 'Акция',
+};
+
+const LIVE_BADGE_UI: Record<SiteContentLang, string> = {
+  pl: 'Na żywo',
+  uk: 'Наживо',
+  en: 'Live',
+  ru: 'В эфире',
+};
+
+const PRICE_FROM_UI: Record<SiteContentLang, string> = {
+  pl: 'od {price}',
+  uk: 'від {price}',
+  en: 'from {price}',
+  ru: 'от {price}',
+};
+
+function lowestHourlyPrice(content: SiteContent): number | null {
+  const prices: number[] = [];
+  for (const z of content.zones ?? []) {
+    if (typeof z.price === 'number' && Number.isFinite(z.price)) prices.push(z.price);
+    for (const r of z.rates ?? []) {
+      if (typeof r.price === 'number' && Number.isFinite(r.price)) prices.push(r.price);
+    }
+  }
+  return prices.length > 0 ? Math.min(...prices) : null;
+}
+
+/** Website-styled dark VADE Cyber Club live preview of edited content blocks. */
+export function SiteContentPreview({ content, activeSection }: PreviewProps) {
+  const { t } = useI18n();
+  const [previewLang, setPreviewLang] = useState<SiteContentLang>('pl');
+
+  const nowMs = Date.now();
+  const promo = content.promoBar;
+  const promoText = resolveLocalized(promo?.text, previewLang);
+  const startIso = sanitizeTimestampIso(promo?.startAt);
+  const endIso = sanitizeTimestampIso(promo?.endAt);
+  const promoInWindow =
+    Boolean(promo?.enabled) &&
+    Boolean(promoText.trim()) &&
+    (startIso === null || nowMs >= Date.parse(startIso)) &&
+    (endIso === null || nowMs <= Date.parse(endIso));
+  const promoWindowStr = formatPromoDateWindow(promo?.startAt, promo?.endAt);
+
+  const live = content.liveStream;
+  const offIso = sanitizeTimestampIso(live?.autoOffAt);
+  const liveActiveNow =
+    Boolean(live?.active) &&
+    Boolean(live?.url?.trim()) &&
+    (offIso === null || nowMs < Date.parse(offIso));
+
+  const minPrice = lowestHourlyPrice(content);
+  const currency = previewLang === 'pl' || previewLang === 'en' ? 'zł/h' : 'зл/год';
+  const highlights = (content.highlights ?? []).map((h) => resolveLocalized(h, previewLang)).filter(Boolean);
+  const games = (content.games ?? []).map((g) => resolveLocalized(g, previewLang)).filter(Boolean);
+  const firstException = content.hours?.exceptions?.[0];
+
+  return (
+    <aside className="section sc-preview-shell">
+      <div className="sc-preview-top">
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13.5 }}>
+          <Eye size={15} /> {t('siteContent.previewTitle')}
+        </span>
+        <div className="segmented">
+          {SITE_CONTENT_LANGS.map((l) => (
+            <button
+              key={l}
+              type="button"
+              className={previewLang === l ? 'active' : ''}
+              onClick={() => setPreviewLang(l)}
+            >
+              {SITE_CONTENT_LANG_LABELS[l]}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Authentic VADE website dark preview container */}
+      <div className="sc-preview">
+        <div className="sc-pv-hero-head">
+          <div className="sc-pv-logo">V</div>
+          <div>
+            <div className="sc-pv-title">VADE</div>
+            <div className="sc-pv-badges">
+              <span className="sc-pv-chip">
+                <span className="sc-pv-dot" />
+                {firstException
+                  ? `${firstException.date.slice(8, 10)}.${firstException.date.slice(5, 7)} — ${firstException.hours}`
+                  : content.hours?.mon || '12:00-00:00'}
+              </span>
+              {minPrice !== null && (
+                <span className="sc-pv-chip">
+                  {PRICE_FROM_UI[previewLang].replace('{price}', `${minPrice} ${currency}`)}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Live stream block */}
+        {(liveActiveNow || (live?.active && activeSection === 'stream')) && (
+          <div className={`sc-pv-live ${liveActiveNow ? '' : 'is-muted'}`}>
+            <span className="sc-pv-live-badge">
+              <Radio size={12} /> {LIVE_BADGE_UI[previewLang]}
+            </span>
+            <div className="sc-pv-live-text">
+              <strong>{resolveLocalized(live?.text, previewLang) || 'Transmisja na żywo'}</strong>
+              <span>{resolveLocalized(live?.subtitle, previewLang)}</span>
+            </div>
+            <ArrowUpRight size={15} />
+          </div>
+        )}
+
+        {/* Promo bar block */}
+        {(promoInWindow || (promo?.enabled && promoText)) && (
+          <div className={`sc-pv-promo ${promoInWindow ? '' : 'is-scheduled'}`}>
+            <span className="sc-pv-promo-badge">
+              <Tag size={12} /> {PROMO_BADGE_UI[previewLang]}
+            </span>
+            <span className="sc-pv-promo-text">{promoText}</span>
+            {promo?.url && <ArrowUpRight size={15} className="sc-pv-promo-arrow" />}
+          </div>
+        )}
+        {promo?.enabled && !promoInWindow && promoText && (
+          <div className="sc-pv-meta">
+            {t('siteContent.previewOutsideWindow')} {promoWindowStr ? `(${promoWindowStr})` : ''}
+          </div>
+        )}
+
+        {/* Booking CTA */}
+        {content.booking?.url && (
+          <div className="sc-pv-cta">
+            <span className="sc-pv-cta-ico">
+              <CalendarCheck size={16} />
+            </span>
+            <div className="sc-pv-cta-text">
+              <strong>{resolveLocalized(content.booking.title, previewLang) || 'Zarezerwuj PC'}</strong>
+              <span>{resolveLocalized(content.booking.subtitle, previewLang) || content.booking.url}</span>
+            </div>
+            <ArrowUpRight size={16} />
+          </div>
+        )}
+
+        {/* Highlights & Games */}
+        {(highlights.length > 0 || games.length > 0) && (
+          <div className="sc-pv-kit">
+            {highlights.length > 0 && <div className="sc-pv-specs">{highlights.join(' · ')}</div>}
+            {games.length > 0 && (
+              <div className="sc-pv-games">
+                {games.slice(0, 10).map((g, i) => (
+                  <span key={i} className="sc-pv-game-pill">
+                    {g}
+                  </span>
+                ))}
+                {games.length > 10 && <span className="sc-pv-game-pill">+{games.length - 10}</span>}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Section-specific contextual preview */}
+        {activeSection === 'hours' && (
+          <div className="sc-pv-card">
+            <div className="sc-pv-card-title">{t('siteContent.previewHours')}</div>
+            <div className="sc-pv-rows">
+              {WEEK_DAYS.map((day) => (
+                <div key={day} className="sc-pv-row">
+                  <span>{day.toUpperCase()}</span>
+                  <span className="mono">{content.hours?.[day] || '—'}</span>
+                </div>
+              ))}
+            </div>
+            {(content.hours?.exceptions?.length ?? 0) > 0 && (
+              <div className="sc-pv-sub">
+                {(content.hours?.exceptions ?? []).slice(0, 4).map((ex, i) => (
+                  <div key={i} className="sc-pv-row">
+                    <span>
+                      <strong>{ex.date}</strong> · {resolveLocalized(ex.note, previewLang)}
+                    </span>
+                    <span className="mono">{ex.hours}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeSection === 'pricing' && (
+          <div className="sc-pv-card">
+            <div className="sc-pv-card-title">{t('siteContent.previewZones')}</div>
+            <div className="sc-pv-zones">
+              {(content.zones ?? []).map((z, i) => {
+                const badge = resolveLocalized(z.badge, previewLang);
+                return (
+                  <div key={i} className={`sc-pv-zone ${z.featured ? 'is-featured' : ''}`}>
+                    <div className="sc-pv-zone-top">
+                      <strong>{resolveLocalized(z.name, previewLang) || '—'}</strong>
+                      {badge && <span className="sc-pv-zone-badge">{badge}</span>}
+                    </div>
+                    {(z.rates?.length ?? 0) > 0 ? (
+                      z.rates!.map((r, ri) => (
+                        <div key={ri} className="sc-pv-row">
+                          <span>{resolveLocalized(r.days, previewLang)}</span>
+                          <strong>
+                            {r.price} {currency}
+                          </strong>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="sc-pv-row">
+                        <span>{t('siteContent.singlePrice')}</span>
+                        <strong>{z.price !== '' && z.price !== undefined ? `${z.price} ${currency}` : '—'}</strong>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {(content.packages?.length ?? 0) > 0 && (
+              <div className="sc-pv-sub">
+                {content.packages!.map((p, i) => (
+                  <div key={i} className="sc-pv-row">
+                    <span>{resolveLocalized(p.name, previewLang)}</span>
+                    <strong>{p.price !== '' ? `${p.price} zł` : '—'}</strong>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeSection === 'reviewsFaq' && (
+          <div className="sc-pv-card">
+            <div className="sc-pv-card-title">{t('siteContent.previewReviewsFaq')}</div>
+            {(content.reviews?.quotes ?? []).slice(0, 2).map((q, i) => (
+              <div key={i} className="sc-pv-quote">
+                <div className="sc-pv-stars">
+                  {Array.from({ length: q.stars ?? 5 }).map((_, si) => (
+                    <Star key={si} size={11} fill="currentColor" />
+                  ))}
+                  <span>{q.author || 'Guest'}</span>
+                </div>
+                <p>{resolveLocalized(q.text, previewLang)}</p>
+              </div>
+            ))}
+            {(content.faq ?? []).slice(0, 3).map((f, i) => (
+              <div key={i} className="sc-pv-row">
+                <span>{resolveLocalized(f.q, previewLang) || '—'}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {activeSection === 'socialsLinks' && (
+          <div className="sc-pv-card">
+            <div className="sc-pv-card-title">{t('siteContent.previewLinks')}</div>
+            <div className="sc-pv-rows">
+              {(content.links ?? []).slice(0, 5).map((l, i) => (
+                <div key={i} className="sc-pv-link">
+                  <span>{resolveLocalized(l.title, previewLang) || l.id || l.url}</span>
+                  <ArrowUpRight size={13} />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}

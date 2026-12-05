@@ -30,7 +30,7 @@
 | 07 | `/api/site-content` | `готово` | `feat/06-unified-kiosk-schema` `893f418` (site) | Винесення контенту в `vade/content.default.json`, `/api/site-content` (+ `/versions`, `/rollback`), D1 30 версій, санітайзер 64 КБ, `sw.js` `vade-v12` |
 | 08 | Нові блоки сайту | `готово` | `feat/08-site-new-blocks` `d5e8c8d` (site) | `hours.exceptions`, `promoBar` (`Europe/Warsaw`, UTM, `promo_click`, WCAG AA), `liveStream.autoOffAt`, ціна з нових даних, 4 мови `ui` |
 | 09 | Модель контенту в лаунчері | `готово` | `feat/09-site-content-model` (launcher + site schema) | Модель `SiteContent`, `SiteContentStore`, `SiteContentPublisher`, IPC, аудит і бекап |
-| 10 | Вкладка «Контент» | `не почато` | — | — |
+| 10 | Вкладка «Контент» | `готово` | `feat/10-site-content-ui` (launcher) | Вкладка «Сайт → Контент», режим Власника, 4 мови `pl/uk/en/ru` з підсвіткою порожніх, `SaveBar`, синхронізація, історія/відкат, «На TV» з датами, імпорт ігор з матриці і превʼю сайту |
 | 11 | Медіатека R2 | `не почато` | — | Потрібен R2-бакет (власник) |
 | 12 | Реєстр екранів | `не почато` | — | — |
 | 13 | Сцени | `не почато` | — | Сцена `stream` потребує `frame-src` для Twitch/YouTube у `vade/_headers` |
@@ -236,3 +236,11 @@
 - **Тести**: `packages/protocol/test/{siteContent,siteSync}.test.ts`, `apps/admin/test/siteContent.test.ts`.
 - **Гілка**: `feat/09-site-content-model` (від `feat/06-unified-kiosk-schema` у launcher).
 - **Результат**: `npm run typecheck` — exit 0 (`protocol`, `kiosk`, `agent`, `admin`); `npm test` — 27/27 файлів, 229/229 тестів зелені (25/27 у sandbox + `agent.test.ts` та `siteSync.test.ts` поза sandbox); у `VADE_Cyber_Club` `node --test tests/*.test.mjs` (50/50), `check-headers.mjs` і `check-xss-lint.mjs` пройшли. Виконано незалежне рев'ю і виправлено всі знайдені зауваження.
+
+### 10 — Вкладка «Сайт → Контент»
+
+- **Файли (launcher)**: `packages/protocol/src/{warsawTime,types,tv,siteContent,index}.ts`, `apps/admin/src/shared/api.ts`, `apps/admin/src/preload/index.ts`, `apps/admin/src/main/{siteContentPublisher,index}.ts`, `apps/admin/src/renderer/{App,SiteContentView,useDraft,styles.css}`, `apps/admin/src/renderer/siteContent/{helpers,LocalizedInputs,HoursPricingEditors,PromoStreamEditors,ListsEditors,SiteContentPreview}.tsx?ts`, `apps/admin/src/renderer/i18n/{uk,pl,en}.ts`.
+- **Зміни**: нова вкладка `SiteContentView` («Сайт → Контент») поруч із «Інтеграція з сайтом», доступ лише для Власника (`siteContent.unlockHint`); редактори Годин (тиждень + винятки), Цін (зони, тарифи по днях, характеристики, пакети), Акційної смужки (4 мови, `Europe/Warsaw` дати, посилання, кнопка «Відправити також на TV» з копіюванням `startAt`/`endAt` у `TvSlide`), Стріму («Ми в ефірі» з автовимкненням через N год і «Завершити»), Бронювання, Ігор (кнопка «Підтягнути з матриці ігор» для `clubAppIds`), Заліза, Відгуків, FAQ, Соцмереж і Посилань із переміщенням `↑ ↓` та видаленням; 4-мовні поля `pl / uk / en / ru` поруч із підсвіткою порожніх перекладів; `SaveBar` на базі `useEntityDraft`, «Опублікувати», статус «На сайті актуально / застаріло» (`checkRemote` + `markLocalChanged`), модалка «Історія версій» із відкатом та живе темне превʼю у стилі сайту.
+- **Тести**: `packages/protocol/test/tv.test.ts` (`TvSlide` `startAt`/`endAt`), `apps/admin/test/siteContent.test.ts` (`checkRemote`, `markLocalChanged`, `resetRemote`, `resolveClubGameNames`, `mergeClubGames`, `getMissingLangs`, `isoToWarsawInput`/`warsawInputToIso`, `computeStreamAutoOffIso`, `buildPromoTvSlide`).
+- **Гілка**: `feat/10-site-content-ui` (від `feat/09-site-content-model` у launcher).
+- **Результат**: `npm run typecheck` — exit 0; `npm run build:admin` — exit 0 (`apps/admin/out`); `npm test` — 27/27 файлів, 232/232 тести зелені (25/27 у sandbox + `agent.test.ts` і `siteSync.test.ts` поза sandbox); у `VADE_Cyber_Club` `node --test tests/*.test.mjs` (`50/50`), `check-headers.mjs` і `check-xss-lint.mjs` пройшли.

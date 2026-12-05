@@ -1,4 +1,5 @@
 import { deriveSiteEndpointUrl } from './siteUrl';
+import { sanitizeTimestamp } from './warsawTime';
 
 export const SITE_CONTENT_SCHEMA_VERSION = 1 as const;
 export const SUPPORTED_SITE_CONTENT_SCHEMA_VERSIONS = [1] as const;
@@ -189,7 +190,6 @@ const CSS_VAR_COLOR_RE = /^var\(--accent(?:-2)?\)$/;
 const CTRL_RE = /[\u0000-\u001f\u007f]/g;
 const INVISIBLE_FORMAT_RE = /[\u0000-\u001f\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 const STRICT_TEL_RE = /^tel:\+?[0-9]{5,20}$/;
-const WARSAW_TIMEZONE = 'Europe/Warsaw';
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -261,82 +261,6 @@ function sanitizeDateYmd(v: unknown): string | null {
   const parsed = new Date(`${s}T00:00:00Z`);
   if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== s) return null;
   return s;
-}
-
-function zonedWallTimeToMs(
-  y: number,
-  m: number,
-  d: number,
-  hh: number,
-  mm: number,
-  ss: number,
-  timeZone = WARSAW_TIMEZONE,
-): number {
-  const utcGuess = Date.UTC(y, m - 1, d, hh, mm, ss);
-  try {
-    const fmtParts = (ms: number) => {
-      const parts = new Intl.DateTimeFormat('en-GB', {
-        timeZone,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hourCycle: 'h23',
-      }).formatToParts(new Date(ms));
-      const get = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)?.value);
-      return Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
-    };
-    const candidate = utcGuess - (fmtParts(utcGuess) - utcGuess);
-    return utcGuess - (fmtParts(candidate) - candidate);
-  } catch {
-    return utcGuess;
-  }
-}
-
-function sanitizeTimestamp(v: unknown): number | string | null {
-  if (v === null || v === undefined || v === '') return null;
-  if (typeof v === 'number') {
-    return Number.isFinite(v) && v > 0 ? Math.floor(v) : null;
-  }
-  if (typeof v === 'string') {
-    const s = cleanStr(v, 64);
-    if (!s) return null;
-    if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
-      const ms = Date.parse(s);
-      return Number.isNaN(ms) ? null : new Date(ms).toISOString();
-    }
-    const naive = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?)?$/);
-    if (naive) {
-      const y = Number(naive[1]);
-      const m = Number(naive[2]);
-      const d = Number(naive[3]);
-      const hh = Number(naive[4] ?? '0');
-      const mm = Number(naive[5] ?? '0');
-      const ss = Number(naive[6] ?? '0');
-      const msPart = Number((naive[7] ?? '0').padEnd(3, '0'));
-      const calCheck = new Date(Date.UTC(y, m - 1, d));
-      if (
-        m >= 1 &&
-        m <= 12 &&
-        d >= 1 &&
-        d <= 31 &&
-        calCheck.getUTCFullYear() === y &&
-        calCheck.getUTCMonth() === m - 1 &&
-        calCheck.getUTCDate() === d &&
-        hh <= 23 &&
-        mm <= 59 &&
-        ss <= 59
-      ) {
-        return new Date(zonedWallTimeToMs(y, m, d, hh, mm, ss, WARSAW_TIMEZONE) + msPart).toISOString();
-      }
-      return null;
-    }
-    const ms = Date.parse(s);
-    if (!Number.isNaN(ms)) return new Date(ms).toISOString();
-  }
-  return null;
 }
 
 function sanitizePrice(v: unknown): number | '' {

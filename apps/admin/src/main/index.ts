@@ -271,8 +271,10 @@ function start(): void {
       if (!deriveTvConfigUrl(saved.site.url)) {
         tvPublisher.cancelPending();
         tvPublisher.resetRemote();
+        siteContentPublisher.resetRemote();
       } else {
         void tvPublisher.checkRemote();
+        void siteContentPublisher.checkRemote();
       }
     }
     if (JSON.stringify(prev.backup) !== JSON.stringify(saved.backup)) autoBackup.reconfigure();
@@ -376,7 +378,9 @@ function start(): void {
   ipcMain.handle(IPC.siteContentGet, () => siteContentStore.get());
   ipcMain.handle(IPC.siteContentSave, (_e, content: SiteContent) => {
     role.requireOwner('site.content');
-    return siteContentStore.save(content);
+    const saved = siteContentStore.save(content);
+    siteContentPublisher.markLocalChanged();
+    return saved;
   });
   ipcMain.handle(IPC.siteContentPull, () => {
     role.requireOwner('site.content');
@@ -394,6 +398,7 @@ function start(): void {
     role.requireOwner('site.content');
     return siteContentPublisher.rollback(Number(id));
   });
+  ipcMain.handle(IPC.siteContentCheckRemote, () => siteContentPublisher.checkRemote());
   ipcMain.handle(IPC.siteContentStatus, () => siteContentPublisher.status());
   ipcMain.handle(IPC.mapExport, async (_e, layout: unknown) => {
     if (!win) return { ok: false };

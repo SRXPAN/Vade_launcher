@@ -1,0 +1,530 @@
+import {
+  CalendarClock,
+  Coins,
+  DownloadCloud,
+  FileText,
+  Gamepad2,
+  History,
+  LoaderCircle,
+  Lock,
+  Megaphone,
+  MessageSquareQuote,
+  Radio,
+  RefreshCw,
+  RotateCcw,
+  Share2,
+  Upload,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  defaultSiteContent,
+  deriveSiteContentUrl,
+  type AppSettings,
+  type PcRecord,
+  type PcRuntime,
+  type SiteContent,
+} from '@vade/protocol';
+import type { SiteContentStatus, SiteContentSyncState, SiteContentVersion } from '../shared/api';
+import { api, errorText } from './api';
+import { fmtDateTime } from './format';
+import { useI18n, type I18nKey } from './i18n';
+import { useRole } from './role';
+import { SaveBar } from './SaveBar';
+import {
+  countSectionMissingTranslations,
+  estimateContentBytes,
+  getMaxSiteContentKb,
+  type ContentSectionId,
+} from './siteContent/helpers';
+import { HoursEditor, PricingEditor } from './siteContent/HoursPricingEditors';
+import { BookingGamesEditor, ReviewsFaqEditor, SocialsLinksEditor } from './siteContent/ListsEditors';
+import { PromoEditor, StreamEditor } from './siteContent/PromoStreamEditors';
+import { SiteContentPreview } from './siteContent/SiteContentPreview';
+import { ConfirmDialog, Modal, useToast } from './ui';
+import { useEntityDraft } from './useDraft';
+
+interface Props {
+  settings: AppSettings;
+  pcs: PcRecord[];
+  runtimes: Record<number, PcRuntime>;
+  onOpenSiteTab?: () => void;
+  onOpenTvTab?: () => void;
+}
+
+const SYNC_BADGE: Record<SiteContentSyncState, { cls: string; key: I18nKey }> = {
+  synced: { cls: 'st-online', key: 'siteContent.syncSynced' },
+  outdated: { cls: 'st-cleaning', key: 'siteContent.syncOutdated' },
+  unreachable: { cls: 'st-error', key: 'siteContent.syncUnreachable' },
+  unknown: { cls: 'st-offline', key: 'siteContent.syncUnknown' },
+};
+
+const SECTIONS: Array<{ id: ContentSectionId; labelKey: I18nKey; icon: typeof CalendarClock }> = [
+  { id: 'hours', labelKey: 'siteContent.tabHours', icon: CalendarClock },
+  { id: 'pricing', labelKey: 'siteContent.tabPricing', icon: Coins },
+  { id: 'promo', labelKey: 'siteContent.tabPromo', icon: Megaphone },
+  { id: 'stream', labelKey: 'siteContent.tabStream', icon: Radio },
+  { id: 'bookingGames', labelKey: 'siteContent.tabBookingGames', icon: Gamepad2 },
+  { id: 'reviewsFaq', labelKey: 'siteContent.tabReviewsFaq', icon: MessageSquareQuote },
+  { id: 'socialsLinks', labelKey: 'siteContent.tabSocialsLinks', icon: Share2 },
+];
+
+/** Owner-only website content editor (`SiteContent` v1) with live site preview, 4-lang fields, publish, and rollback. */
+export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpenTvTab }: Props) {
+  const { t, locale } = useI18n();
+  const toast = useToast();
+  const { isOwner, requireOwner, openUnlock } = useRole();
+
+  const [savedContent, setSavedContent] = useState<SiteContent>(() => defaultSiteContent());
+  const [loaded, setLoaded] = useState(false);
+  const [status, setStatus] = useState<SiteContentStatus | null>(null);
+  const [checkingRemote, setCheckingRemote] = useState(false);
+  const [pulling, setPulling] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [confirmPull, setConfirmPull] = useState(false);
+  const [publishNote, setPublishNote] = useState('');
+  const [activeSection, setActiveSection] = useState<ContentSectionId>('hours');
+
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [versions, setVersions] = useState<SiteContentVersion[]>([]);
+  const [versionsError, setVersionsError] = useState<string | null>(null);
+  const [confirmRollbackId, setConfirmRollbackId] = useState<number | null>(null);
+  const [rollingBack, setRollingBack] = useState(false);
+
+  const siteEndpointUrl = deriveSiteContentUrl(settings.site.url);
+
+  const saveContentFn = useCallback((next: SiteContent) => api.siteContentSave(next), []);
+  const { draft, update, dirty, reset, save, saveNow, error: saveError, saving } = useEntityDraft<SiteContent>(
+    savedContent,
+    saveContentFn,
+    setSavedContent,
+    { actionLabel: t('siteContent.unlockHint'), savedToast: t('siteContent.savedToast') },
+  );
+
+  useEffect(() => {
+    let alive = true;
+    void Promise.all([api.siteContentGet(), api.siteContentStatus()])
+      .then(([content, st]) => {
+        if (!alive) return;
+        setSavedContent(content);
+        setStatus(st);
+        setLoaded(true);
+      })
+      .catch((e) => {
+        if (alive) {
+          toast('error', errorText(e));
+          setLoaded(true);
+        }
+      });
+
+    const off = api.onSiteContentStatus((st) => {
+      if (alive) setStatus(st);
+    });
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [toast]);
+
+  const runCheckRemote = useCallback(async () => {
+    if (!siteEndpointUrl) return;
+    setCheckingRemote(true);
+    try {
+      setStatus(await api.siteContentCheckRemote());
+    } catch (e) {
+      toast('error', errorText(e));
+    } finally {
+      setCheckingRemote(false);
+    }
+  }, [siteEndpointUrl, toast]);
+
+  useEffect(() => {
+    if (siteEndpointUrl) void runCheckRemote();
+  }, [siteEndpointUrl, runCheckRemote]);
+
+  const mutate = useCallback(
+    (fn: (d: SiteContent) => void) => {
+      requireOwner(t('siteContent.unlockHint'), () => update(fn));
+    },
+    [requireOwner, t, update],
+  );
+
+  const performPull = async () => {
+    setConfirmPull(false);
+    setPulling(true);
+    try {
+      const res = await api.siteContentPull();
+      if (res.ok && res.content) {
+        setSavedContent(res.content);
+        toast('ok', t('siteContent.pullSuccess'));
+      } else {
+        toast('error', res.error || t('siteContent.pullFailed'));
+      }
+    } catch (e) {
+      toast('error', errorText(e));
+    } finally {
+      setPulling(false);
+    }
+  };
+
+  const handlePull = () => {
+    requireOwner(t('siteContent.unlockHint'), () => {
+      if (dirty) setConfirmPull(true);
+      else void performPull();
+    });
+  };
+
+  const handlePublish = () => {
+    requireOwner(t('siteContent.unlockHint'), () => {
+      void (async () => {
+        if (dirty) {
+          const saved = await saveNow();
+          if (!saved) return;
+        }
+        setPublishing(true);
+        try {
+          const res = await api.siteContentPublish(publishNote.trim() || undefined);
+          if (res.ok) {
+            setPublishNote('');
+            toast('ok', t('siteContent.publishSuccess', { kb: Math.max(1, Math.round((res.bytes ?? 0) / 1024)) }));
+          } else {
+            toast('error', res.error || t('siteContent.publishFailed'));
+          }
+        } catch (e) {
+          toast('error', errorText(e));
+        } finally {
+          setPublishing(false);
+        }
+      })();
+    });
+  };
+
+  const loadVersions = async () => {
+    setVersionsLoading(true);
+    setVersionsError(null);
+    try {
+      const res = await api.siteContentVersions();
+      if (res.ok) {
+        setVersions(res.versions);
+      } else {
+        setVersions([]);
+        setVersionsError(res.error || t('siteContent.versionsFailed'));
+      }
+    } catch (e) {
+      setVersionsError(errorText(e));
+    } finally {
+      setVersionsLoading(false);
+    }
+  };
+
+  const handleOpenVersions = () => {
+    requireOwner(t('siteContent.unlockHint'), () => {
+      setVersionsOpen(true);
+      void loadVersions();
+    });
+  };
+
+  const handleRollback = async (versionId: number) => {
+    setConfirmRollbackId(null);
+    setRollingBack(true);
+    try {
+      const res = await api.siteContentRollback(versionId);
+      if (res.ok) {
+        const fresh = await api.siteContentGet();
+        setSavedContent(fresh);
+        toast('ok', t('siteContent.rollbackSuccess', { id: versionId }));
+        void loadVersions();
+      } else {
+        toast('error', res.error || t('siteContent.rollbackFailed'));
+      }
+    } catch (e) {
+      toast('error', errorText(e));
+    } finally {
+      setRollingBack(false);
+    }
+  };
+
+  const payloadBytes = useMemo(() => estimateContentBytes(draft), [draft]);
+  const payloadKb = (payloadBytes / 1024).toFixed(1);
+  const maxKb = getMaxSiteContentKb();
+  const overLimit = payloadBytes > maxKb * 1024;
+  const missingBySection = useMemo(() => countSectionMissingTranslations(draft), [draft]);
+
+  const effectiveSyncState: SiteContentSyncState = dirty ? 'outdated' : (status?.syncState ?? 'unknown');
+  const syncBadge = SYNC_BADGE[effectiveSyncState];
+
+  if (!loaded) {
+    return <div className="loading">{t('app.loading')}</div>;
+  }
+
+  return (
+    <div className={`page sc-page ${dirty ? 'has-savebar' : ''}`}>
+      <div className="page-title" style={{ flexWrap: 'wrap' }}>
+        <h1>
+          <FileText size={20} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+          {t('siteContent.title')}
+        </h1>
+        <span className="dim">{t('siteContent.subtitle')}</span>
+        <span className="spacer" />
+        <span className={`badge ${overLimit ? 'st-error' : 'st-online'}`} title={t('siteContent.payloadLimitHint')}>
+          {payloadKb} / {maxKb} КБ
+        </span>
+      </div>
+
+      {!isOwner && (
+        <div className="notice warn" style={{ marginBottom: 14, alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Lock size={16} />
+            <div>
+              <strong>{t('role.unlockTitle')}:</strong> {t('siteContent.unlockHint')}
+            </div>
+          </div>
+          <button type="button" className="btn small" onClick={() => openUnlock(t('siteContent.unlockHint'))}>
+            <Lock size={13} /> {t('tv.unlockBtn')}
+          </button>
+        </div>
+      )}
+
+      {saveError && <div className="errors">{saveError}</div>}
+
+      {/* Top Sync & Actions Bar */}
+      <div className="section sc-status-bar">
+        <div className="sc-status-left">
+          <span className={`badge ${syncBadge.cls}`}>
+            <span className="dot" />
+            {t(syncBadge.key)}
+          </span>
+          {status?.checkedAt && (
+            <span className="dim" style={{ fontSize: 12 }}>
+              {t('siteContent.checkedAt', {
+                time: fmtDateTime(status.checkedAt, locale, t('common.todayTime')),
+              })}
+            </span>
+          )}
+          {status?.lastPublishAt && (
+            <span className="dim" style={{ fontSize: 12 }}>
+              {t('siteContent.publishedAt', {
+                time: fmtDateTime(status.lastPublishAt, locale, t('common.todayTime')),
+              })}
+            </span>
+          )}
+          {!siteEndpointUrl && (
+            <span className="dim" style={{ fontSize: 12 }}>
+              {t('siteContent.noSiteUrl')}{' '}
+              {onOpenSiteTab && (
+                <button type="button" className="btn small ghost" onClick={onOpenSiteTab}>
+                  {t('siteContent.openSiteTab')}
+                </button>
+              )}
+            </span>
+          )}
+          {status?.lastError && effectiveSyncState === 'unreachable' && (
+            <span className="s-error" style={{ fontSize: 12 }}>
+              {status.lastError}
+            </span>
+          )}
+        </div>
+
+        <div className="sc-status-actions">
+          <button
+            type="button"
+            className="btn small"
+            disabled={!siteEndpointUrl || checkingRemote}
+            onClick={() => void runCheckRemote()}
+          >
+            {checkingRemote ? <LoaderCircle size={13} className="spin" /> : <RefreshCw size={13} />}
+            {t('siteContent.checkSync')}
+          </button>
+          <button
+            type="button"
+            className="btn small"
+            disabled={!isOwner || !siteEndpointUrl || pulling}
+            onClick={handlePull}
+          >
+            {pulling ? <LoaderCircle size={13} className="spin" /> : <DownloadCloud size={13} />}
+            {t('siteContent.pullFromSite')}
+          </button>
+          <button
+            type="button"
+            className="btn small"
+            disabled={!isOwner || !siteEndpointUrl}
+            onClick={handleOpenVersions}
+          >
+            <History size={13} />
+            {t('siteContent.versionsBtn')}
+          </button>
+        </div>
+      </div>
+
+      {/* Section Subtabs */}
+      <div className="sc-subtabs" role="tablist">
+        {SECTIONS.map((sec) => {
+          const Icon = sec.icon;
+          const missingCount = missingBySection[sec.id] ?? 0;
+          return (
+            <button
+              key={sec.id}
+              type="button"
+              role="tab"
+              aria-selected={activeSection === sec.id}
+              className={`sc-subtab ${activeSection === sec.id ? 'active' : ''}`}
+              onClick={() => setActiveSection(sec.id)}
+            >
+              <Icon size={14} />
+              <span>{t(sec.labelKey)}</span>
+              {missingCount > 0 && (
+                <span className="sc-subtab-badge" title={t('siteContent.missingTranslationsHint')}>
+                  {missingCount}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 2-Column Workspace: Editor + Live Site Preview */}
+      <div className="sc-workspace">
+        <div className="sc-editor-col">
+          {activeSection === 'hours' && <HoursEditor draft={draft} mutate={mutate} readOnly={!isOwner} />}
+          {activeSection === 'pricing' && <PricingEditor draft={draft} mutate={mutate} readOnly={!isOwner} />}
+          {activeSection === 'promo' && (
+            <PromoEditor draft={draft} mutate={mutate} readOnly={!isOwner} onOpenTvTab={onOpenTvTab} />
+          )}
+          {activeSection === 'stream' && <StreamEditor draft={draft} mutate={mutate} readOnly={!isOwner} />}
+          {activeSection === 'bookingGames' && (
+            <BookingGamesEditor
+              draft={draft}
+              mutate={mutate}
+              readOnly={!isOwner}
+              settings={settings}
+              pcs={pcs}
+              runtimes={runtimes}
+            />
+          )}
+          {activeSection === 'reviewsFaq' && <ReviewsFaqEditor draft={draft} mutate={mutate} readOnly={!isOwner} />}
+          {activeSection === 'socialsLinks' && (
+            <SocialsLinksEditor draft={draft} mutate={mutate} readOnly={!isOwner} />
+          )}
+
+          {/* Bottom Publish + Version History Footer */}
+          <section className="section sc-publish-footer">
+            <div className="sc-publish-row">
+              <div className="field" style={{ flex: 1, minWidth: 200 }}>
+                <label>{t('siteContent.versionNoteLabel')}</label>
+                <input
+                  className="input"
+                  value={publishNote}
+                  maxLength={120}
+                  disabled={!isOwner}
+                  placeholder={t('siteContent.versionNotePlaceholder')}
+                  onChange={(e) => setPublishNote(e.target.value)}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={!isOwner || !siteEndpointUrl}
+                  onClick={handleOpenVersions}
+                >
+                  <History size={15} /> {t('siteContent.versionsBtn')}
+                </button>
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={!isOwner || !siteEndpointUrl || publishing || saving || overLimit}
+                  onClick={handlePublish}
+                >
+                  {publishing ? <LoaderCircle size={15} className="spin" /> : <Upload size={15} />}
+                  {t('siteContent.publishBtn')}
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div className="sc-preview-col">
+          <SiteContentPreview content={draft} activeSection={activeSection} />
+        </div>
+      </div>
+
+      <SaveBar dirty={dirty} saving={saving} onSave={save} onReset={reset} />
+
+      {confirmPull && (
+        <ConfirmDialog
+          title={t('siteContent.pullConfirmTitle')}
+          text={t('siteContent.pullConfirmText')}
+          confirmLabel={t('siteContent.pullFromSite')}
+          onConfirm={() => void performPull()}
+          onClose={() => setConfirmPull(false)}
+        />
+      )}
+
+      {versionsOpen && (
+        <Modal
+          title={t('siteContent.versionsTitle')}
+          wide
+          onClose={() => setVersionsOpen(false)}
+          footer={
+            <button type="button" className="btn" onClick={() => setVersionsOpen(false)}>
+              {t('common.close')}
+            </button>
+          }
+        >
+          {versionsLoading ? (
+            <div className="loading" style={{ padding: 24 }}>
+              <LoaderCircle size={18} className="spin" />
+            </div>
+          ) : versionsError ? (
+            <div className="errors">{versionsError}</div>
+          ) : versions.length === 0 ? (
+            <div className="dim">{t('siteContent.versionsEmpty')}</div>
+          ) : (
+            <table className="plan">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>{t('siteContent.versionDate')}</th>
+                  <th>{t('siteContent.versionNote')}</th>
+                  <th style={{ textAlign: 'right' }}>{t('siteContent.versionSize')}</th>
+                  <th style={{ textAlign: 'right' }} />
+                </tr>
+              </thead>
+              <tbody>
+                {versions.map((v) => (
+                  <tr key={v.id}>
+                    <td className="mono">#{v.id}</td>
+                    <td>{fmtDateTime(new Date(v.createdAt).toISOString(), locale, t('common.todayTime'))}</td>
+                    <td>{v.note || '—'}</td>
+                    <td style={{ textAlign: 'right' }}>{(v.bytes / 1024).toFixed(1)} КБ</td>
+                    <td style={{ textAlign: 'right' }}>
+                      <button
+                        type="button"
+                        className="btn small"
+                        disabled={!isOwner || rollingBack}
+                        onClick={() => setConfirmRollbackId(v.id)}
+                      >
+                        <RotateCcw size={13} /> {t('siteContent.rollbackBtn')}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Modal>
+      )}
+
+      {confirmRollbackId !== null && (
+        <ConfirmDialog
+          title={t('siteContent.rollbackConfirmTitle', { id: confirmRollbackId })}
+          text={t('siteContent.rollbackConfirmText', { id: confirmRollbackId })}
+          confirmLabel={t('siteContent.rollbackBtn')}
+          danger
+          onConfirm={() => void handleRollback(confirmRollbackId)}
+          onClose={() => setConfirmRollbackId(null)}
+        />
+      )}
+    </div>
+  );
+}
