@@ -338,19 +338,32 @@ export interface TvPublishStatus {
   remote: TvRemoteStatus;
 }
 
+/** Map publish failure codes; the renderer translates them (map.publishErr.*). */
+export type MapPublishErrorCode = 'no_url' | 'map_too_large' | 'payload_too_large' | 'timeout' | 'network' | `http_${number}`;
+/** Non-blocking notes about a successful publish. */
+export type MapPublishWarning = 'site_status_cap';
+export type MapPublishTrigger = 'auto' | 'manual';
+
 export interface MapPublishResult {
   ok: boolean;
+  trigger: MapPublishTrigger;
   url?: string;
+  /** HTTP status when the site answered */
   status?: number;
-  error?: string;
+  code?: MapPublishErrorCode;
+  warnings?: MapPublishWarning[];
   ms: number;
   bytes?: number;
+  /** Number of PCs in the published map */
+  pcs?: number;
 }
 
 export interface MapPublishStatus {
   lastPublishAt: string | null;
   lastResult: MapPublishResult | null;
   pending: boolean;
+  /** When the next automatic retry runs (ISO), null when none is scheduled */
+  retryAt: string | null;
 }
 
 export interface VadeApi {

@@ -1461,4 +1461,49 @@ describe('Backup integration for TV config & assets', () => {
     await expect(validateAndImportBackupZip(badZipPath, dst)).rejects.toThrow(/TV/i);
     expect(dst.tvStore.getHydratedConfig().lang).toBe('en');
   });
+
+  it('keeps QR card scope (lan / public) through backup export and import', async () => {
+    const src = makeBackupStore(path.join(tmp, 'src'), 'source-club-key-0123456789abcdef');
+    src.tvStore.save({
+      ...defaultTvConfig(),
+      qrCards: [
+        {
+          id: 'hall-wifi',
+          enabled: true,
+          label: 'Guests',
+          qrSource: 'upload',
+          qrImageDataUrl: PNG_DATA_URL,
+          bgType: 'color',
+          bgColor: '#161b26',
+          scope: 'lan',
+        },
+        {
+          id: 'site-promo',
+          enabled: true,
+          label: 'Book online',
+          qrSource: 'generate',
+          qrText: 'https://vade.club/book',
+          bgType: 'color',
+          bgColor: '#161b26',
+          scope: 'public',
+        },
+      ],
+    });
+
+    const zipPath = path.join(tmp, 'tv-scope-backup.zip');
+    await writeBackupZip(zipPath, src, '0.6.0');
+
+    const dst = makeBackupStore(path.join(tmp, 'dst'), 'target-club-key-0123456789abcdef');
+    await validateAndImportBackupZip(zipPath, dst);
+    expect(dst.tvReloads).toBe(1);
+
+    const expected = [
+      ['hall-wifi', 'lan'],
+      ['site-promo', 'public'],
+    ];
+    const diskJson = JSON.parse(fs.readFileSync(dst.tvStore.configFile, 'utf8')) as TvDisplayConfig;
+    expect(diskJson.qrCards.map((c) => [c.id, c.scope])).toEqual(expected);
+    expect(dst.tvStore.getHydratedConfig().qrCards.map((c) => [c.id, c.scope])).toEqual(expected);
+    expect(new TvStore(path.join(tmp, 'dst')).getHydratedConfig().qrCards.map((c) => [c.id, c.scope])).toEqual(expected);
+  });
 });

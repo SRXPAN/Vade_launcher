@@ -4,25 +4,28 @@ import {
   deriveMapLayoutUrl,
   MAP_LIMITS,
   MAX_MAP_LAYOUT_BYTES,
+  PUBLIC_MAP_LIMITS,
   sanitizeMapLayout,
   sanitizePublicMapLayout,
   toPublicMapLayout,
+  cleanPublicMapText,
 } from '../src/index';
 
 describe('MAP_LIMITS and sanitizeMapLayout', () => {
-  it('enforces unified grid limits (cols 6..64, rows 4..64) and max 500 PCs', () => {
+  it('local grid limits are never stricter than before (cols 6..80, rows 4..64) and max 500 PCs', () => {
     expect(MAP_LIMITS.minCols).toBe(6);
-    expect(MAP_LIMITS.maxCols).toBe(64);
+    expect(MAP_LIMITS.maxCols).toBe(80);
     expect(MAP_LIMITS.minRows).toBe(4);
     expect(MAP_LIMITS.maxRows).toBe(64);
     expect(MAP_LIMITS.maxPcs).toBe(500);
+    expect(PUBLIC_MAP_LIMITS).toEqual({ maxCols: 64, maxRows: 64, maxPcs: 500 });
 
     const clamped = sanitizeMapLayout({ cols: 1, rows: 999 });
     expect(clamped.cols).toBe(6);
     expect(clamped.rows).toBe(64);
 
     const tooSmallRows = sanitizeMapLayout({ cols: 999, rows: 1 });
-    expect(tooSmallRows.cols).toBe(64);
+    expect(tooSmallRows.cols).toBe(80);
     expect(tooSmallRows.rows).toBe(4);
 
     // 550 PCs across a 64x64 grid -> capped at 500
@@ -96,9 +99,70 @@ describe('deriveMapLayoutUrl and toPublicMapLayout', () => {
 
   it('toPublicMapLayout returns only geometry and table numbers', () => {
     const seed = defaultMapLayout();
-    const pub = toPublicMapLayout(seed);
+    const res = toPublicMapLayout(seed);
+    if (!res.ok) throw new Error(res.code);
+    const pub = res.layout;
     expect(Object.keys(pub).sort()).toEqual(['cols', 'labels', 'landmarks', 'pcs', 'rows', 'version', 'walls', 'zones']);
-    expect(pub).toEqual(seed);
+    expect(pub.cols).toBe(seed.cols);
+    expect(pub.rows).toBe(seed.rows);
+    expect(pub.pcs).toEqual(seed.pcs);
+    expect(pub.walls).toEqual(seed.walls);
+    expect(pub.landmarks).toEqual(seed.landmarks.map(({ id: _id, ...rest }) => rest));
+    expect(pub.labels).toEqual(seed.labels.map(({ id: _id, ...rest }) => rest));
+  });
+});
+
+describe('70-column maps (saved before the public 64-column limit)', () => {
+  const wide = (pcX: number) => ({
+    version: 1,
+    cols: 70,
+    rows: 20,
+    pcs: [
+      { id: 1, x: 0, y: 0 },
+      { id: 2, x: 63, y: 5 },
+      { id: 3, x: pcX, y: 6 },
+    ],
+    walls: [
+      { x1: 0, y1: 0, x2: 60, y2: 0 },
+      { x1: 60, y1: 0, x2: 60, y2: 19 },
+    ],
+    landmarks: [{ id: 'door', kind: 'entrance', x: 10.5, y: 0.5, rot: 0 }],
+    labels: [{ id: 'l1', text: 'Regular', x: 20, y: 10 }],
+    zones: [{ id: 'z1', name: 'VIP', x: 50, y: 2, w: 10, h: 4, color: '#eab308' }],
+  });
+
+  it('loads and re-saves locally without losing any PC or wall', () => {
+    const src = wide(65);
+    const once = sanitizeMapLayout(src);
+    expect(once.cols).toBe(70);
+    expect(once.rows).toBe(20);
+    expect(once.pcs).toEqual(src.pcs);
+    expect(once.walls).toEqual(src.walls);
+    expect(sanitizeMapLayout(once)).toEqual(once);
+  });
+
+  it('publishes with the grid shrunk to 64 when the content fits', () => {
+    const res = toPublicMapLayout(wide(40));
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.layout.cols).toBe(64);
+    expect(res.layout.rows).toBe(20);
+    expect(res.layout.pcs.map((p) => p.id)).toEqual([1, 2, 3]);
+    expect(res.layout.walls).toHaveLength(2);
+  });
+
+  it('refuses with map_too_large when a PC sits at x >= 64', () => {
+    expect(toPublicMapLayout(wide(64))).toEqual({ ok: false, code: 'map_too_large' });
+    expect(toPublicMapLayout(wide(69))).toEqual({ ok: false, code: 'map_too_large' });
+  });
+});
+
+describe('cleanPublicMapText', () => {
+  it('strips the same invisible characters as the club website (incl. soft hyphen and U+180E)', () => {
+    expect(cleanPublicMapText('A\u00ADB\u180EC\u200BD\u202EE\u2060F\uFEFFG\u0007H')).toBe('ABCDEFGH');
+    expect(cleanPublicMapText('  x  ')).toBe('x');
+    expect(cleanPublicMapText('y'.repeat(50))).toHaveLength(40);
+    expect(cleanPublicMapText(42)).toBe('');
   });
 
   it('sanitizePublicMapLayout rejects non-objects, arrays, and version !== 1, and normalises valid v1 layouts', () => {
@@ -124,7 +188,10 @@ describe('deriveMapLayoutUrl and toPublicMapLayout', () => {
       zones: [],
     });
 
+    // The site sanitizer follows the public-map rules (toPublicMapLayout): the seed map comes back without private details.
     const seed = defaultMapLayout();
-    expect(sanitizePublicMapLayout(seed)).toEqual(seed);
+    const publicSeed = toPublicMapLayout(seed);
+    expect(publicSeed.ok).toBe(true);
+    expect(sanitizePublicMapLayout(seed)).toEqual(publicSeed.ok ? publicSeed.layout : null);
   });
 });

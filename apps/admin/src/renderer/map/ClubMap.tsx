@@ -18,6 +18,7 @@ import {
   FireExtinguisher,
   Gamepad2,
   Globe,
+  Info,
   LoaderCircle,
   Maximize,
   Minus,
@@ -35,6 +36,7 @@ import {
   Square,
   SquareDashed,
   Trash2,
+  TriangleAlert,
   Type,
   Undo2,
   Upload,
@@ -57,6 +59,8 @@ import {
   LANDMARK_KINDS,
   LANDMARK_TITLES,
   MAP_LIMITS,
+  PUBLIC_MAP_LIMITS,
+  PUBLIC_MAP_STATUS_CAP,
   resolveHealthThresholds,
   type AppSettings,
   type LandmarkKind,
@@ -69,7 +73,7 @@ import {
   type RestartLauncherApp,
   type Rotation,
 } from '@vade/protocol';
-import type { MapPublishStatus, PcAction } from '../../shared/api';
+import type { MapPublishResult, MapPublishStatus, PcAction } from '../../shared/api';
 import { api, errorText } from '../api';
 import { fmtDateTime } from '../format';
 import { useI18n } from '../i18n';
@@ -668,6 +672,26 @@ export function ClubMap(props: Props) {
   };
 
   const mapEndpointUrl = deriveMapLayoutUrl(settings.site.url);
+  const autoPublishOff = !settings.site.enabled;
+  const publishErrorText = (r: MapPublishResult): string => {
+    const code = r.code ?? '';
+    if (code.startsWith('http_')) return t('map.publishErrHttp', { status: code.slice(5) });
+    switch (code) {
+      case 'no_url':
+        return t('map.publishErrNoUrl');
+      case 'map_too_large':
+        return t('map.publishErrMapTooLarge', { cols: PUBLIC_MAP_LIMITS.maxCols, rows: PUBLIC_MAP_LIMITS.maxRows });
+      case 'payload_too_large':
+        return t('map.publishErrPayloadTooLarge', { kb: Math.ceil((r.bytes ?? 0) / 1024) });
+      case 'timeout':
+        return t('map.publishErrTimeout');
+      case 'network':
+        return t('map.publishErrNetwork');
+      default:
+        return t('map.publishErrUnknown');
+    }
+  };
+  const statusCapText = t('map.publishWarnStatusCap', { cap: PUBLIC_MAP_STATUS_CAP });
   const publishMap = () => {
     requireOwner(t('map.publishBtn'), async () => {
       if (publishing || saving) return;
@@ -686,8 +710,11 @@ export function ClubMap(props: Props) {
       setPublishing(true);
       try {
         const res = await api.publishMapLayout();
-        if (res.ok) toast('ok', t('map.publishOkToast'));
-        else toast('error', res.error ?? `HTTP ${res.status ?? ''}`);
+        if (!res.ok) toast('error', publishErrorText(res));
+        else {
+          toast('ok', t('map.publishOkToast'));
+          if (res.warnings?.includes('site_status_cap')) toast('warn', statusCapText);
+        }
       } catch (e) {
         toast('error', errorText(e));
       } finally {
@@ -765,7 +792,7 @@ export function ClubMap(props: Props) {
       } else if (saved) {
         const next = replaceSlotId(saved, slotId, created.id);
         if (next !== saved) {
-          requireOwner('Редагування карти доступне лише власнику', () => {
+          requireOwner(t('map.editLockHint'), () => {
             void api.saveMapLayout(next).then(setSaved, (e) => toast('error', errorText(e)));
           });
         }
@@ -791,7 +818,7 @@ export function ClubMap(props: Props) {
         toast('warn', `ПК №${pc.id} уже розміщено на карті`);
         return;
       }
-      requireOwner('Редагування карти доступне лише власнику', () => {
+      requireOwner(t('map.editLockHint'), () => {
         void (async () => {
           try {
             setSaved(await api.saveMapLayout(next));
@@ -1393,14 +1420,33 @@ export function ClubMap(props: Props) {
             ) : publishStatus?.lastResult ? (
               <span
                 className={`map-publish-pill ${publishStatus.lastResult.ok ? 's-ok' : 's-error'}`}
-                title={publishStatus.lastResult.ok ? (publishStatus.lastResult.url ?? undefined) : (publishStatus.lastResult.error ?? undefined)}
+                title={
+                  publishStatus.lastResult.ok
+                    ? (publishStatus.lastResult.url ?? undefined)
+                    : [
+                        publishErrorText(publishStatus.lastResult),
+                        publishStatus.retryAt ? t('map.publishRetryAt', { time: fmtDateTime(publishStatus.retryAt, locale, t('common.todayTime')) }) : '',
+                      ]
+                        .filter(Boolean)
+                        .join('\n')
+                }
               >
                 {publishStatus.lastResult.ok ? <CircleCheck size={12} /> : <CircleX size={12} />}
                 {publishStatus.lastResult.ok
                   ? t('map.publishOkStatus', { time: fmtDateTime(publishStatus.lastPublishAt, locale, t('common.todayTime')) })
-                  : t('map.publishFailStatus', { error: publishStatus.lastResult.error ?? `HTTP ${publishStatus.lastResult.status ?? ''}` })}
+                  : t('map.publishFailStatus', { error: publishErrorText(publishStatus.lastResult) })}
               </span>
             ) : null}
+            {!publishStatus?.pending && publishStatus?.lastResult?.ok && publishStatus.lastResult.warnings?.includes('site_status_cap') && (
+              <span className="map-publish-pill s-warn" title={statusCapText}>
+                <TriangleAlert size={12} /> {statusCapText}
+              </span>
+            )}
+            {autoPublishOff && mapEndpointUrl && (
+              <span className="map-publish-pill s-pending" title={t('map.publishAutoOff')}>
+                <Info size={12} /> {t('map.publishAutoOff')}
+              </span>
+            )}
             <button
               className="btn small"
               disabled={publishing || saving || !mapEndpointUrl}
@@ -1600,6 +1646,11 @@ export function ClubMap(props: Props) {
                     №{id}
                   </button>
                 ))}
+              </span>
+            )}
+            {autoPublishOff && mapEndpointUrl && (
+              <span>
+                <Info size={12} /> {t('map.publishAutoOff')}
               </span>
             )}
           </div>

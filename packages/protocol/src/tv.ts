@@ -33,14 +33,34 @@ const HTTP_URL_RE = /^https?:\/\//i;
 const INVISIBLE_FORMAT_RE = /[\u0000-\u001f\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 const INVISIBLE_OR_SPACE_RE = /[\s\u0000-\u0020\u007f\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 
-/** Checks whether a QR text payload encodes Wi-Fi credentials (`WIFI:...`). */
+const WIFI_LABEL_RE = /wi-?fi|wlan|has[lł]o|пароль|password/i;
+
+/**
+ * Checks whether a text contains a Wi-Fi credentials payload: `WIFI:` anywhere in it, case-insensitive,
+ * ignoring whitespace and invisible/format characters. Keep in sync with the club website (functions/api/tv-config.js).
+ */
 export function isWifiQrText(v: unknown): boolean {
-  return typeof v === 'string' && /^WIFI:/i.test(v.replace(INVISIBLE_OR_SPACE_RE, ''));
+  return typeof v === 'string' && /WIFI:/i.test(v.replace(INVISIBLE_OR_SPACE_RE, ''));
 }
 
-function normalizeQrScope(rawScope: unknown, qrText: string): TvQrScope {
-  if (rawScope === 'lan' || rawScope === 'public' || rawScope === 'both') return rawScope;
-  return isWifiQrText(qrText) ? 'lan' : 'both';
+/**
+ * Heuristic for QR cards without a valid explicit scope (e.g. a Wi-Fi QR uploaded as an image):
+ * true if any text mentions Wi-Fi, WLAN or a password.
+ */
+export function looksLikeWifiLabel(...texts: unknown[]): boolean {
+  return texts.some((t) => typeof t === 'string' && WIFI_LABEL_RE.test(t.replace(INVISIBLE_FORMAT_RE, '')));
+}
+
+function parseQrScope(raw: unknown): TvQrScope | null {
+  const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return s === 'lan' || s === 'public' || s === 'both' ? s : null;
+}
+
+/** Resolves a card's scope from RAW (uncleaned) input; cards without a valid scope that look like Wi-Fi stay in the hall. */
+function normalizeQrScope(rawScope: unknown, rawQrText: unknown, rawLabel: unknown, rawSublabel: unknown): TvQrScope {
+  const explicit = parseQrScope(rawScope);
+  if (explicit) return explicit;
+  return isWifiQrText(rawQrText) || looksLikeWifiLabel(rawLabel, rawSublabel) ? 'lan' : 'both';
 }
 
 function matchesSafeImageRef(v: unknown, dataRe: RegExp, localRe: RegExp): v is string {
@@ -73,10 +93,15 @@ export function isSafeQrText(v: unknown): boolean {
   return true;
 }
 
-/** Strips invisible formatting characters and drops unsafe QR text payloads. */
+const EDGE_INVISIBLE_OR_SPACE_RE = new RegExp(`^(?:${INVISIBLE_OR_SPACE_RE.source})+|(?:${INVISIBLE_OR_SPACE_RE.source})+$`, 'g');
+
+/**
+ * Drops unsafe QR text payloads and trims whitespace / invisible characters at both ends. The inside of the text is kept
+ * as is (multi-line vCard, tabs, ZWJ): obfuscated URI schemes are already rejected by isSafeQrText on the collapsed text.
+ */
 export function sanitizeQrText(v: unknown): string {
   if (typeof v !== 'string' || !isSafeQrText(v)) return '';
-  return v.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 500);
+  return v.replace(EDGE_INVISIBLE_OR_SPACE_RE, '').slice(0, 500);
 }
 
 function normalizeLang(v: unknown, fallback: TvLang = 'pl'): TvLang {
@@ -147,13 +172,16 @@ function sanitizeQrCards(
     const label = typeof c.label === 'string' ? c.label.trim().slice(0, 40) : '';
     const sublabel = typeof c.sublabel === 'string' ? c.sublabel.trim().slice(0, 60) : '';
     const qrSource: TvQrSource = c.qrSource === 'upload' ? 'upload' : 'generate';
-    const qrText = options.publicOnly
-      ? sanitizeQrText(c.qrText)
-      : typeof c.qrText === 'string'
-        ? c.qrText.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 500)
-        : '';
-    const scope = normalizeQrScope(c.scope, qrText);
-    if (options.publicOnly && (scope === 'lan' || isWifiQrText(qrText))) continue;
+    // Detection and scope resolution run on the RAW input, so a WIFI: tail beyond the 500-char limit still counts.
+    const rawQrText = typeof c.qrText === 'string' ? c.qrText : '';
+    const qrText = options.publicOnly ? sanitizeQrText(c.qrText) : rawQrText.trim().slice(0, 500);
+    const scope = normalizeQrScope(c.scope, c.qrText, c.label, c.sublabel);
+    if (
+      options.publicOnly &&
+      (c.enabled === false || scope === 'lan' || isWifiQrText(rawQrText) || isWifiQrText(label) || isWifiQrText(sublabel))
+    ) {
+      continue;
+    }
     const qrImageDataUrl = options.isValidImage(c.qrImageDataUrl) ? c.qrImageDataUrl.trim() : undefined;
     const bgType: TvQrBgType = c.bgType === 'image' ? 'image' : 'color';
     const bgColorRaw = typeof c.bgColor === 'string' ? c.bgColor.trim() : '';
@@ -297,7 +325,13 @@ export function sanitizePublicTvConfig(raw: unknown, fallbackUpdatedAt?: number)
     Array.isArray(src.slides) ? src.slides : [],
     defaultSlideDurationSec,
     isSafePublicTvImageRef,
-  );
+  )
+    .filter((s) => s.enabled)
+    .map(({ title, subtitle, ...rest }): TvSlide => ({
+      ...rest,
+      ...(title && !isWifiQrText(title) ? { title } : {}),
+      ...(subtitle && !isWifiQrText(subtitle) ? { subtitle } : {}),
+    }));
   const qrCards = sanitizeQrCards(
     Array.isArray(src.qrCards) ? src.qrCards : [],
     { isValidImage: isSafePublicTvImageRef, publicOnly: true },
@@ -313,7 +347,11 @@ export function sanitizePublicTvConfig(raw: unknown, fallbackUpdatedAt?: number)
   };
 }
 
-/** Strips LAN-only fields and Wi-Fi / LAN-scoped QR cards before publishing to the public club website. */
+/**
+ * Builds the config published to the public club website: no localServer* fields, no disabled slides/cards,
+ * no LAN-scoped or Wi-Fi QR cards (`WIFI:` in qrText, label or sublabel), and no slide title/subtitle containing `WIFI:`.
+ * An explicit 'public'/'both' scope on a non-Wi-Fi card is respected even if its label looks like Wi-Fi.
+ */
 export function toPublicTvConfig(cfg: TvDisplayConfig): PublicTvDisplayConfig {
   const clean = sanitizeTvConfig(cfg);
   return sanitizePublicTvConfig(clean, clean.updatedAt);

@@ -171,7 +171,7 @@ describe('public status for the website', () => {
   });
 
   it('strips IPs, MACs, PC names, and service notes from public map layout', () => {
-    const pub = toPublicMapLayout({
+    const res = toPublicMapLayout({
       version: 1,
       cols: 12,
       rows: 8,
@@ -181,8 +181,8 @@ describe('public status for the website', () => {
           id: 1,
           x: 2,
           y: 3,
-          ip: '10.70.4.112',
-          mac: '30:56:0f:3e:93:88',
+          ip: '192.0.2.112',
+          mac: '02:00:00:00:00:88',
           name: 'Біля вікна',
           serviceNote: { outOfService: true, text: 'Залипає пробіл', author: 'Admin' },
         },
@@ -192,12 +192,14 @@ describe('public status for the website', () => {
       labels: [{ id: 'l1', text: 'Regular', x: 2, y: 2, note: 'private' }],
       zones: [{ id: 'z1', name: 'Regular', x: 0, y: 0, w: 4, h: 4, color: '#4f8cff', extra: 'hidden' }],
     });
+    if (!res.ok) throw new Error(res.code);
+    const pub = res.layout;
 
     const json = JSON.stringify(pub);
     for (const secret of [
       'super-secret-club-key',
-      '10.70.4.112',
-      '30:56:0f:3e:93:88',
+      '192.0.2.112',
+      '02:00:00:00:00:88',
       'Біля вікна',
       'Залипає пробіл',
       'wall-note',
@@ -208,6 +210,120 @@ describe('public status for the website', () => {
       expect(json).not.toContain(secret);
     }
     expect(pub.pcs).toEqual([{ id: 1, x: 2, y: 3 }]);
+  });
+});
+
+/** Every [parentKey, key] pair in a JSON value, e.g. ['zones', 'name']. */
+function keyPaths(v: unknown, parent = ''): Array<[string, string]> {
+  if (Array.isArray(v)) return v.flatMap((x) => keyPaths(x, parent));
+  if (!v || typeof v !== 'object') return [];
+  return Object.entries(v).flatMap(([k, x]) => [[parent, k] as [string, string], ...keyPaths(x, k)]);
+}
+
+function publicMap(input: unknown) {
+  const res = toPublicMapLayout(input);
+  if (!res.ok) throw new Error(res.code);
+  return res.layout;
+}
+
+describe('public map privacy', () => {
+  const dirty = {
+    version: 1,
+    cols: 20,
+    rows: 10,
+    pcs: [
+      { id: 1, x: 1, y: 1, ip: '192.0.2.21', mac: '02:00:00:00:00:21', name: 'Біля вікна' },
+      { id: 2, x: 2, y: 1, ip: '192.0.2.22', mac: '02:00:00:00:00:22', name: 'VIP-2' },
+    ],
+    walls: [{ x1: 0, y1: 0, x2: 20, y2: 0 }],
+    landmarks: [
+      { id: 'door', kind: 'entrance', x: 1.5, y: 0.5, rot: 0 },
+      { id: 'rack', kind: 'server', x: 5.5, y: 5.5, rot: 0 },
+      { id: 'wc', kind: 'wc', x: 8.5, y: 5.5, rot: 90 },
+    ],
+    labels: [
+      { id: 'l1', text: 'Stream', x: 3, y: 3, zone: 'Stream' },
+      { id: 'l2', text: 'WIFI:T:WPA;S:CLUB;P:pass;;', x: 4, y: 4 },
+      { id: 'l3', text: 'Пароль 1234', x: 5, y: 5 },
+      { id: 'l4', text: 'Bar', x: 6, y: 6, zone: 'Wi-Fi zone' },
+      { id: 'l5', text: '‮Bar​⁦﻿ ', x: 7, y: 7 },
+    ],
+    zones: [
+      { id: 'z1', name: 'VIP', x: 0, y: 0, w: 4, h: 3, color: '#EAB308' },
+      { id: 'z2', name: 'Free WiFi', x: 6, y: 6, w: 2, h: 2, color: '#10b981' },
+    ],
+  };
+
+  it('has no ip / mac / name keys (except zone.name) and no ids outside pcs', () => {
+    const pub = publicMap(dirty);
+    const paths = keyPaths(pub);
+    expect(paths.filter(([, k]) => k === 'ip' || k === 'mac')).toEqual([]);
+    expect(paths.filter(([p, k]) => k === 'name' && p !== 'zones')).toEqual([]);
+    expect(paths.filter(([p, k]) => k === 'id' && p !== 'pcs')).toEqual([]);
+    for (const key of ['walls', 'landmarks', 'labels', 'zones'] as const) {
+      for (const item of pub[key]) expect(item).not.toHaveProperty('id');
+    }
+    for (const pc of pub.pcs) expect(Object.keys(pc).sort()).toEqual(['id', 'x', 'y']);
+  });
+
+  it('drops server landmarks', () => {
+    expect(publicMap(dirty).landmarks.map((m) => m.kind)).toEqual(['entrance', 'wc']);
+  });
+
+  it('drops Wi-Fi / password labels and blanks Wi-Fi zone names', () => {
+    const pub = publicMap(dirty);
+    expect(pub.labels.map((l) => l.text)).toEqual(['Stream', 'Bar']);
+    expect(pub.zones.map((z) => z.name)).toEqual(['VIP', '']);
+    expect(pub.zones).toHaveLength(2);
+    expect(JSON.stringify(pub)).not.toMatch(/wi-?fi|пароль|WIFI:/i);
+  });
+
+  it('strips control, zero-width and bidi characters from texts', () => {
+    const pub = publicMap(dirty);
+    expect(pub.labels[1].text).toBe('Bar');
+    expect(JSON.stringify(pub)).not.toMatch(/[\u0000-\u001f\u007f​-‏‪-‮⁠-⁯﻿]/);
+  });
+
+  it('SHARED PARITY FIXTURE: same output rules as the club website sanitizer', () => {
+    const PARITY_MAP = {
+      version: 1, cols: 30, rows: 12,
+      pcs: [
+        { id: 1, x: 1, y: 1 },
+        { id: 2, x: 2, y: 1, ip: '192.0.2.10', mac: '02:00:00:00:00:01', name: 'VIP-2' },
+        { id: 100000, x: 4, y: 1 },
+        { id: 'x', x: 5, y: 1 },
+      ],
+      walls: [{ id: 'w1', x1: 0, y1: 0, x2: 30, y2: 0 }],
+      landmarks: [
+        { id: 'door', kind: 'entrance', x: 1.5, y: 0.5, rot: 0 },
+        { id: 'rack', kind: 'server', x: 5.5, y: 5.5, rot: 0 },
+      ],
+      labels: [
+        { id: 'l1', text: 'Regular', x: 3, y: 3, zone: 'Regular' },
+        { id: 'l2', text: 'Wi-Fi: VADE / 12345678', x: 4, y: 4 },
+        { id: 'l3', text: 'Bar‮​x', x: 5, y: 5 },
+      ],
+      zones: [
+        { id: 'z1', name: 'VIP', x: 0, y: 0, w: 4, h: 3, color: '#FF0000' },
+        { id: 'z2', name: 'WLAN hasło 1234', x: 6, y: 6, w: 2, h: 2, color: 'red' },
+      ],
+    };
+
+    const out = publicMap(PARITY_MAP);
+    expect(out.pcs.map((p) => p.id)).toEqual([1, 2]);
+    const paths = keyPaths(out);
+    expect(paths.filter(([, k]) => k === 'ip' || k === 'mac')).toEqual([]);
+    expect(paths.filter(([p, k]) => k === 'name' && p !== 'zones')).toEqual([]);
+    for (const key of ['walls', 'landmarks', 'labels', 'zones'] as const) {
+      for (const item of out[key]) expect(item).not.toHaveProperty('id');
+    }
+    expect(out.landmarks.map((m) => m.kind)).toEqual(['entrance']);
+    expect(out.labels.map((l) => l.text)).toEqual(['Regular', 'Barx']);
+    expect(out.zones).toHaveLength(2);
+    expect(out.zones[0].name).toBe('VIP');
+    expect(out.zones[1].name).toBe('');
+    for (const z of out.zones) expect(z.color).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(JSON.stringify(out)).not.toMatch(/wi-?fi|wlan|has[lł]o|12345678|192\.0\.2|02:00:00/i);
   });
 });
 
