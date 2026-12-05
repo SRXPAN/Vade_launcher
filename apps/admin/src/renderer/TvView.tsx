@@ -575,7 +575,7 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
           if (res.ok) {
             toast('ok', tr('tv.screenCmdOk', { id: screenId, count: res.delivered }));
           } else {
-            toast('error', res.error || tr('tv.screenCmdFail', { id: screenId }));
+            toast('error', res.code === 'invalid_screen_id' ? tr('tv.screensInvalidId') : tr('tv.screenCmdFail', { id: screenId }));
           }
         })
         .catch((e) => toast('error', errorText(e)))

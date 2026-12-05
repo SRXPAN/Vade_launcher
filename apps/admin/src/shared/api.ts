@@ -361,6 +361,8 @@ export interface TvScreenStatus {
 export interface TvScreenCommandResult {
   ok: boolean;
   delivered: number;
+  /** `invalid_screen_id`: refused without sending anything. */
+  code?: 'invalid_screen_id';
   error?: string;
 }
 

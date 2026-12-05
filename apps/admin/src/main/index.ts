@@ -5,7 +5,7 @@ import {
   deriveSiteContentUrl,
   deriveTvConfigUrl,
   sanitizeMapLayout,
-  sanitizeTvScreenId,
+  isValidTvScreenId,
   type AppSettings,
   type AuditAction,
   type DiagNotifyArgs,
@@ -27,6 +27,7 @@ import {
   type QueueStartRequest,
   type SteamLoginRequest,
   type TvScreenCommand,
+  type TvScreenCommandResult,
   type TvScreenStatus,
 } from '../shared/api';
 import { agentPackageAvailable, agentPackageDir, exportAgentPackage, exportAgentZip } from './agentPackage';
@@ -717,8 +718,11 @@ function start(): void {
   });
   ipcMain.handle(IPC.tvScreenCommand, (_e, screenId: string, command: TvScreenCommand, opts?: { durationMs?: number }) => {
     role.requireOwner('tv.edit');
-    const cleanId = sanitizeTvScreenId(screenId);
     const cmd: TvScreenCommand = command === 'identify' ? 'identify' : 'reload';
+    if (!isValidTvScreenId(screenId)) {
+      return { ok: false, delivered: 0, code: 'invalid_screen_id', error: 'invalid_screen_id' } satisfies TvScreenCommandResult;
+    }
+    const cleanId = screenId.trim();
     const configured = tvStore.getHydratedConfig().screens.find((s) => s.id === cleanId);
     const res = tvServer.sendScreenCommand(cleanId, cmd, {
       durationMs: opts?.durationMs,

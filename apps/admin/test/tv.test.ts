@@ -2335,7 +2335,12 @@ describe('TvServer screen registry & remote merge (Task 12)', () => {
       expect(new Set([tab1.clientId, tab2.clientId, barTab.clientId]).size).toBe(3);
 
       // hello is accepted only as application/json (no cross-site form posts)
-      for (const headers of [{ 'Content-Type': 'text/plain' }, { 'Content-Type': 'application/x-www-form-urlencoded' }, {}]) {
+      const badHeaders: Array<Record<string, string>> = [
+        { 'Content-Type': 'text/plain' },
+        { 'Content-Type': 'application/x-www-form-urlencoded' },
+        {},
+      ];
+      for (const headers of badHeaders) {
         const bad = await fetch(`${base}/api/tv-hello`, {
           method: 'POST',
           headers,
@@ -2382,6 +2387,28 @@ describe('TvServer screen registry & remote merge (Task 12)', () => {
       const cmdReloadRes = server.sendScreenCommand('bar-2', 'reload');
       expect(cmdReloadRes).toEqual({ ok: true, delivered: 1 });
       expect((await barReloadPromise).data).toEqual({ screen: 'bar-2' });
+
+      // An invalid id is refused, never mapped to 'default' (review 12)
+      const defaultTab = await openSse('w=800&h=600');
+      const defaultEvents = new Promise<string>((resolve) => {
+        const timer = setTimeout(() => resolve('none'), 80);
+        void readSseEvent(defaultTab.res, (e) => e === 'identify' || e === 'reload')
+          .then((ev) => {
+            clearTimeout(timer);
+            resolve(ev.event);
+          })
+          .catch(() => resolve('none'));
+      });
+      for (const bad of ['bad id!', '../default', '', 'x'.repeat(33)]) {
+        expect(server.sendScreenCommand(bad, 'reload')).toEqual({
+          ok: false,
+          delivered: 0,
+          code: 'invalid_screen_id',
+          error: 'invalid_screen_id',
+        });
+      }
+      expect(await defaultEvents).toBe('none');
+      defaultTab.req.destroy();
 
       // Disconnect barTab -> stays in registry as offline with tabCount = 0
       barTab.req.destroy();

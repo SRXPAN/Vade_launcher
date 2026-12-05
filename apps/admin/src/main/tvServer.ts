@@ -9,6 +9,7 @@ import {
   extractMediaKey,
   publicPcStatus,
   qrToSvg,
+  isValidTvScreenId,
   sanitizeTvScreenId,
   type MapLayout,
   type PcRecord,
@@ -307,7 +308,12 @@ export class TvServer extends EventEmitter<{
     command: TvScreenCommand,
     opts?: { durationMs?: number; name?: string },
   ): TvScreenCommandResult {
-    const targetScreen = sanitizeTvScreenId(screenId);
+    // An invalid id is refused — never mapped to 'default' (that would hit every un-named screen).
+    if (!isValidTvScreenId(screenId)) {
+      this.appendLog('warn', 'screen_command_undelivered', { command, screen: '—' });
+      return { ok: false, delivered: 0, code: 'invalid_screen_id', error: 'invalid_screen_id' };
+    }
+    const targetScreen = screenId.trim();
     const payload =
       command === 'identify'
         ? {
