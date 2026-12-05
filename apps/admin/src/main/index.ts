@@ -39,6 +39,7 @@ import { MaintenanceQueue } from './maintenanceQueue';
 import { localIpv4, scanNetwork } from './scanner';
 import { MapPublisher, mapPublishAuditDetails } from './mapPublisher';
 import { MediaClient } from './mediaClient';
+import { fetchPublishedConfigTexts, MediaUsageGuard } from './mediaUsageGuard';
 import { WolScheduler } from './scheduler';
 import { registerSiteContentIpc, createSiteContentIpcHandlers } from './siteContentIpc';
 import { SiteContentPublisher, siteContentAuditDetails } from './siteContentPublisher';
@@ -129,6 +130,13 @@ function start(): void {
     getSiteSettings: () => store.settings.site,
     userAgent: `VadeLauncher/${app.getVersion()}`,
   });
+  const mediaGuard = new MediaUsageGuard({
+    getLocalTvConfig: () => tvStore.getHydratedConfig(),
+    getLocalSiteContent: () => siteContentStore.get(),
+    fetchPublishedTexts: () =>
+      fetchPublishedConfigTexts(store.settings.site.url, { userAgent: `VadeLauncher/${app.getVersion()}` }),
+    cachedKeyForSha256: (sha) => mediaClient.cachedKeyForSha256(sha),
+  });
   const hub = new AgentHub(store);
   const tvServer = new TvServer({
     getConfig: () => tvStore.getHydratedConfig(),
@@ -206,6 +214,7 @@ function start(): void {
     uploadMedia: (bytes, hint) => mediaClient.uploadBuffer(bytes, hint),
     userAgent: `VadeLauncher/${app.getVersion()}`,
     onPublish: (res, source) => {
+      if (res.ok) mediaGuard.invalidate();
       const summary = res.ok
         ? `${source} · ${res.url ?? 'ok'}`
         : `${source} · ${res.errorCode ?? 'error'}${res.status ? ` ${res.status}` : ''}`;
@@ -717,11 +726,16 @@ function start(): void {
   });
   ipcMain.handle(IPC.mediaDelete, async (_e, key: string) => {
     role.requireOwner('media.manage');
-    const res = await mediaClient.delete(String(key ?? ''));
+    // Usage is checked here, not only in the renderer: local + published configs + hash cache.
+    const res = await mediaGuard.guardedDelete(String(key ?? ''), (k) => mediaClient.delete(k));
     if (res.ok && res.deleted) {
       recordAudit('media.delete', [res.deleted]);
     }
     return res;
+  });
+  ipcMain.handle(IPC.mediaUsedKeys, async () => {
+    const usage = await mediaGuard.usedKeys();
+    return usage.ok ? { ok: true, keys: [...usage.keys] } : usage;
   });
   ipcMain.handle(IPC.deployPickFile, async () => {
     if (!win) return null;

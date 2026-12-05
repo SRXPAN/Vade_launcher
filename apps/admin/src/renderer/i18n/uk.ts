@@ -832,6 +832,10 @@ export const uk = {
   'media.pruneConfirmTitle': 'Видалити {count} невикористаних файлів?',
   'media.pruneConfirmText': 'Ці файли не згадуються у збережених tv-config та site_content. Вони будуть видалені з Cloudflare R2.',
   'media.pruneDone': 'Видалено: {deleted} (помилок: {failed})',
+  'media.usedPublished': 'Використовується в опублікованій версії',
+  'media.errInUse': 'Файл використовується (локально або в опублікованій версії TV / сайту) — видалення заборонено',
+  'media.errUsageUnknown': 'Не вдалося перевірити опубліковані конфігурації TV і сайту — видалення заблоковано',
+  'media.usageUnknownNotice': 'Не вдалося завантажити опубліковані tv-config / site-content. Видалення вимкнено, доки використання файлів невідоме.',
 } as const;
 
 export type I18nKey = keyof typeof uk;

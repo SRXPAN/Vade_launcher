@@ -101,6 +101,13 @@ export class MediaClient {
     return `${apiUrl}::${sha256}`;
   }
 
+  /** R2 key the hash cache holds for bytes with this SHA-256 on the current site, if any. */
+  cachedKeyForSha256(sha256: string): string | null {
+    const apiUrl = deriveMediaApiUrl(this.d.getSiteSettings().url);
+    if (!apiUrl) return null;
+    return this.hashCache[this.cacheKey(apiUrl, sha256.toLowerCase())]?.key ?? null;
+  }
+
   private persistLocalBlob(key: string, bytes: Buffer): void {
     if (!MEDIA_KEY_RE.test(key)) return;
     try {

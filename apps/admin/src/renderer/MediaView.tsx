@@ -41,6 +41,8 @@ export function MediaView({ settings, onOpenSiteTab }: Props) {
   const [listStatus, setListStatus] = useState<number | undefined>(undefined);
   const [confirmDeleteItem, setConfirmDeleteItem] = useState<MediaItem | null>(null);
   const [confirmPruneUnused, setConfirmPruneUnused] = useState(false);
+  /** Keys in use according to the main process (local + published configs + hash cache); null = unknown. */
+  const [usedKeys, setUsedKeys] = useState<Set<string> | null>(null);
 
   const mediaEndpointUrl = deriveMediaApiUrl(settings.site.url);
 
@@ -58,7 +60,8 @@ export function MediaView({ settings, onOpenSiteTab }: Props) {
         return;
       }
 
-      const res = await api.mediaList();
+      const [res, used] = await Promise.all([api.mediaList(), api.mediaUsedKeys()]);
+      setUsedKeys(used.ok ? new Set(used.keys) : null);
       if (res.ok) {
         setItems(res.items);
       } else {
@@ -79,10 +82,18 @@ export function MediaView({ settings, onOpenSiteTab }: Props) {
 
   const usageMap = useMemo(() => collectMediaUsage(tvConfig, siteContent), [tvConfig, siteContent]);
 
-  const unusedItems = useMemo(
-    () => items.filter((item) => (usageMap[item.key]?.length ?? 0) === 0),
-    [items, usageMap],
+  const isUsed = useCallback(
+    (key: string) => (usageMap[key]?.length ?? 0) > 0 || usedKeys === null || usedKeys.has(key),
+    [usageMap, usedKeys],
   );
+
+  const unusedItems = useMemo(() => items.filter((item) => !isUsed(item.key)), [items, isUsed]);
+
+  const mediaErrorText = (res: { code?: string; error?: string }): string => {
+    if (res.code === 'in_use') return t('media.errInUse');
+    if (res.code === 'usage_unknown') return t('media.errUsageUnknown');
+    return res.error || t('media.deleteFailed');
+  };
 
   const counts = useMemo(
     () => ({
@@ -98,10 +109,10 @@ export function MediaView({ settings, onOpenSiteTab }: Props) {
     return items.filter((item) => {
       if (filter === 'image') return item.kind === 'image';
       if (filter === 'video') return item.kind === 'video';
-      if (filter === 'unused') return (usageMap[item.key]?.length ?? 0) === 0;
+      if (filter === 'unused') return !isUsed(item.key);
       return true;
     });
-  }, [items, filter, usageMap]);
+  }, [items, filter, isUsed]);
 
   const totalBytes = useMemo(() => items.reduce((sum, i) => sum + i.size, 0), [items]);
 
@@ -144,7 +155,7 @@ export function MediaView({ settings, onOpenSiteTab }: Props) {
         toast('ok', t('media.deletedToast', { key: item.key }));
         await refresh();
       } else {
-        toast('error', res.error || t('media.deleteFailed'));
+        toast('error', mediaErrorText(res));
       }
     } catch (e) {
       toast('error', errorText(e));
@@ -160,10 +171,20 @@ export function MediaView({ settings, onOpenSiteTab }: Props) {
     let deleted = 0;
     let failed = 0;
     try {
+      let lastError = '';
       for (const item of unusedItems) {
+        // The main process re-checks usage for every key and refuses in_use / usage_unknown.
         const res = await api.mediaDelete(item.key);
         if (res.ok) deleted++;
-        else failed++;
+        else {
+          failed++;
+          lastError = mediaErrorText(res);
+        }
+      }
+      if (deleted === 0 && failed > 0) {
+        toast('error', lastError || t('media.deleteFailed'));
+        await refresh();
+        return;
       }
       if (deleted > 0) {
         toast(failed > 0 ? 'warn' : 'ok', t('media.pruneDone', { deleted, failed }));
@@ -232,6 +253,12 @@ export function MediaView({ settings, onOpenSiteTab }: Props) {
         </div>
       )}
 
+      {mediaEndpointUrl && !loading && usedKeys === null && !listError && (
+        <div className="notice warn" style={{ marginBottom: 14 }}>
+          {t('media.usageUnknownNotice')}
+        </div>
+      )}
+
       {listError && (
         <div className="errors" style={{ marginBottom: 14 }}>
           <div>{listError}</div>
@@ -288,6 +315,8 @@ export function MediaView({ settings, onOpenSiteTab }: Props) {
           {filteredItems.map((item) => {
             const fullUrl = deriveMediaFileUrl(settings.site.url, item.key) ?? item.url;
             const usages = usageMap[item.key] ?? [];
+            const used = isUsed(item.key);
+            const usedOnlyPublished = usages.length === 0 && usedKeys !== null && usedKeys.has(item.key);
             return (
               <div key={item.key} className="section media-card">
                 <div className="media-thumb">
@@ -312,8 +341,10 @@ export function MediaView({ settings, onOpenSiteTab }: Props) {
                 </div>
 
                 <div className="media-usage-list">
-                  {usages.length === 0 ? (
-                    <span className="badge st-offline">{t('media.unusedBadge')}</span>
+                  {usedOnlyPublished ? (
+                    <span className="badge st-online">{t('media.usedPublished')}</span>
+                  ) : usages.length === 0 ? (
+                    used ? null : <span className="badge st-offline">{t('media.unusedBadge')}</span>
                   ) : (
                     usages.map((u, ui) => (
                       <span key={ui} className="badge st-online">
@@ -330,7 +361,8 @@ export function MediaView({ settings, onOpenSiteTab }: Props) {
                   <button
                     type="button"
                     className="btn small danger"
-                    disabled={!isOwner || deleting}
+                    disabled={!isOwner || deleting || used}
+                    title={used ? (usedKeys === null ? t('media.errUsageUnknown') : t('media.errInUse')) : undefined}
                     onClick={() => requireOwner(t('media.unlockHint'), () => setConfirmDeleteItem(item))}
                   >
                     <Trash2 size={13} /> {t('common.delete')}

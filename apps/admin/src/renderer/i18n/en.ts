@@ -834,4 +834,8 @@ export const en: Record<I18nKey, string> = {
   'media.pruneConfirmTitle': 'Delete {count} unused files?',
   'media.pruneConfirmText': 'These files are unreferenced in saved tv-config and site_content. They will be permanently deleted from Cloudflare R2.',
   'media.pruneDone': 'Deleted: {deleted} (failed: {failed})',
+  'media.usedPublished': 'Used in the published version',
+  'media.errInUse': 'The file is in use (locally or in the published TV / website config) — deletion refused',
+  'media.errUsageUnknown': 'Could not check the published TV and website configs — deletion blocked',
+  'media.usageUnknownNotice': 'Could not load the published tv-config / site-content. Deletion is disabled while file usage is unknown.',
 };

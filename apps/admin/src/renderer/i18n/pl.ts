@@ -834,4 +834,8 @@ export const pl: Record<I18nKey, string> = {
   'media.pruneConfirmTitle': 'Usunąć {count} nieużywanych plików?',
   'media.pruneConfirmText': 'Te pliki nie występują w zapisanych tv-config ani site_content. Zostaną trwale usunięte z R2.',
   'media.pruneDone': 'Usunięto: {deleted} (błędów: {failed})',
+  'media.usedPublished': 'Używany w opublikowanej wersji',
+  'media.errInUse': 'Plik jest używany (lokalnie lub w opublikowanej wersji TV / strony) — usuwanie zablokowane',
+  'media.errUsageUnknown': 'Nie udało się sprawdzić opublikowanych konfiguracji TV i strony — usuwanie zablokowane',
+  'media.usageUnknownNotice': 'Nie udało się pobrać opublikowanych tv-config / site-content. Usuwanie jest wyłączone, dopóki użycie plików jest nieznane.',
 };

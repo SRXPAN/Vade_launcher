@@ -503,13 +503,20 @@ export interface MediaListResult {
   ms: number;
 }
 
+/** Machine-readable media error codes (translated in the renderer). */
+export type MediaErrorCode = 'in_use' | 'usage_unknown';
+
 export interface MediaDeleteResult {
   ok: boolean;
   deleted?: string;
   status?: number;
   error?: string;
+  code?: MediaErrorCode;
   ms: number;
 }
+
+/** Keys of R2 files in use (local + published configs + hash cache of current TV images). */
+export type MediaUsageKeysResult = { ok: true; keys: string[] } | { ok: false; code: 'usage_unknown' };
 
 export interface MediaPickUploadSummary {
   canceled: boolean;
@@ -558,6 +565,7 @@ export interface VadeApi {
   mediaList(): Promise<MediaListResult>;
   mediaUploadPick(): Promise<MediaPickUploadSummary>;
   mediaDelete(key: string): Promise<MediaDeleteResult>;
+  mediaUsedKeys(): Promise<MediaUsageKeysResult>;
   getRuntimes(): Promise<PcRuntime[]>;
   runAction(action: PcAction, pcIds: number[], opts?: ActionOptions): Promise<ActionResult[]>;
   getLogs(pcId: number): Promise<UiLogLine[]>;
@@ -662,6 +670,7 @@ export const IPC = {
   mediaList: 'media:list',
   mediaUploadPick: 'media:upload-pick',
   mediaDelete: 'media:delete',
+  mediaUsedKeys: 'media:used-keys',
   runtimesGet: 'rt:get',
   actionRun: 'action:run',
   logsGet: 'logs:get',

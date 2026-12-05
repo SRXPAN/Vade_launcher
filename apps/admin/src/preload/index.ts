@@ -49,6 +49,7 @@ const api: VadeApi = {
   mediaList: () => ipcRenderer.invoke(IPC.mediaList),
   mediaUploadPick: () => ipcRenderer.invoke(IPC.mediaUploadPick),
   mediaDelete: (key) => ipcRenderer.invoke(IPC.mediaDelete, key),
+  mediaUsedKeys: () => ipcRenderer.invoke(IPC.mediaUsedKeys),
   getRuntimes: () => ipcRenderer.invoke(IPC.runtimesGet),
   runAction: (action, ids, opts) => ipcRenderer.invoke(IPC.actionRun, action, ids, opts ?? {}),
   getLogs: (id) => ipcRenderer.invoke(IPC.logsGet, id),
