@@ -89,8 +89,8 @@ apps/admin          адмін-панель (Electron + React)
   `npm run dist` враховує це під час збірки (uninstaller витягується без запуску проміжного exe, див. `apps/admin/scripts/dist.mjs`),
   тож інсталятор збирається і на ПК з SAC. Запуск самої програми SAC вирішує окремо на кожному ПК: на ПК розробки її заблоковано
   (там працює `npm start`), на адмінському ПК клубу інсталятор запускається.
-  Для продакшну варто підписати `Vade Launcher.exe`, `VadeAgent.exe` і `VadeAgentService.exe` сертифікатом
-  (electron-builder підписує автоматично, якщо налаштувати `win.signtoolOptions` / Azure Trusted Signing).
+  Для продакшну варто підписати `Vade Launcher.exe`, `VadeAgent.exe` і `VadeAgentService.exe` сертифікатом:
+  збірка вже це вміє, потрібні лише секрети (див. [«Підпис коду»](#підпис-коду)).
   Інсталятор агента попереджає, якщо SAC увімкнений.
 * **Оновлення агента по мережі** працює для агентів, починаючи з 0.3. Агенти 0.1–0.2 вперше оновлюються через `install.cmd`.
   Коли адмінка вперше роздає оновлення, Windows може спитати дозвіл брандмауера для Vade Launcher — дозвольте для приватної мережі.
@@ -98,9 +98,85 @@ apps/admin          адмін-панель (Electron + React)
 * **Sleeping** адмінка показує, коли агент сам повідомив про сон/гібернацію перед відключенням. Після перезапуску адмінки такий ПК показується як Offline.
 * **Wake-on-LAN** зі стану «вимкнено» залежить від BIOS (ErP/Deep Sleep має бути вимкнено). Зі сну й гібернації ПК також прокидається таймером RTC.
 
+## Підпис коду
+
+Непідписані `.exe` Windows SmartScreen і Smart App Control можуть блокувати або показувати «Невідомий видавець».
+Підпис уже підготовлено в збірці, але він **вимкнений, доки не задані секрети**: без них усе збирається як раніше, без підпису.
+
+Коли підпис увімкнено, `npm run dist` (electron-builder) підписує:
+`Vade Launcher.exe`, `resources\agent\VadeAgent.exe`, `resources\agent\VadeAgentService.exe` (служба WinSW),
+деінсталятор і сам `VadeLauncher-Setup-<версія>.exe`. Пакет агента, який експортує адмінка («Налаштування → Експортувати пакет агента»),
+береться саме з `resources\agent`, тож він теж підписаний. Після підпису `agent-version.json` перераховується,
+щоб оновлення агента по мережі перевіряло sha256 уже підписаного `VadeAgent.exe`.
+Логіка — у `apps/admin/scripts/signing.mjs`, налаштування signtool — у `apps/admin/electron-builder.yml`.
+`VadeAgent.exe` — це `node.exe` із вшитим агентом: збірка агента прибирає з нього недійсний після вшивання підпис Node.js
+(`apps/agent/scripts/peSignature.mjs`), інакше signtool відмовляється його підписувати (`0x800700C1`).
+
+**Що потрібно від власника (одне з двох):**
+
+1. **Сертифікат підпису коду (OV або EV) у вигляді `.pfx` з паролем.** Зверніть увагу: публічні центри сертифікації
+   з 2023 року видають ключі для підпису коду лише на апаратному токені або в хмарному HSM, тож `.pfx`-файл можна отримати не завжди.
+   Підпис ключем, що є лише на USB-токені, ця збірка зараз не підтримує — тоді оберіть варіант 2.
+2. **Акаунт Azure Trusted Signing** (зручніше для GitHub Actions; перевірте, чи сервіс доступний для вашої країни й організації):
+   акаунт Trusted Signing → пройдена перевірка особи/організації → профіль сертифіката (Public Trust) →
+   реєстрація застосунку в Microsoft Entra ID (client secret) з роллю «Trusted Signing Certificate Profile Signer» на цьому акаунті.
+   У порталі й документації Microsoft сервіс може називатися **Artifact Signing** (раніше — Trusted Signing); це той самий сервіс,
+   назви ролей теж можуть відрізнятися відповідно.
+
+**Секрети GitHub** (репозиторій → Settings → Secrets and variables → Actions → New repository secret). Додайте набір лише для одного варіанта:
+
+| Секрет | Варіант | Що вписати |
+|---|---|---|
+| `WIN_CSC_LINK` | `.pfx` | вміст `.pfx` у base64: `[Convert]::ToBase64String([IO.File]::ReadAllBytes('cert.pfx'))` |
+| `WIN_CSC_KEY_PASSWORD` | `.pfx` | пароль до `.pfx` (обов'язковий: `.pfx` без пароля не підтримується, збірка зупиниться) |
+| `AZURE_TENANT_ID` | Azure | Directory (tenant) ID реєстрації застосунку |
+| `AZURE_CLIENT_ID` | Azure | Application (client) ID |
+| `AZURE_CLIENT_SECRET` | Azure | client secret цієї реєстрації |
+| `AZURE_SIGNING_ENDPOINT` | Azure | endpoint акаунта Trusted Signing (з його сторінки в порталі Azure, залежить від регіону) |
+| `AZURE_SIGNING_ACCOUNT` | Azure | назва акаунта Trusted Signing |
+| `AZURE_SIGNING_CERT_PROFILE` | Azure | назва профілю сертифіката |
+| `AZURE_SIGNING_PUBLISHER_NAME` | Azure | точне ім'я (CN) з сертифіката — назва організації/особи після перевірки |
+
+**Що відбувається в `.github/workflows/release.yml`:**
+
+* **Секретів немає** → крок «Code signing mode» додає попередження `Code signing is not configured … UNSIGNED`,
+  реліз збирається й публікується без підпису, як раніше.
+  Якщо задано змінну `REQUIRE_CODE_SIGNING` = `true` (див. нижче), реліз без секретів не збирається: крок завершується помилкою.
+* **Секрети задані частково** (наприклад, лише частина `AZURE_*`, `WIN_CSC_LINK` без пароля або пароль без `WIN_CSC_LINK`) → збірка зупиняється на цьому ж кроці
+  з переліком відсутніх **назв** секретів. Значення секретів ніде не друкуються.
+* **Секрети задані** → electron-builder підписує файли (будь-яка помилка підпису зупиняє збірку), а крок «Verify signatures»
+  перевіряє, що `Vade Launcher.exe`, `VadeAgent.exe`, `VadeAgentService.exe` та інсталятор мають дійсний підпис
+  (для Azure — ще й що CN сертифіката збігається з `AZURE_SIGNING_PUBLISHER_NAME`). Лише потім створюється реліз.
+* Якщо задані обидва набори, використовується Azure.
+
+**Важливо для автооновлення.** Підписаний реліз запам'ятовує видавця (у `app-update.yml`), і встановлена адмінка
+приймає оновлення лише з підписом того самого видавця. Тому після першого підписаного релізу **всі наступні теж мають бути підписані**
+сертифікатом з тим самим ім'ям видавця. Інакше (реліз без секретів, інший CN) автооновлення відмовиться ставити нову версію
+і її доведеться встановити вручну. Перехід з непідписаних версій (≤ 0.6) на підписану відбувається звичайним автооновленням.
+
+Щоб випадково не випустити непідписаний реліз, після першого підписаного релізу додайте **змінну** (не секрет) репозиторію
+`REQUIRE_CODE_SIGNING` зі значенням `true`: Settings → Secrets and variables → Actions → вкладка **Variables** → New repository variable.
+Тоді за відсутності секретів крок «Code signing mode» завершиться помилкою `::error::` замість попередження, і реліз не буде створено.
+Локально те саме: `$env:REQUIRE_CODE_SIGNING = 'true'` перед `npm run dist`.
+
+**Локальний підпис.** Задайте ті самі змінні середовища в PowerShell перед `npm run dist`, наприклад `$env:WIN_CSC_LINK = 'C:\шлях\cert.pfx'`
+(шлях теж підходить) і `$env:WIN_CSC_KEY_PASSWORD`. Без них `npm run dist` збирає непідписаний інсталятор.
+
+**Як перевірити підписану збірку.** `signtool.exe` входить до Windows SDK:
+
+```
+signtool verify /pa /v VadeLauncher-Setup-<версія>.exe
+signtool verify /pa "%LOCALAPPDATA%\Programs\Vade Launcher\Vade Launcher.exe"
+signtool verify /pa "%LOCALAPPDATA%\Programs\Vade Launcher\resources\agent\VadeAgent.exe"
+signtool verify /pa "%LOCALAPPDATA%\Programs\Vade Launcher\resources\agent\VadeAgentService.exe"
+```
+
+(шляхи — для типової теки встановлення адмінки). Очікується `Successfully verified`. Без SDK: PowerShell `Get-AuthenticodeSignature <файл>` → `Status: Valid`
+(або «Властивості файлу → Цифрові підписи»). На ігровому ПК так само перевірте `C:\Program Files\VadeAgent\VadeAgent.exe`.
+
 ## Подальші кроки
 
-* Підпис коду (див. вище).
+* Підпис коду: збірка готова, потрібні сертифікат або акаунт Azure Trusted Signing і секрети (див. «Підпис коду»).
 * Історія нічних запусків і звіт «що не оновилось» за ніч.
 * Розклад по зонах/днях тижня, кілька часових вікон.
 * Дані про бронювання з самого SENET (якщо він має API), щоб сайт показував і майбутні броні.

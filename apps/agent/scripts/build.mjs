@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { agentRoot, bundle } from './bundle.mjs';
+import { buildSeaExecutable } from './sea.mjs';
 
 const WINSW_VERSION = '2.12.0';
 const WINSW_URL = `https://github.com/winsw/winsw/releases/download/v${WINSW_VERSION}/WinSW-x64.exe`;
@@ -21,18 +22,9 @@ const bundled = path.join(dist, 'agent.cjs');
 await bundle(bundled);
 
 console.log(`• single executable (Node ${process.version})`);
-const seaConfig = path.join(dist, 'sea-config.json');
-fs.writeFileSync(
-  seaConfig,
-  JSON.stringify({
-    main: bundled,
-    output: path.join(out, 'VadeAgent.exe'),
-    disableExperimentalSEAWarning: true,
-    useSnapshot: false,
-    useCodeCache: false,
-  }),
-);
-execFileSync(process.execPath, ['--build-sea', seaConfig], { stdio: 'inherit' });
+// Also removes node.exe's stale signature so the release build can sign VadeAgent.exe (see sea.mjs).
+const stale = buildSeaExecutable({ main: bundled, output: path.join(out, 'VadeAgent.exe'), configFile: path.join(dist, 'sea-config.json') });
+if (stale.stripped) console.log(`  removed the stale node.exe signature (${stale.removedBytes} bytes)`);
 
 if (!fs.existsSync(winsw)) {
   console.log(`• download WinSW ${WINSW_VERSION}`);

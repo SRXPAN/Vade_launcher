@@ -19,8 +19,27 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
+
+      # Code signing is optional (README «Підпис коду»). This step only reports WHICH way is configured
+      # (pfx / azure / none) and never prints secret values. none -> unsigned build + ::warning::;
+      # half-configured secrets -> the job stops here instead of shipping an unsigned build by accident.
+      # Repository variable REQUIRE_CODE_SIGNING=true (vars, not a secret) turns "none" into an error too.
+      - name: Code signing mode
+        id: signing
+        env:
+          REQUIRE_CODE_SIGNING: ${{ vars.REQUIRE_CODE_SIGNING }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_CERT_PROFILE: ${{ secrets.AZURE_SIGNING_CERT_PROFILE }}
+          AZURE_SIGNING_PUBLISHER_NAME: ${{ secrets.AZURE_SIGNING_PUBLISHER_NAME }}
+        run: node apps/admin/scripts/signing.mjs --check
 
       - name: Install dependencies
         run: npm ci
@@ -31,8 +50,48 @@ jobs:
       - name: Run tests
         run: npm test
 
+      # electron-builder signs Vade Launcher.exe, resources/agent/VadeAgent.exe, VadeAgentService.exe, the uninstaller
+      # and the installer when the variables below are non-empty; with no secrets they are empty and the build is unsigned.
       - name: Build installer and updater artifacts
+        env:
+          REQUIRE_CODE_SIGNING: ${{ vars.REQUIRE_CODE_SIGNING }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_CERT_PROFILE: ${{ secrets.AZURE_SIGNING_CERT_PROFILE }}
+          AZURE_SIGNING_PUBLISHER_NAME: ${{ secrets.AZURE_SIGNING_PUBLISHER_NAME }}
         run: npm run dist
+
+      - name: Verify signatures
+        if: steps.signing.outputs.mode == 'pfx' || steps.signing.outputs.mode == 'azure'
+        shell: pwsh
+        env:
+          SIGN_MODE: ${{ steps.signing.outputs.mode }}
+          EXPECTED_PUBLISHER: ${{ secrets.AZURE_SIGNING_PUBLISHER_NAME }}
+        run: |
+          $files = @(
+            'apps/admin/release/win-unpacked/Vade Launcher.exe',
+            'apps/admin/release/win-unpacked/resources/agent/VadeAgent.exe',
+            'apps/admin/release/win-unpacked/resources/agent/VadeAgentService.exe'
+          ) + @(Get-ChildItem -Path 'apps/admin/release' -Filter 'VadeLauncher-Setup-*.exe' | Where-Object { $_.Name -like 'VadeLauncher-Setup-*.exe' } | ForEach-Object { $_.FullName })
+          $bad = 0
+          foreach ($f in $files) {
+            if (-not (Test-Path -LiteralPath $f)) { Write-Output "::error::missing $f"; $bad++; continue }
+            $s = Get-AuthenticodeSignature -LiteralPath $f
+            $cn = if ($s.SignerCertificate) { $s.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) } else { '' }
+            Write-Output ("{0}: {1}" -f (Split-Path -Leaf $f), $s.Status)
+            if ($s.Status -ne 'Valid') { Write-Output "::error::$f is not validly signed ($($s.Status))"; $bad++ }
+            elseif ($env:SIGN_MODE -eq 'azure' -and $cn -ne $env:EXPECTED_PUBLISHER) {
+              # The installed app accepts an update only from this publisher name: a mismatch would break auto-update.
+              Write-Output "::error::$f is signed by a certificate whose CN differs from AZURE_SIGNING_PUBLISHER_NAME"; $bad++
+            }
+          }
+          if ($files.Count -lt 4) { Write-Output '::error::installer not found'; $bad++ }
+          if ($bad -gt 0) { exit 1 }
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

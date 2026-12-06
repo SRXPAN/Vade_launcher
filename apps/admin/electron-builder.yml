@@ -17,6 +17,16 @@ win:
     - target: nsis
       arch: [x64]
   artifactName: VadeLauncher-Setup-${version}.${ext}
+  # Code signing is OFF unless configured through environment variables (README «Підпис коду»):
+  #  • PFX + signtool: WIN_CSC_LINK (base64 .pfx) + WIN_CSC_KEY_PASSWORD, read by electron-builder itself;
+  #  • Azure Trusted Signing: AZURE_* variables, turned into win.azureSignOptions by scripts/signing.mjs
+  #    (which then drops signtoolOptions below and sets forceCodeSigning).
+  # When signing is on, electron-builder signs Vade Launcher.exe, every .exe from extraResources
+  # (resources/agent/VadeAgent.exe, VadeAgentService.exe), the uninstaller and the installer.
+  # No certificate data is ever stored here.
+  signtoolOptions:
+    signingHashAlgorithms: [sha256]
+    rfc3161TimeStampServer: http://timestamp.digicert.com
 nsis:
   oneClick: false
   perMachine: false

@@ -5,9 +5,12 @@
 // build fails with "spawn UNKNOWN". Here that single step extracts the uninstaller from the intermediate
 // installer without running it — the same UninstallerReader electron-builder itself uses on macOS.
 // Everything else is the normal electron-builder build with electron-builder.yml.
+//
+// Code signing is OFF unless configured through environment variables: see scripts/signing.mjs and README «Підпис коду».
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { adminRoot } from './esbuild.mjs';
+import { distConfig, dropEmptySigningEnv } from './signing.mjs';
 
 const require = createRequire(import.meta.url);
 const builderRequire = createRequire(require.resolve('electron-builder'));
@@ -31,5 +34,10 @@ try {
   console.warn(`  • uninstaller workaround not applied (${e.message}); building the usual way`);
 }
 
-const artifacts = await build({ projectDir: adminRoot, config: path.join(adminRoot, 'electron-builder.yml'), publish: 'never' });
+dropEmptySigningEnv(process.env);
+const { signing, config } = distConfig(adminRoot, process.env);
+if (signing.mode === 'error') throw new Error(`code signing: ${signing.message}`);
+console.log(signing.mode === 'none' ? '  • code signing not configured: building UNSIGNED' : `  • code signing: ${signing.mode}`);
+
+const artifacts = await build({ projectDir: adminRoot, config, publish: 'never' });
 for (const a of artifacts) console.log(`✔ ${a}`);
