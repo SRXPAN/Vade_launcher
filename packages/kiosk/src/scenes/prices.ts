@@ -1,6 +1,23 @@
 import { esc } from '../i18n';
 import { isWeekendTariffNow, resolveActiveTariffLabel } from './mediaHelpers';
 import type { KioskRenderState, KioskSceneModule } from './types';
+import type { SiteContentPackagePayload, SiteContentZonePayload, SiteContentZoneRatePayload } from '../config';
+
+function isObj<T>(v: unknown): v is T {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** A price as shown: a finite number, or a short plain string (site content is untrusted input). */
+function priceText(v: unknown): string {
+  if (typeof v === 'number') return Number.isFinite(v) ? String(Math.round(v * 100) / 100) : '';
+  if (typeof v === 'string') return v.trim().slice(0, 16);
+  return '';
+}
+
+/** Localized text clipped to `max` characters (escaped later by esc()). */
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
 
 export function createPricesScene(): KioskSceneModule {
   return {
@@ -12,20 +29,24 @@ export function createPricesScene(): KioskSceneModule {
 
       const site = state.siteCfg.site ?? {};
       const content = state.siteContent;
-      const zones = Array.isArray(content?.zones) ? content.zones : [];
-      const packages = state.scene.options?.showPackages === false ? [] : (Array.isArray(content?.packages) ? content.packages : []);
+      const zones = (Array.isArray(content?.zones) ? content.zones : []).filter(isObj<SiteContentZonePayload>);
+      const packages =
+        state.scene.options?.showPackages === false
+          ? []
+          : (Array.isArray(content?.packages) ? content.packages : []).filter(isObj<SiteContentPackagePayload>);
+      const tx = (v: unknown, max = 80) => clip(state.i18n.t(v), max);
       const weekendNow = isWeekendTariffNow(state.i18n);
-      const activeTariffLabel = resolveActiveTariffLabel(content, state.i18n);
+      const activeTariffLabel = clip(resolveActiveTariffLabel(content, state.i18n), 40);
       const activeBadgeText = state.i18n.ui('availability.scenes.activeNow', { tariff: activeTariffLabel });
       const perHourLabel = state.i18n.ui('availability.scenes.perHour');
 
       const zonesHtml = zones
         .slice(0, 6)
         .map((z) => {
-          const zName = state.i18n.t(z.name);
-          const badge = z.badge ? state.i18n.t(z.badge) : '';
-          const unit = z.unit ? state.i18n.t(z.unit) : perHourLabel;
-          const rates = Array.isArray(z.rates) ? z.rates : [];
+          const zName = tx(z.name, 40);
+          const badge = z.badge ? tx(z.badge, 24) : '';
+          const unit = z.unit ? tx(z.unit, 16) : perHourLabel;
+          const rates = (Array.isArray(z.rates) ? z.rates : []).filter(isObj<SiteContentZoneRatePayload>).slice(0, 4);
           let ratesHtml = '';
           if (rates.length) {
             ratesHtml = rates
@@ -34,23 +55,23 @@ export function createPricesScene(): KioskSceneModule {
                 return `
                   <div class="tv-price-rate${isActive ? ' is-active-rate' : ''}">
                     <div class="tv-price-rate__days">
-                      <strong>${esc(state.i18n.t(r.days))}</strong>
-                      ${r.hours ? `<span>${esc(state.i18n.t(r.hours))}</span>` : ''}
+                      <strong>${esc(tx(r.days, 40))}</strong>
+                      ${r.hours ? `<span>${esc(tx(r.hours, 60))}</span>` : ''}
                     </div>
-                    <div class="tv-price-rate__val">${esc(r.price)} <small>${esc(unit)}</small></div>
+                    <div class="tv-price-rate__val">${esc(priceText(r.price))} <small>${esc(unit)}</small></div>
                   </div>`;
               })
               .join('');
-          } else if (typeof z.price === 'number') {
+          } else if (priceText(z.price)) {
             ratesHtml = `
               <div class="tv-price-rate is-active-rate">
                 <div class="tv-price-rate__days"><strong>${esc(zName)}</strong></div>
-                <div class="tv-price-rate__val">${esc(z.price)} <small>${esc(unit)}</small></div>
+                <div class="tv-price-rate__val">${esc(priceText(z.price))} <small>${esc(unit)}</small></div>
               </div>`;
           }
           const specsHtml = (Array.isArray(z.specs) ? z.specs : [])
             .slice(0, 4)
-            .map((sp) => `<span class="tv-price-spec">${esc(state.i18n.t(sp))}</span>`)
+            .map((sp) => `<span class="tv-price-spec">${esc(tx(sp, 40))}</span>`)
             .join('');
 
           return `
@@ -73,15 +94,15 @@ export function createPricesScene(): KioskSceneModule {
               ${packages
                 .slice(0, 4)
                 .map((p) => {
-                  const unit = p.unit ? state.i18n.t(p.unit) : 'zł';
-                  const details = [state.i18n.t(p.details), state.i18n.t(p.hours), state.i18n.t(p.bonus)]
+                  const unit = p.unit ? tx(p.unit, 16) : 'zł';
+                  const details = [tx(p.details), tx(p.hours), tx(p.bonus)]
                     .filter(Boolean)
                     .join(' · ');
                   return `
                     <div class="tv-package-card">
                       <div class="tv-package-card__top">
-                        <strong>${esc(state.i18n.t(p.name))}</strong>
-                        <span class="tv-package-card__price">${esc(p.price)} ${esc(unit)}</span>
+                        <strong>${esc(tx(p.name, 40))}</strong>
+                        <span class="tv-package-card__price">${esc(priceText(p.price))} ${esc(unit)}</span>
                       </div>
                       ${details ? `<div class="tv-package-card__meta">${esc(details)}</div>` : ''}
                     </div>`;

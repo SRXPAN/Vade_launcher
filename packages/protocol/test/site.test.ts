@@ -198,6 +198,54 @@ describe('public status for the website', () => {
     expect(sanitizePublicTvConfig(raw).screens).toEqual([{ id: 'lobby-1', sceneId: 'map_promo' }]);
   });
 
+  it('publishes TV scenes without names; stream URLs are https Twitch/YouTube only; texts are bounded (task 13)', () => {
+    const local = {
+      ...defaultTvConfig(),
+      scenes: [
+        { id: 'hall', name: 'Зал біля каси Івана 192.0.2.10', type: 'map_promo' },
+        { id: 'live', name: 'Secret stream name', type: 'stream', options: { streamUrl: 'https://www.twitch.tv/vade_club', muted: true } },
+        { id: 'evil', name: 'x', type: 'stream', options: { streamUrl: 'https://evil.example.test/embed/abc' } },
+        { id: 'http', name: 'x', type: 'stream', options: { streamUrl: 'http://www.youtube.com/watch?v=dQw4w9WgXcQ' } },
+        { id: 'js', name: 'x', type: 'stream', options: { streamUrl: 'javascript:alert(1)//twitch.tv/x' } },
+        {
+          id: 'note',
+          name: 'x',
+          type: 'announcement',
+          options: { title: `Tur​niej ${'T'.repeat(300)}`, body: 'B'.repeat(2000), severity: 'urgent', extra: '<script>' },
+        },
+        { id: 'tourney', name: 'x', type: 'tournament' },
+      ],
+      screens: [
+        { id: 'lobby-1', name: 'Фойє', sceneId: 'live' },
+        { id: 'bar', name: 'Bar 192.0.2.11', sceneId: 'tourney' },
+      ],
+    };
+    const pub = toPublicTvConfig(local as unknown as Parameters<typeof toPublicTvConfig>[0]);
+    const json = JSON.stringify(pub);
+    for (const secret of ['Івана', '192.0.2.10', '192.0.2.11', 'Secret stream name', 'Фойє', 'evil.example', 'javascript', '<script>']) {
+      expect(json, secret).not.toContain(secret);
+    }
+    expect(json).not.toMatch(/"name"/);
+    expect(pub.scenes?.map((s) => s.id)).toEqual(['hall', 'live', 'evil', 'http', 'js', 'note']);
+    expect(pub.scenes?.[1].options).toEqual({ streamUrl: 'https://www.twitch.tv/vade_club', muted: true });
+    for (const i of [2, 3, 4]) expect(pub.scenes?.[i].options?.streamUrl, String(i)).toBeUndefined();
+    const note = pub.scenes?.[5].options;
+    expect(note?.title?.startsWith('Turniej ')).toBe(true);
+    expect(note?.title?.length).toBeLessThanOrEqual(120);
+    expect(note?.body?.length).toBeLessThanOrEqual(600);
+    expect(note?.severity).toBe('urgent');
+    // a screen on an unknown scene falls back to the first scene
+    expect(pub.screens).toEqual([
+      { id: 'lobby-1', sceneId: 'live' },
+      { id: 'bar', sceneId: 'hall' },
+    ]);
+    // The generated site sanitizer (same function) drops names from a raw v3 POST as well
+    const raw = { schemaVersion: 3, scenes: [{ id: 'a', name: 'Leak', type: 'night', options: { dimOpacity: 5 } }] };
+    const fromRaw = sanitizePublicTvConfig(raw);
+    expect(JSON.stringify(fromRaw)).not.toContain('Leak');
+    expect(fromRaw.scenes).toEqual([{ id: 'a', type: 'night', options: { dimOpacity: 0.9 } }]);
+  });
+
   it('strips IPs, MACs, PC names, and service notes from public map layout', () => {
     const res = toPublicMapLayout({
       version: 1,

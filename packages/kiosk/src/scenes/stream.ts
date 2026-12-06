@@ -2,6 +2,17 @@ import { esc } from '../i18n';
 import { computeZoneGroups, resolveClubStreamEmbedUrl } from './mediaHelpers';
 import type { KioskRenderState, KioskSceneModule } from './types';
 
+/** SiteContent.liveStream.url while the stream is on (`active` and `autoOffAt` not passed), else ''. */
+export function activeSiteStreamUrl(state: Pick<KioskRenderState, 'siteContent' | 'now'>): string {
+  const live = state.siteContent?.liveStream;
+  if (!live || typeof live !== 'object' || live.active !== true || typeof live.url !== 'string') return '';
+  if (live.autoOffAt != null && live.autoOffAt !== '') {
+    const off = typeof live.autoOffAt === 'number' ? live.autoOffAt : Date.parse(String(live.autoOffAt));
+    if (Number.isFinite(off) && off <= state.now.getTime()) return '';
+  }
+  return live.url;
+}
+
 export function createStreamScene(): KioskSceneModule {
   let renderedEmbedUrl = '';
 
@@ -16,7 +27,7 @@ export function createStreamScene(): KioskSceneModule {
       .join('');
     return `
       <div class="tv-stream__hud-left">
-        <span class="tv-stream__live-badge">LIVE</span>
+        <span class="tv-stream__live-badge">${esc(state.i18n.ui('availability.scenes.live'))}</span>
         <span class="tv-stream__hud-title">${esc(state.scene.name || state.i18n.ui('availability.scenes.liveStreamTitle'))}</span>
       </div>
       <div class="tv-stream__hud-zones">${pills}</div>
@@ -30,7 +41,8 @@ export function createStreamScene(): KioskSceneModule {
       const stage = document.getElementById('tvSceneStage');
       if (!stage) return;
 
-      const rawUrl = (state.scene.options?.streamUrl || state.siteContent?.liveStream?.url || '').trim();
+      // Own scene URL first; otherwise the club stream from SiteContent, only while it is switched on.
+      const rawUrl = (state.scene.options?.streamUrl || activeSiteStreamUrl(state) || '').trim();
       const parentHost = (typeof location !== 'undefined' && location.hostname) ? location.hostname : 'localhost';
       const muted = state.scene.options?.muted !== false;
       const embed = resolveClubStreamEmbedUrl(rawUrl, parentHost, muted);
@@ -55,6 +67,7 @@ export function createStreamScene(): KioskSceneModule {
                 src="${esc(embed.embedUrl)}"
                 title="${esc(state.scene.name || 'Live Stream')}"
                 allow="autoplay; fullscreen; picture-in-picture"
+                sandbox="allow-scripts allow-same-origin allow-presentation"
                 allowfullscreen
                 referrerpolicy="strict-origin-when-cross-origin"
               ></iframe>

@@ -208,9 +208,9 @@ export function TvScenesEditor({
                       <Segmented<TvAnnouncementSeverity>
                         value={opts.severity ?? 'info'}
                         options={[
-                          { value: 'info', label: 'INFO' },
-                          { value: 'warn', label: 'WARN' },
-                          { value: 'urgent', label: 'URGENT' },
+                          { value: 'info', label: tr('tv.sceneSeverity.info') },
+                          { value: 'warn', label: tr('tv.sceneSeverity.warn') },
+                          { value: 'urgent', label: tr('tv.sceneSeverity.urgent') },
                         ]}
                         onChange={(sev) =>
                           updateScene(sc.id, (s) => {
@@ -338,8 +338,8 @@ export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, tr
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <strong style={{ fontSize: 12 }}>{tr('tv.sceneType.map_only')}</strong>
           <div style={{ display: 'flex', gap: 8 }}>
-            <span className="pill" style={{ color: '#2ef2c4' }}>Standard: 12 / 20</span>
-            <span className="pill" style={{ color: '#e040fb' }}>Stream: 2 / 2</span>
+            <span className="pill" style={{ color: '#2ef2c4' }}>12 / 20</span>
+            <span className="pill" style={{ color: '#e040fb' }}>2 / 2</span>
           </div>
         </div>
         <div
@@ -384,7 +384,7 @@ export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, tr
         {activeSlide ? (
           <img
             src={activeSlide.imageDataUrl}
-            alt={activeSlide.title ?? 'Promo'}
+            alt={activeSlide.title ?? ''}
             style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 8 }}
           />
         ) : (
@@ -403,7 +403,7 @@ export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, tr
               fontWeight: 700,
             }}
           >
-            VADE · 18:00
+            18:00
           </div>
         )}
       </div>
@@ -416,9 +416,6 @@ export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, tr
       <div className="tv-mini-viewport">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <strong style={{ fontSize: 12.5 }}>{tr('tv.sceneType.prices')}</strong>
-          <span className="pill" style={{ color: '#2ef2c4', borderColor: 'rgba(46,242,196,0.4)' }}>
-            Pt–Nd
-          </span>
         </div>
         <div style={{ flex: 1, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 8 }}>
           {zones.length > 0 ? (
@@ -453,20 +450,21 @@ export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, tr
   }
 
   if (scene.type === 'stream') {
-    const raw = (opts.streamUrl || siteContent?.liveStream?.url || '').trim();
+    const siteStream = siteContent?.liveStream;
+    const raw = (opts.streamUrl || (siteStream?.active ? siteStream.url : '') || '').trim();
     const resolved = resolveStreamEmbedUrl(raw, 'localhost', opts.muted !== false);
     return (
       <div className="tv-mini-viewport" style={{ justifyContent: 'space-between', background: '#05070b' }}>
         <span className="pill" style={{ alignSelf: 'flex-start', background: '#ef4444', color: '#fff', border: 0 }}>
-          LIVE
+          {tr('tv.scenePreviewLive')}
         </span>
         <div style={{ textAlign: 'center' }}>
           <div style={{ fontSize: 13, fontWeight: 700 }}>{resolved ? resolved.label : tr('tv.sceneType.stream')}</div>
-          <div style={{ fontSize: 11, color: '#a4aab3', marginTop: 4 }}>{raw || 'SiteContent.liveStream.url'}</div>
+          <div style={{ fontSize: 11, color: '#a4aab3', marginTop: 4 }}>{opts.streamUrl ? raw : tr('tv.sceneStreamFromSite')}</div>
         </div>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
-          <span className="pill">Standard: 12/20</span>
-          <span className="pill">Stream: 2/2</span>
+          <span className="pill">12 / 20</span>
+          <span className="pill">2 / 2</span>
         </div>
       </div>
     );
@@ -486,7 +484,7 @@ export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, tr
             background: '#131722',
           }}
         >
-          <div style={{ fontSize: 10, fontWeight: 800, color: borderCol }}>{sev.toUpperCase()}</div>
+          <div style={{ fontSize: 10, fontWeight: 800, color: borderCol }}>{tr(`tv.sceneSeverity.${sev}`)}</div>
           <div style={{ fontSize: 15, fontWeight: 800, marginTop: 4 }}>{opts.title || scene.name}</div>
           <div style={{ fontSize: 11.5, color: '#cbd5e1', marginTop: 4 }}>{opts.body || '—'}</div>
         </div>
@@ -502,7 +500,7 @@ export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, tr
       {nightSlide && (
         <img
           src={nightSlide.imageDataUrl}
-          alt="Night"
+          alt=""
           style={{
             position: 'absolute',
             inset: 0,
@@ -515,7 +513,7 @@ export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, tr
         />
       )}
       <div style={{ position: 'relative', zIndex: 1, textAlign: 'center' }}>
-        <div style={{ fontSize: 10, letterSpacing: 2, color: '#2ef2c4' }}>NIGHT MODE</div>
+        <div style={{ fontSize: 10, letterSpacing: 2, color: '#2ef2c4' }}>{tr('tv.sceneType.night')}</div>
         <div style={{ fontSize: 32, fontWeight: 800 }}>02:30</div>
       </div>
     </div>

@@ -903,4 +903,9 @@ export const en: Record<I18nKey, string> = {
   'tv.sceneOptShowClock': 'Show clock & logo',
   'tv.previewOpenScene': 'Open in browser',
   'tv.slideTagNight': 'Tag: night',
+  'tv.sceneSeverity.info': 'Info',
+  'tv.sceneSeverity.warn': 'Warning',
+  'tv.sceneSeverity.urgent': 'Urgent',
+  'tv.scenePreviewLive': 'LIVE',
+  'tv.sceneStreamFromSite': 'Stream from Site content (while it is on)',
 };

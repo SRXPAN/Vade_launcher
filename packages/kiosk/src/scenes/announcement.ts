@@ -40,7 +40,7 @@ export function createAnnouncementScene(): KioskSceneModule {
 
           <main class="tv-announce-stage">
             <div class="tv-announce-card tv-announce-card--${sev}">
-              <span class="tv-announce-badge tv-announce-badge--${sev}">${esc(sev.toUpperCase())}</span>
+              <span class="tv-announce-badge tv-announce-badge--${sev}">${esc(state.i18n.ui(`availability.scenes.severity.${sev}`))}</span>
               <h2 class="tv-announce-title">${esc(title)}</h2>
               ${body ? `<p class="tv-announce-body">${esc(body)}</p>` : ''}
             </div>

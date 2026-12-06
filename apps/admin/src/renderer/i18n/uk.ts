@@ -901,6 +901,11 @@ export const uk = {
   'tv.sceneOptShowClock': 'Показувати годинник і лого',
   'tv.previewOpenScene': 'У браузері',
   'tv.slideTagNight': 'Тег: night',
+  'tv.sceneSeverity.info': 'Інфо',
+  'tv.sceneSeverity.warn': 'Увага',
+  'tv.sceneSeverity.urgent': 'Терміново',
+  'tv.scenePreviewLive': 'НАЖИВО',
+  'tv.sceneStreamFromSite': 'Стрім з Контенту сайту (коли він увімкнений)',
 } as const;
 
 export type I18nKey = keyof typeof uk;

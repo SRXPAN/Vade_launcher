@@ -147,6 +147,12 @@ const DEFAULT_UI: Record<string, unknown> = {
         en: 'No active promo slides',
         ru: 'Нет активных промо-слайдов',
       },
+      live: { pl: 'NA ŻYWO', uk: 'НАЖИВО', en: 'LIVE', ru: 'В ЭФИРЕ' },
+      severity: {
+        info: { pl: 'Info', uk: 'Інфо', en: 'Info', ru: 'Инфо' },
+        warn: { pl: 'Uwaga', uk: 'Увага', en: 'Warning', ru: 'Внимание' },
+        urgent: { pl: 'Pilne', uk: 'Терміново', en: 'Urgent', ru: 'Срочно' },
+      },
     },
   },
 };
