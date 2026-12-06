@@ -41,8 +41,18 @@ import type { AgentUpdateStatus, PcAction, QueueRunStatus } from '../shared/api'
 import { api, errorText } from './api';
 import { DeployDialog } from './DeployDialog';
 import { DiagDialog } from './DiagDialog';
-import { ACTIONS, nextFreeId, occupancyOf, occupancyText, QUEUE_STATE_LABEL, scheduleLabel, zonesOf } from './format';
-import { useI18n, type I18nKey } from './i18n';
+import {
+  actionConfirm,
+  actionLabel,
+  ACTIONS,
+  nextFreeId,
+  occupancyOf,
+  occupancyText,
+  queueStateLabel,
+  scheduleLabel,
+  zonesOf,
+} from './format';
+import { useI18n } from './i18n';
 import { LogDrawer } from './LogDrawer';
 import { ClubMap, type SelectMode } from './map/ClubMap';
 import { Floating, PcMenu, type Anchor } from './map/MapPopups';
@@ -72,21 +82,6 @@ interface Props {
 
 /** Actions that close Steam / games / browsers: they need the "player on the PC" warning. */
 const KICKS_PLAYER: PcAction[] = ['test', 'run', 'clean-logins'];
-const POWER_DANGER: PcAction[] = ['sleep', 'hibernate', 'shutdown', 'restart'];
-
-const ACTION_KEY: Record<PcAction, I18nKey> = {
-  wake: 'action.wake',
-  test: 'action.test',
-  run: 'action.run',
-  cancel: 'action.cancel',
-  sleep: 'action.sleep',
-  hibernate: 'action.hibernate',
-  shutdown: 'action.shutdown',
-  restart: 'action.restart',
-  'cancel-power': 'action.cancelPower',
-  'clean-logins': 'action.cleanLogins',
-  'sync-time': 'action.syncTime',
-};
 
 type ViewMode = 'map' | 'cards';
 const VIEW_KEY = 'vade.pcsView';
@@ -167,17 +162,24 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
     };
   }, [cardMenu]);
 
-  /** Per-PC line "Черга: …" / "Оновлення агента: …" while something runs. */
+  /** Per-PC queue / agent rollout status line while active. */
   const runStates = useMemo(() => {
+    const trLocal = (k: string, p?: Record<string, string | number>) => t(k as never, p);
     const m: Record<number, string> = {};
     if (queueStatus?.active) {
-      for (const i of queueStatus.items) if (i.state !== 'done') m[i.pcId] = `Черга: ${QUEUE_STATE_LABEL[i.state]}${i.message ? ` — ${i.message}` : ''}`;
+      for (const i of queueStatus.items) {
+        if (i.state !== 'done') {
+          m[i.pcId] = `${trLocal('pcui.pcs.runStateQueue', { state: queueStateLabel(i.state, trLocal) })}${i.message ? ` — ${i.message}` : ''}`;
+        }
+      }
     }
     if (updateStatus?.active) {
-      for (const i of updateStatus.items) m[i.pcId] = `Оновлення агента: ${QUEUE_STATE_LABEL[i.state]}${i.message ? ` — ${i.message}` : ''}`;
+      for (const i of updateStatus.items) {
+        m[i.pcId] = `${trLocal('pcui.pcs.runStateAgentUpdate', { state: queueStateLabel(i.state, trLocal) })}${i.message ? ` — ${i.message}` : ''}`;
+      }
     }
     return m;
-  }, [queueStatus, updateStatus]);
+  }, [queueStatus, updateStatus, t]);
   const openUpdate = useCallback((ids: number[]) => requireOwner(t('pcs.updateAgentAction'), () => setUpdateFor(ids)), [requireOwner, t]);
 
   const gamingPcs = useMemo(
@@ -246,28 +248,31 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
   const execute = useCallback(
     async (action: PcAction, ids: number[], force = false) => {
       if (!ids.length) return;
+      const trLocal = (k: string, p?: Record<string, string | number>) => t(k as never, p);
       setBusy(action);
       try {
         const res = await api.runAction(action, ids, { force });
         const ok = res.filter((r) => r.ok);
         const bad = res.filter((r) => !r.ok);
-        const who = ids.length === 1 ? `ПК №${ids[0]}` : `${ok.length} з ${ids.length} ПК`;
-        if (!bad.length) toast('ok', `${ACTIONS[action].label}${force ? ' (примусово)' : ''}: ${who}${ids.length === 1 ? ` — ${ok[0].message}` : ''}`);
-        else
-          toast(
-            ok.length ? 'warn' : 'error',
-            `${ACTIONS[action].label}: успішно ${ok.length}, помилок ${bad.length}\n${bad
-              .slice(0, 6)
-              .map((r) => `ПК №${r.pcId}: ${r.message}`)
-              .join('\n')}${bad.some((r) => r.code === ERR_OCCUPIED) ? '\nЗа цими ПК гравці — повторіть і оберіть «Примусово».' : ''}`,
-          );
+        const label = actionLabel(action, trLocal);
+        const who = ids.length === 1 ? t('common.pcNum', { id: ids[0] }) : trLocal('pcui.pcs.ofCountPcs', { ok: ok.length, total: ids.length });
+        if (!bad.length) {
+          toast('ok', `${label}${force ? trLocal('pcui.pcs.forceSuffix') : ''}: ${who}${ids.length === 1 ? ` — ${ok[0].message}` : ''}`);
+        } else {
+          const errLines = bad
+            .slice(0, 6)
+            .map((r) => `${t('common.pcNum', { id: r.pcId })}: ${r.message}`)
+            .join('\n');
+          const occHint = bad.some((r) => r.code === ERR_OCCUPIED) ? `\n${trLocal('pcui.pcs.occupiedRepeatHint')}` : '';
+          toast(ok.length ? 'warn' : 'error', `${trLocal('pcui.pcs.actionSummary', { action: label, ok: ok.length, err: bad.length })}\n${errLines}${occHint}`);
+        }
       } catch (e) {
         toast('error', errorText(e));
       } finally {
         setBusy(null);
       }
     },
-    [toast],
+    [toast, t],
   );
 
   const request = useCallback(
@@ -280,7 +285,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
           return;
         }
       }
-      if (ACTIONS[action].confirm) setConfirm({ action, ids });
+      if (actionConfirm(action)) setConfirm({ action, ids });
       else void execute(action, ids);
     },
     [execute],
@@ -353,7 +358,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
         force,
       })
     ) {
-      requireOwner(ACTIONS[action].label, () => void execute(action, ids, force));
+      requireOwner(actionLabel(action, tr), () => void execute(action, ids, force));
       return;
     }
     void execute(action, ids, force);
@@ -362,7 +367,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
   const bulk = (action: PcAction, icon: ReactNode) => (
     <button className={`btn small ${ACTIONS[action].danger ? 'danger' : ''}`} disabled={!selIds.length || busy != null} onClick={() => request(action, selIds)}>
       {busy === action ? <LoaderCircle size={14} className="spin" /> : icon}
-      {t(ACTION_KEY[action])}
+      {actionLabel(action, tr)}
     </button>
   );
 
@@ -507,7 +512,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
 
       {queueStatus && !dismissed.includes(`q:${queueStatus.startedAt}`) && (
         <RunBar
-          title={`Черга обслуговування (${queueStatus.reason}, по ${queueStatus.concurrency})${queueStatus.active ? '' : ' — завершено'}`}
+          title={`${tr('pcui.pcs.queueBarTitle', { reason: queueStatus.reason, concurrency: queueStatus.concurrency })}${queueStatus.active ? '' : tr('pcui.pcs.barDoneSuffix')}`}
           active={queueStatus.active}
           counts={queueStatus.counts}
           onCancel={() => void api.cancelQueue()}
@@ -516,7 +521,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
       )}
       {updateStatus && !dismissed.includes(`u:${updateStatus.startedAt}`) && (
         <RunBar
-          title={`Оновлення агента до v${updateStatus.version}${updateStatus.active ? '' : ' — завершено'}`}
+          title={`${tr('pcui.pcs.agentUpdateBarTitle', { version: updateStatus.version })}${updateStatus.active ? '' : tr('pcui.pcs.barDoneSuffix')}`}
           active={updateStatus.active}
           counts={updateStatus.counts}
           onCancel={() => void api.cancelAgentUpdate()}
@@ -570,7 +575,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
                   rt={runtimes[pc.id]}
                   selected={selected.has(pc.id)}
                   menuOpen={cardMenu?.pcId === pc.id}
-                  runTime={scheduleLabel(settings, pc)}
+                  runTime={scheduleLabel(settings, pc, tr)}
                   alerts={settings.alerts}
                   latestAgentVersion={latestAgent}
                   runState={runStates[pc.id] ?? null}
@@ -753,7 +758,11 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
       {notifyPc && <NotifyModal pc={notifyPc} onClose={() => setNotifyPc(null)} />}
       {occupiedPrompt && (
         <Modal
-          title={occupiedPrompt.busyIds.length === 1 ? `ПК №${occupiedPrompt.busyIds[0]} зайнятий гравцем` : `Зайняті гравцями: ${occupiedPrompt.busyIds.length} ПК`}
+          title={
+            occupiedPrompt.busyIds.length === 1
+              ? tr('pcui.pcs.occupiedSingleTitle', { id: occupiedPrompt.busyIds[0] })
+              : tr('pcui.pcs.occupiedMultiTitle', { count: occupiedPrompt.busyIds.length })
+          }
           icon={<User size={18} color="var(--occ)" />}
           onClose={() => setOccupiedPrompt(null)}
           footer={(() => {
@@ -763,7 +772,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
             return (
               <>
                 <button className="btn" onClick={close}>
-                  Скасувати
+                  {t('common.cancel')}
                 </button>
                 {free.length > 0 && (
                   <button
@@ -774,7 +783,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
                       void execute(p.action, free);
                     }}
                   >
-                    Лише вільні ({free.length})
+                    {tr('pcui.pcs.freeOnlyBtn', { count: free.length })}
                   </button>
                 )}
                 <button
@@ -784,19 +793,19 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
                     runWithOptionalPin(p.action, p.ids, true);
                   }}
                 >
-                  Примусово{p.ids.length > 1 ? ` для всіх (${p.ids.length})` : ''}
+                  {p.ids.length > 1 ? tr('pcui.pcs.forceAllBtn', { count: p.ids.length }) : tr('pcui.pcs.forceBtn')}
                 </button>
               </>
             );
           })()}
         >
           <p className="muted" style={{ marginTop: 0 }}>
-            {ACTIONS[occupiedPrompt.action].label} закриє Steam і гру — гравця буде викинуто. Зараз за цими ПК хтось є:
+            {tr('pcui.pcs.occupiedWarn', { action: actionLabel(occupiedPrompt.action, tr) })}
           </p>
           <ul className="occ-list">
             {occupiedPrompt.busyIds.map((id) => (
               <li key={id}>
-                <strong>ПК №{id}</strong> — {occupancyText(runtimes[id])}
+                <strong>{t('common.pcNum', { id })}</strong> — {occupancyText(runtimes[id], tr)}
               </li>
             ))}
           </ul>
@@ -831,17 +840,19 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
       {steamFor && <SteamLoginDialog pcIds={steamFor} defaultUser={settings.maintenance.update.steamUser} runtimes={runtimes} onClose={() => setSteamFor(null)} />}
       {confirm && (
         <ConfirmDialog
-          title={`${ACTIONS[confirm.action].label}: ${confirm.ids.length === 1 ? `ПК №${confirm.ids[0]}` : `${confirm.ids.length} ПК`}`}
+          title={`${actionLabel(confirm.action, tr)}: ${confirm.ids.length === 1 ? t('common.pcNum', { id: confirm.ids[0] }) : t('common.pcsCount', { count: confirm.ids.length })}`}
           text={
             <>
-              <p style={{ marginTop: 0 }}>{ACTIONS[confirm.action].confirm}</p>
-              {confirm.ids.length > 1 && <p className="dim">ПК: {confirm.ids.join(', ')}</p>}
+              <p style={{ marginTop: 0 }}>{actionConfirm(confirm.action, tr)}</p>
+              {confirm.ids.length > 1 && <p className="dim">{tr('pcui.pcs.confirmPcsList', { list: confirm.ids.join(', ') })}</p>}
               {occupiedAmong(confirm.ids).length > 0 && (
-                <p style={{ color: 'var(--occ)', fontWeight: 600 }}>Зайняті гравцями: {occupiedAmong(confirm.ids).map((id) => `№${id}`).join(', ')}</p>
+                <p style={{ color: 'var(--occ)', fontWeight: 600 }}>
+                  {tr('pcui.pcs.confirmOccupiedList', { list: occupiedAmong(confirm.ids).map((id) => t('common.pcNum', { id })).join(', ') })}
+                </p>
               )}
             </>
           }
-          confirmLabel={ACTIONS[confirm.action].label}
+          confirmLabel={actionLabel(confirm.action, tr)}
           danger={ACTIONS[confirm.action].danger}
           onConfirm={() => runWithOptionalPin(confirm.action, confirm.ids, false)}
           onClose={() => setConfirm(null)}

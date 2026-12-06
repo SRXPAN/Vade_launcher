@@ -186,18 +186,18 @@ function targetMatchesPc(target: string, pcIdStr: string): boolean {
   return match ? match[1] === pcIdStr : false;
 }
 
-const MODE_LABEL = {
-  scheduled: 'Нічний',
-  manual: 'Ручний',
-  test: 'Тест',
-} as const;
+const MODE_KEYS: Record<JobHistoryEntry['mode'], string> = {
+  scheduled: 'hist.modeScheduled',
+  manual: 'hist.modeManual',
+  test: 'hist.modeTest',
+};
 
-function fmtDuration(sec: number): string {
+function fmtDuration(sec: number, tr: (key: string, params?: Record<string, string | number>) => string): string {
   const sClean = Math.max(0, Math.round(sec));
-  if (sClean < 60) return `${sClean} с`;
+  if (sClean < 60) return tr('hist.durSec', { s: sClean });
   const m = Math.floor(sClean / 60);
   const s = sClean % 60;
-  return s ? `${m} хв ${s} с` : `${m} хв`;
+  return s ? tr('hist.durMinSec', { m, s }) : tr('hist.durMin', { m });
 }
 
 function localDateKey(iso: string): string {
@@ -222,6 +222,7 @@ function jobKey(e: JobHistoryEntry): string {
 export function HistoryView({ pcs }: Props) {
   const { t, locale } = useI18n();
   const tr = (key: string, params?: Record<string, string | number>) => t(key as never, params);
+  const fmtDur = (sec: number) => fmtDuration(sec, tr);
 
   const [tab, setTab] = useState<HistoryTab>('jobs');
   const [entries, setEntries] = useState<JobHistoryEntry[]>([]);
@@ -563,8 +564,8 @@ export function HistoryView({ pcs }: Props) {
         <td>
           <strong>№{e.pcId}</strong> {rec ? <span className={`tag zone-${rec.zone}`}>{rec.zone}</span> : null}
         </td>
-        <td>{MODE_LABEL[e.mode]}</td>
-        <td className="mono">{fmtDuration(e.durationSec)}</td>
+        <td>{tr(MODE_KEYS[e.mode])}</td>
+        <td className="mono">{fmtDur(e.durationSec)}</td>
         <td>
           <span className={`badge ${e.result === 'ok' ? 'st-online' : e.result === 'errors' ? 'st-error' : 'st-offline'}`}>
             {e.result === 'ok' ? tr('history.statusOk') : e.result === 'errors' ? `${tr('history.statusErrors')}: ${e.errors}` : tr('history.statusCancelled')}
@@ -578,7 +579,7 @@ export function HistoryView({ pcs }: Props) {
             </span>
           ) : e.result === 'errors' ? (
             <span className="dim" style={{ fontSize: 12 }}>
-              Помилка кроку обслуговування (див. лог ПК)
+              {tr('hist.stepError')}
             </span>
           ) : (
             <span className="dim">—</span>
@@ -652,25 +653,25 @@ export function HistoryView({ pcs }: Props) {
                 ]}
               />
               <select className="input" value={pcFilter} onChange={(e) => setPcFilter(e.target.value)}>
-                <option value="all">Усі ПК ({entries.length})</option>
+                <option value="all">{tr('hist.allPcsCount', { count: entries.length })}</option>
                 {pcs.map((p) => (
                   <option key={p.id} value={String(p.id)}>
-                    ПК №{p.id} ({p.zone})
+                    {t('common.pcNum', { id: p.id })} ({p.zone})
                   </option>
                 ))}
               </select>
               <select className="input" value={daysFilter} onChange={(e) => setDaysFilter(Number(e.target.value))}>
-                <option value={1}>За 24 години</option>
-                <option value={3}>За 3 дні</option>
-                <option value={7}>За 7 днів</option>
-                <option value={14}>За 14 днів</option>
-                <option value={0}>Увесь збережений період</option>
+                <option value={1}>{tr('hist.period24h')}</option>
+                <option value={3}>{tr('hist.period3d')}</option>
+                <option value={7}>{tr('hist.period7d')}</option>
+                <option value={14}>{tr('hist.period14d')}</option>
+                <option value={0}>{tr('hist.periodAll')}</option>
               </select>
               <select className="input" value={modeFilter} onChange={(e) => setModeFilter(e.target.value as ModeFilter)}>
                 <option value="all">{tr('history.allModes')}</option>
-                <option value="scheduled">{MODE_LABEL.scheduled}</option>
-                <option value="manual">{MODE_LABEL.manual}</option>
-                <option value="test">{MODE_LABEL.test}</option>
+                <option value="scheduled">{tr(MODE_KEYS.scheduled)}</option>
+                <option value="manual">{tr(MODE_KEYS.manual)}</option>
+                <option value="test">{tr(MODE_KEYS.test)}</option>
               </select>
               <select className="input" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}>
                 <option value="all">{tr('history.allStatuses')}</option>
@@ -680,7 +681,7 @@ export function HistoryView({ pcs }: Props) {
               </select>
               <span className="spacer" />
               <span className="dim mono" style={{ fontSize: 12 }}>
-                Показано записів: {filtered.length}
+                {t('audit.shownCount', { count: filtered.length })}
               </span>
             </>
           )}
@@ -696,11 +697,11 @@ export function HistoryView({ pcs }: Props) {
                 ]}
               />
               <select className="input" value={daysFilter} onChange={(e) => setDaysFilter(Number(e.target.value))}>
-                <option value={1}>За 24 години</option>
-                <option value={3}>За 3 дні</option>
-                <option value={7}>За 7 днів</option>
-                <option value={14}>За 14 днів</option>
-                <option value={0}>Увесь збережений період</option>
+                <option value={1}>{tr('hist.period24h')}</option>
+                <option value={3}>{tr('hist.period3d')}</option>
+                <option value={7}>{tr('hist.period7d')}</option>
+                <option value={14}>{tr('hist.period14d')}</option>
+                <option value={0}>{tr('hist.periodAll')}</option>
               </select>
               <select className="input" value={pcSort} onChange={(e) => setPcSort(e.target.value as PcSort)}>
                 <option value="errors">{tr('history.sortErrors')}</option>
@@ -710,7 +711,7 @@ export function HistoryView({ pcs }: Props) {
               </select>
               <span className="spacer" />
               <span className="dim mono" style={{ fontSize: 12 }}>
-                {pcSummaries.length} ПК
+                {t('common.pcsCount', { count: pcSummaries.length })}
               </span>
             </>
           )}
@@ -808,10 +809,10 @@ export function HistoryView({ pcs }: Props) {
             </div>
             <div className="history-kpi">
               <div className="history-kpi-label">{tr('history.kpiDuration')}</div>
-              <div className="history-kpi-val">{jobStats.total > 0 ? fmtDuration(jobStats.avgDurSec) : '—'}</div>
+              <div className="history-kpi-val">{jobStats.total > 0 ? fmtDur(jobStats.avgDurSec) : '—'}</div>
               <div className="history-kpi-sub">
                 {jobStats.maxEntry
-                  ? tr('history.kpiMaxSub', { dur: fmtDuration(jobStats.maxEntry.durationSec), pcId: jobStats.maxEntry.pcId })
+                  ? tr('history.kpiMaxSub', { dur: fmtDur(jobStats.maxEntry.durationSec), pcId: jobStats.maxEntry.pcId })
                   : '—'}
               </div>
             </div>
@@ -846,17 +847,17 @@ export function HistoryView({ pcs }: Props) {
                     setPcFilter(String(p.pcId));
                     setStatusFilter('errors');
                   }}
-                  title="Фільтрувати таблицю за цим ПК"
+                  title={tr('hist.filterByPcTitle')}
                 >
                   <div className="problem-card-head">
                     <AlertTriangle size={14} color="var(--err)" />
-                    <strong>ПК №{p.pcId}</strong>
+                    <strong>{t('common.pcNum', { id: p.pcId })}</strong>
                     {rec && <span className={`tag zone-${rec.zone}`}>{rec.zone}</span>}
                     <span className="spacer" />
                     <span className="badge st-error">{p.errorCount}</span>
                   </div>
                   <div className="dim" style={{ fontSize: 12 }}>
-                    Востаннє: {fmtDateTime(p.lastErrorAt, locale, t('common.todayTime'))}
+                    {tr('hist.lastSeenError', { time: fmtDateTime(p.lastErrorAt, locale, t('common.todayTime')) })}
                   </div>
                   {p.failedApps.length > 0 && (
                     <div className="problem-apps" title={p.failedApps.join(', ')}>
@@ -875,23 +876,21 @@ export function HistoryView({ pcs }: Props) {
             {tab === 'jobs' && (
               <>
                 {loading ? (
-                  <div className="empty">Завантаження…</div>
+                  <div className="empty">{t('app.loading')}</div>
                 ) : filtered.length === 0 ? (
-                  <div className="empty">
-                    Записів за вибраними фільтрами немає. Історія накопичується автоматично після завершення завдань обслуговування.
-                  </div>
+                  <div className="empty">{tr('hist.emptyJobs')}</div>
                 ) : jobsLayout === 'flat' ? (
                   <div className="history-table-card">
                     <table className="plan history-table">
                       <thead>
                         <tr>
-                          <th>Завершено</th>
-                          <th>ПК</th>
-                          <th>Режим</th>
-                          <th>Тривалість</th>
-                          <th>Статус</th>
-                          <th>Оновлено ігор</th>
-                          <th>Помилки / деталі</th>
+                          <th>{t('history.detailFinished')}</th>
+                          <th>{tr('hist.colPc')}</th>
+                          <th>{tr('hist.colMode')}</th>
+                          <th>{tr('hist.colDuration')}</th>
+                          <th>{tr('hist.colStatus')}</th>
+                          <th>{t('history.kpiUpdated')}</th>
+                          <th>{tr('hist.colErrorsDetails')}</th>
                         </tr>
                       </thead>
                       <tbody>{filtered.map(renderJobRow)}</tbody>
@@ -926,7 +925,7 @@ export function HistoryView({ pcs }: Props) {
                           )}
                           <span className="spacer" />
                           <span className="history-day-meta mono">
-                            {tr('history.dayGames', { count: g.updatedSum })} · ~{fmtDuration(g.avgDurSec)} · {g.timeWindow}
+                            {tr('history.dayGames', { count: g.updatedSum })} · ~{fmtDur(g.avgDurSec)} · {g.timeWindow}
                           </span>
                         </button>
                         {isOpen && (
@@ -934,13 +933,13 @@ export function HistoryView({ pcs }: Props) {
                             <table className="plan history-table">
                               <thead>
                                 <tr>
-                                  <th>Завершено</th>
-                                  <th>ПК</th>
-                                  <th>Режим</th>
-                                  <th>Тривалість</th>
-                                  <th>Статус</th>
-                                  <th>Оновлено ігор</th>
-                                  <th>Помилки / деталі</th>
+                                  <th>{t('history.detailFinished')}</th>
+                                  <th>{tr('hist.colPc')}</th>
+                                  <th>{tr('hist.colMode')}</th>
+                                  <th>{tr('hist.colDuration')}</th>
+                                  <th>{tr('hist.colStatus')}</th>
+                                  <th>{t('history.kpiUpdated')}</th>
+                                  <th>{tr('hist.colErrorsDetails')}</th>
                                 </tr>
                               </thead>
                               <tbody>{g.items.map(renderJobRow)}</tbody>
@@ -959,13 +958,13 @@ export function HistoryView({ pcs }: Props) {
                 <table className="plan history-table">
                   <thead>
                     <tr>
-                      <th>ПК</th>
+                      <th>{tr('hist.colPc')}</th>
                       <th>{tr('history.colRuns')}</th>
                       <th>{tr('history.colSuccessRate')}</th>
                       <th>{tr('history.colBreakdown')}</th>
                       <th>{tr('history.colAvgTime')}</th>
                       <th>{tr('history.colMaxTime')}</th>
-                      <th>Оновлено ігор</th>
+                      <th>{t('history.kpiUpdated')}</th>
                       <th>{tr('history.colLastRun')}</th>
                     </tr>
                   </thead>
@@ -1007,8 +1006,8 @@ export function HistoryView({ pcs }: Props) {
                             <span className={row.errCount > 0 ? 's-error' : 'dim'}>{row.errCount}</span> /{' '}
                             <span className="dim">{row.cancelCount}</span>
                           </td>
-                          <td className="mono">{row.total > 0 ? fmtDuration(row.avgDurSec) : '—'}</td>
-                          <td className="mono">{row.total > 0 ? fmtDuration(row.maxDurSec) : '—'}</td>
+                          <td className="mono">{row.total > 0 ? fmtDur(row.avgDurSec) : '—'}</td>
+                          <td className="mono">{row.total > 0 ? fmtDur(row.maxDurSec) : '—'}</td>
                           <td className="mono">{row.updatedSum}</td>
                           <td>
                             {row.lastEntry ? (
@@ -1132,7 +1131,7 @@ export function HistoryView({ pcs }: Props) {
                 <div>
                   <div className="history-detail-title">{tr('history.detailTitleJob')}</div>
                   <div className="dim mono" style={{ fontSize: 12 }}>
-                    ПК №{selectedJob.pcId}
+                    {t('common.pcNum', { id: selectedJob.pcId })}
                     {pcById.get(selectedJob.pcId) ? ` · ${pcById.get(selectedJob.pcId)!.zone}` : ''}
                   </div>
                 </div>
@@ -1151,15 +1150,15 @@ export function HistoryView({ pcs }: Props) {
                   <strong className="mono">{fmtDateTime(selectedJob.finishedAt, locale, t('common.todayTime'))}</strong>
                 </div>
                 <div>
-                  <span className="dim">Режим</span>
-                  <strong>{MODE_LABEL[selectedJob.mode]}</strong>
+                  <span className="dim">{tr('hist.colMode')}</span>
+                  <strong>{tr(MODE_KEYS[selectedJob.mode])}</strong>
                 </div>
                 <div>
-                  <span className="dim">Тривалість</span>
-                  <strong className="mono">{fmtDuration(selectedJob.durationSec)}</strong>
+                  <span className="dim">{tr('hist.colDuration')}</span>
+                  <strong className="mono">{fmtDur(selectedJob.durationSec)}</strong>
                 </div>
                 <div>
-                  <span className="dim">Статус</span>
+                  <span className="dim">{tr('hist.colStatus')}</span>
                   <span
                     className={`badge ${selectedJob.result === 'ok' ? 'st-online' : selectedJob.result === 'errors' ? 'st-error' : 'st-offline'}`}
                   >
@@ -1171,13 +1170,13 @@ export function HistoryView({ pcs }: Props) {
                   </span>
                 </div>
                 <div>
-                  <span className="dim">Оновлено ігор</span>
+                  <span className="dim">{t('history.kpiUpdated')}</span>
                   <strong className="mono">{selectedJob.updatedApps}</strong>
                 </div>
               </div>
 
               <div className="history-detail-box">
-                <div className="history-detail-sub">Помилки / деталі</div>
+                <div className="history-detail-sub">{tr('hist.colErrorsDetails')}</div>
                 {selectedJob.errorApps.length > 0 ? (
                   <div className="history-detail-apps">
                     {selectedJob.errorApps.map((a, idx) => (
@@ -1191,7 +1190,7 @@ export function HistoryView({ pcs }: Props) {
                   </div>
                 ) : selectedJob.result === 'errors' ? (
                   <div className="s-error" style={{ fontSize: 12.5 }}>
-                    Помилка кроку обслуговування (див. лог ПК)
+                    {tr('hist.stepError')}
                   </div>
                 ) : (
                   <div className="dim" style={{ fontSize: 12.5 }}>

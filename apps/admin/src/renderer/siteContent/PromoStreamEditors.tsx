@@ -221,20 +221,32 @@ interface StreamEditorProps {
   liveBusy?: boolean;
 }
 
-const DEFAULT_STREAM = {
-  active: false,
-  url: '',
-  autoOffAt: null as number | string | null,
-  text: { pl: 'Transmisja na żywo', uk: 'Пряма трансляція', en: 'Live stream', ru: 'Прямая трансляция' },
-  subtitle: { pl: 'Oglądaj teraz', uk: 'Дивитися зараз', en: 'Watch now', ru: 'Смотреть сейчас' },
-};
+function defaultStreamConfig() {
+  return {
+    active: false,
+    url: '',
+    autoOffAt: null as number | string | null,
+    text: {
+      pl: translate('pl', 'siteset.defaultStreamHeadline' as never),
+      uk: translate('uk', 'siteset.defaultStreamHeadline' as never),
+      en: translate('en', 'siteset.defaultStreamHeadline' as never),
+      ru: '\u041f\u0440\u044f\u043c\u0430\u044f \u0442\u0440\u0430\u043d\u0441\u043b\u044f\u0446\u0438\u044f',
+    },
+    subtitle: {
+      pl: translate('pl', 'siteset.defaultStreamSubtitle' as never),
+      uk: translate('uk', 'siteset.defaultStreamSubtitle' as never),
+      en: translate('en', 'siteset.defaultStreamSubtitle' as never),
+      ru: '\u0421\u043c\u043e\u0442\u0440\u0435\u0442\u044c \u0441\u0435\u0439\u0447\u0430\u0441',
+    },
+  };
+}
 
-/** Edits `liveStream`; "Ми в ефірі" (+N hours autoOffAt) and "Завершити" save and publish at once. */
+/** Edits `liveStream`; "Go live" (+N hours autoOffAt) and "Stop" save and publish at once. */
 export function StreamEditor({ draft, mutate, readOnly, onSetLive, liveBusy = false }: StreamEditorProps) {
   const { t } = useI18n();
   const toast = useToast();
   const [autoOffHours, setAutoOffHours] = useState(4);
-  const stream = draft.liveStream ?? DEFAULT_STREAM;
+  const stream = draft.liveStream ?? defaultStreamConfig();
 
   const badUrl = Boolean(stream.url.trim()) && !/^https:\/\//i.test(stream.url.trim());
   const autoOffDisplay = isoToWarsawInput(stream.autoOffAt);
@@ -314,7 +326,7 @@ export function StreamEditor({ draft, mutate, readOnly, onSetLive, liveBusy = fa
             placeholder="https://www.twitch.tv/vade_cyber"
             onChange={(e) =>
               mutate((d) => {
-                d.liveStream = { ...(d.liveStream ?? DEFAULT_STREAM), url: e.target.value };
+                d.liveStream = { ...(d.liveStream ?? defaultStreamConfig()), url: e.target.value };
               })
             }
           />
@@ -330,7 +342,7 @@ export function StreamEditor({ draft, mutate, readOnly, onSetLive, liveBusy = fa
               disabled={readOnly}
               onChange={(e) =>
                 mutate((d) => {
-                  d.liveStream = { ...(d.liveStream ?? DEFAULT_STREAM), autoOffAt: warsawInputToIso(e.target.value) };
+                  d.liveStream = { ...(d.liveStream ?? defaultStreamConfig()), autoOffAt: warsawInputToIso(e.target.value) };
                 })
               }
             />
@@ -341,7 +353,7 @@ export function StreamEditor({ draft, mutate, readOnly, onSetLive, liveBusy = fa
                 disabled={readOnly}
                 onClick={() =>
                   mutate((d) => {
-                    d.liveStream = { ...(d.liveStream ?? DEFAULT_STREAM), autoOffAt: null };
+                    d.liveStream = { ...(d.liveStream ?? defaultStreamConfig()), autoOffAt: null };
                   })
                 }
               >
@@ -360,7 +372,7 @@ export function StreamEditor({ draft, mutate, readOnly, onSetLive, liveBusy = fa
           maxLength={80}
           onChange={(val) =>
             mutate((d) => {
-              d.liveStream = { ...(d.liveStream ?? DEFAULT_STREAM), text: val };
+              d.liveStream = { ...(d.liveStream ?? defaultStreamConfig()), text: val };
             })
           }
         />
@@ -371,7 +383,7 @@ export function StreamEditor({ draft, mutate, readOnly, onSetLive, liveBusy = fa
           maxLength={120}
           onChange={(val) =>
             mutate((d) => {
-              d.liveStream = { ...(d.liveStream ?? DEFAULT_STREAM), subtitle: val };
+              d.liveStream = { ...(d.liveStream ?? defaultStreamConfig()), subtitle: val };
             })
           }
         />

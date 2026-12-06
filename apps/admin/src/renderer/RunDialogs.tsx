@@ -1,8 +1,10 @@
 import { FolderOpen, Layers, LoaderCircle, PackageOpen, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { AFTER_ACTION_TITLES, orderQueue, type AppSettings, type PcRecord, type PcRuntime } from '@vade/protocol';
+import { orderQueue, type AppSettings, type PcRecord, type PcRuntime } from '@vade/protocol';
 import type { AgentSource, QueueCountsUi } from '../shared/api';
 import { api, errorText } from './api';
+import { afterActionTitle } from './format';
+import { useI18n } from './i18n';
 import { Modal, useToast } from './ui';
 
 /* ------------------------------------------------------------------ */
@@ -10,6 +12,8 @@ import { Modal, useToast } from './ui';
 /* ------------------------------------------------------------------ */
 
 export function RunBar(props: { title: string; active: boolean; counts: QueueCountsUi; onCancel: () => void; onDismiss: () => void }) {
+  const { t } = useI18n();
+  const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const c = props.counts;
   return (
     <div className="runbar">
@@ -17,37 +21,37 @@ export function RunBar(props: { title: string; active: boolean; counts: QueueCou
       <strong>{props.title}</strong>
       <div className="counts">
         <span>
-          Виконується: <b>{c.running}</b>
+          {tr('pcui.runBar.running')} <b>{c.running}</b>
         </span>
         <span>
-          У черзі: <b>{c.queued}</b>
+          {tr('pcui.runBar.queued')} <b>{c.queued}</b>
         </span>
         <span className="s-ok">
-          Готово: <b>{c.done}</b>
+          {tr('pcui.runBar.done')} <b>{c.done}</b>
         </span>
         {c.failed > 0 && (
           <span className="s-error">
-            Помилки: <b>{c.failed}</b>
+            {tr('pcui.runBar.failed')} <b>{c.failed}</b>
           </span>
         )}
         {c.skipped > 0 && (
           <span className="dim">
-            Пропущено: <b>{c.skipped}</b>
+            {tr('pcui.runBar.skipped')} <b>{c.skipped}</b>
           </span>
         )}
         {c.cancelled > 0 && (
           <span className="dim">
-            Скасовано: <b>{c.cancelled}</b>
+            {tr('pcui.runBar.cancelled')} <b>{c.cancelled}</b>
           </span>
         )}
       </div>
       <span className="spacer" />
       {props.active ? (
         <button className="btn small" onClick={props.onCancel}>
-          Скасувати
+          {t('common.cancel')}
         </button>
       ) : (
-        <button className="icon-btn" title="Сховати" onClick={props.onDismiss}>
+        <button className="icon-btn" title={tr('pcui.runBar.dismiss')} onClick={props.onDismiss}>
           <X size={14} />
         </button>
       )}
@@ -56,10 +60,12 @@ export function RunBar(props: { title: string; active: boolean; counts: QueueCou
 }
 
 /* ------------------------------------------------------------------ */
-/* "Оновити агент"                                                     */
+/* Update agent dialog                                                 */
 /* ------------------------------------------------------------------ */
 
 export function AgentUpdateDialog({ pcIds, runtimes, onClose }: { pcIds: number[]; runtimes: Record<number, PcRuntime>; onClose: () => void }) {
+  const { t } = useI18n();
+  const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const toast = useToast();
   const [bundled, setBundled] = useState<AgentSource | null | undefined>(undefined);
   const [picked, setPicked] = useState<AgentSource | null>(null);
@@ -101,25 +107,30 @@ export function AgentUpdateDialog({ pcIds, runtimes, onClose }: { pcIds: number[
     setError(null);
     const r = await api.startAgentUpdate({ pcIds: rows.filter((x) => x.online).map((x) => x.id), source: useFile ? source.path : 'bundled', includeSameVersion: includeSame });
     setBusy(false);
-    if (!r.ok) return setError(r.error ?? 'Помилка');
-    toast('info', `Оновлення агента до ${source.version} запущено`);
+    if (!r.ok) return setError(r.error ?? tr('pcui.errorFallback'));
+    toast('info', tr('pcui.agentUpdate.startedToast', { version: source.version }));
     onClose();
   };
 
-  const describe = (s: AgentSource) => `v${s.version} · ${(s.size / 1024 / 1024).toFixed(1)} МБ · sha256 ${s.sha256.slice(0, 12)}…`;
+  const describe = (s: AgentSource) =>
+    tr('pcui.agentUpdate.sourceDesc', {
+      version: s.version,
+      mb: (s.size / 1024 / 1024).toFixed(1),
+      sha: s.sha256.slice(0, 12),
+    });
 
   return (
     <Modal
-      title="Оновити агент по мережі"
+      title={tr('pcui.agentUpdate.title')}
       icon={<PackageOpen size={18} color="var(--accent)" />}
       onClose={onClose}
       footer={
         <>
           <button className="btn" onClick={onClose}>
-            Скасувати
+            {t('common.cancel')}
           </button>
           <button className="btn primary" disabled={busy || !source || count === 0} onClick={() => void start()}>
-            {busy && <LoaderCircle size={15} className="spin" />} Оновити {count} ПК
+            {busy && <LoaderCircle size={15} className="spin" />} {tr('pcui.agentUpdate.updateBtn', { count })}
           </button>
         </>
       }
@@ -127,41 +138,39 @@ export function AgentUpdateDialog({ pcIds, runtimes, onClose }: { pcIds: number[
       {error && <div className="errors">{error}</div>}
       <div className="radio-row" style={{ flexDirection: 'column', gap: 8 }}>
         <label>
-          <input type="radio" checked={!useFile} onChange={() => setUseFile(false)} disabled={!bundled} /> Агент із цієї адмінки:{' '}
-          {bundled === undefined ? '…' : bundled ? <span className="mono">{describe(bundled)}</span> : <span className="dim">не знайдено (npm run build:agent)</span>}
+          <input type="radio" checked={!useFile} onChange={() => setUseFile(false)} disabled={!bundled} /> {tr('pcui.agentUpdate.bundledLabel')}{' '}
+          {bundled === undefined ? '…' : bundled ? <span className="mono">{describe(bundled)}</span> : <span className="dim">{tr('pcui.agentUpdate.bundledMissing')}</span>}
         </label>
         <label>
-          <input type="radio" checked={useFile} onChange={() => (picked ? setUseFile(true) : void pick())} /> Інший файл:{' '}
-          {picked ? <span className="mono">{describe(picked)}</span> : <span className="dim">не вибрано</span>}
+          <input type="radio" checked={useFile} onChange={() => (picked ? setUseFile(true) : void pick())} /> {tr('pcui.agentUpdate.otherFileLabel')}{' '}
+          {picked ? <span className="mono">{describe(picked)}</span> : <span className="dim">{tr('pcui.agentUpdate.noFile')}</span>}
           <button className="btn small" style={{ marginLeft: 8 }} onClick={() => void pick()}>
-            <FolderOpen size={14} /> Вибрати…
+            <FolderOpen size={14} /> {tr('pcui.agentUpdate.pickBtn')}
           </button>
         </label>
         <label>
-          <input type="checkbox" checked={includeSame} onChange={(e) => setIncludeSame(e.target.checked)} /> Перевстановити і там, де вже ця версія
+          <input type="checkbox" checked={includeSame} onChange={(e) => setIncludeSame(e.target.checked)} /> {tr('pcui.agentUpdate.includeSame')}
         </label>
       </div>
       <div className="notice" style={{ margin: '12px 0' }}>
         <ShieldCheck size={16} />
-        <span>
-          Адмін-ПК роздає файл по HTTP (порт 7421) лише на час оновлення; агент перевіряє sha256 і перезапускає службу (~20 с). Якщо нова версія не
-          стартує — автоматичний відкат. Одночасно оновлюються до 4 ПК. Якщо Windows спитає про брандмауер для Vade Launcher — дозвольте для
-          приватної мережі.
-        </span>
+        <span>{tr('pcui.agentUpdate.notice')}</span>
       </div>
       <table className="scan">
         <tbody>
           {rows.map((r) => (
             <tr key={r.id}>
-              <td style={{ width: 70 }}>ПК №{r.id}</td>
+              <td style={{ width: 70 }}>{t('common.pcNum', { id: r.id })}</td>
               <td className="mono">{r.v ? `v${r.v}` : '—'}</td>
               <td>
                 {!r.online ? (
-                  <span className="dim">не в мережі — пропуск</span>
+                  <span className="dim">{tr('pcui.agentUpdate.offlineSkip')}</span>
                 ) : r.willUpdate ? (
-                  <span className="s-running">оновиться{source ? ` до v${source.version}` : ''}</span>
+                  <span className="s-running">
+                    {source ? tr('pcui.agentUpdate.willUpdateTo', { version: source.version }) : tr('pcui.agentUpdate.willUpdate')}
+                  </span>
                 ) : (
-                  <span className="dim">вже ця версія</span>
+                  <span className="dim">{tr('pcui.agentUpdate.upToDate')}</span>
                 )}
               </td>
             </tr>
@@ -173,10 +182,12 @@ export function AgentUpdateDialog({ pcIds, runtimes, onClose }: { pcIds: number[
 }
 
 /* ------------------------------------------------------------------ */
-/* "Обслуговування чергою"                                             */
+/* Queue maintenance dialog                                            */
 /* ------------------------------------------------------------------ */
 
 export function QueueDialog({ pcIds, pcs, settings, onClose }: { pcIds: number[]; pcs: PcRecord[]; settings: AppSettings; onClose: () => void }) {
+  const { t } = useI18n();
+  const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const toast = useToast();
   const [keepOn, setKeepOn] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -191,41 +202,41 @@ export function QueueDialog({ pcIds, pcs, settings, onClose }: { pcIds: number[]
     setBusy(true);
     const r = await api.startQueue({ pcIds: order.map((p) => p.id), mode: keepOn ? 'test' : 'manual' });
     setBusy(false);
-    if (!r.ok) return setError(r.error ?? 'Помилка');
-    toast('info', `Черга з ${order.length} ПК запущена, одночасно ${n}`);
+    if (!r.ok) return setError(r.error ?? tr('pcui.errorFallback'));
+    toast('info', tr('pcui.queueDialog.startedToast', { count: order.length, concurrency: n }));
     onClose();
   };
 
   return (
     <Modal
-      title={`Обслуговування чергою: ${order.length} ПК`}
+      title={tr('pcui.queueDialog.title', { count: order.length })}
       icon={<Layers size={18} color="var(--accent)" />}
       onClose={onClose}
       footer={
         <>
           <button className="btn" onClick={onClose}>
-            Скасувати
+            {t('common.cancel')}
           </button>
           <button className="btn primary" disabled={busy || order.length === 0} onClick={() => void start()}>
-            Запустити чергу
+            {tr('pcui.queueDialog.startBtn')}
           </button>
         </>
       }
     >
       {error && <div className="errors">{error}</div>}
       <p className="muted" style={{ marginTop: 0 }}>
-        Одночасно обслуговується <strong>{n}</strong> ПК (змінюється на вкладці «Розклад і завдання»). Щойно один завершить, стартує наступний. Вимкнені ПК
-        отримують Wake-on-LAN, коли настає їхня черга (очікування до 3 хв). Зайняті гравцями — в кінець черги, потім пропуск.
+        {tr('pcui.queueDialog.desc', { n })}
       </p>
       <div className="radio-row" style={{ marginBottom: 12 }}>
         <label>
-          <input type="radio" checked={keepOn} onChange={() => setKeepOn(true)} /> Залишити ПК увімкненими
+          <input type="radio" checked={keepOn} onChange={() => setKeepOn(true)} /> {tr('pcui.queueDialog.keepOn')}
         </label>
         <label>
-          <input type="radio" checked={!keepOn} onChange={() => setKeepOn(false)} /> Після завершення: {AFTER_ACTION_TITLES[settings.maintenance.after.action]}
+          <input type="radio" checked={!keepOn} onChange={() => setKeepOn(false)} />{' '}
+          {tr('pcui.queueDialog.afterAction', { action: afterActionTitle(settings.maintenance.after.action, tr) })}
         </label>
       </div>
-      <div className="hint">Порядок: {order.map((p) => `№${p.id}`).join(' → ') || '—'}</div>
+      <div className="hint">{tr('pcui.queueDialog.order', { list: order.map((p) => `#${p.id}`).join(' → ') || '—' })}</div>
     </Modal>
   );
 }

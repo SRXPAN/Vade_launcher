@@ -36,6 +36,9 @@ try {
 
 dropEmptySigningEnv(process.env);
 const { signing, config } = distConfig(adminRoot, process.env);
+if (process.env.DIST_OUTPUT_DIR) {
+  config.directories = { ...(config.directories ?? {}), output: process.env.DIST_OUTPUT_DIR };
+}
 if (signing.mode === 'error') throw new Error(`code signing: ${signing.message}`);
 console.log(signing.mode === 'none' ? '  • code signing not configured: building UNSIGNED' : `  • code signing: ${signing.mode}`);
 

@@ -1,6 +1,6 @@
 import { CircleCheck, CircleX, Eye, EyeOff, Globe, Info, LoaderCircle, Plug, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { buildSitePayload, deriveTvConfigUrl, PUBLIC_STATUS_TITLES, type AppSettings, type PcRecord, type PcRuntime, type PublicPcStatus } from '@vade/protocol';
+import { buildSitePayload, deriveTvConfigUrl, type AppSettings, type PcRecord, type PcRuntime, type PublicPcStatus } from '@vade/protocol';
 import type { SiteEvent, SiteStatus, SiteTestResult } from '../shared/api';
 import { api, errorText } from './api';
 import { fmtDateTime } from './format';
@@ -17,16 +17,33 @@ interface Props {
   runtimes: Record<number, PcRuntime>;
 }
 
-const EVENT_LABEL: Record<SiteEvent, string> = { change: 'зміна', heartbeat: 'heartbeat', test: 'тест' };
+const EVENT_LABEL_KEY: Record<SiteEvent, string> = {
+  change: 'siteset.eventChange',
+  heartbeat: 'siteset.eventHeartbeat',
+  test: 'siteset.eventTest',
+};
 
-function fmtInterval(sec: number): string {
-  if (sec < 60) return `${sec} с`;
-  if (sec < 3600) return `${+(sec / 60).toFixed(1)} хв`;
-  return `${+(sec / 3600).toFixed(1)} год`;
+const PUBLIC_STATUS_KEY: Record<PublicPcStatus, string> = {
+  free: 'siteset.pubStatus.free',
+  occupied: 'siteset.pubStatus.occupied',
+  reserved: 'siteset.pubStatus.reserved',
+  maintenance: 'siteset.pubStatus.maintenance',
+  offline: 'siteset.pubStatus.offline',
+};
+
+function fmtInterval(sec: number, tr?: (k: string, p?: Record<string, string | number>) => string): string {
+  if (sec < 60) return tr ? tr('siteset.unitSec', { val: sec }) : `${sec} s`;
+  if (sec < 3600) {
+    const val = +(sec / 60).toFixed(1);
+    return tr ? tr('siteset.unitMin', { val }) : `${val} min`;
+  }
+  const val = +(sec / 3600).toFixed(1);
+  return tr ? tr('siteset.unitHour', { val }) : `${val} h`;
 }
 
 export function SiteView({ settings, onSaved, pcs, runtimes }: Props) {
   const { t, locale } = useI18n();
+  const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const { draft, update, dirty, reset, save, error, saving } = useDraft(settings, onSaved);
   const site = draft.site;
   const [status, setStatus] = useState<SiteStatus | null>(null);
@@ -77,13 +94,12 @@ export function SiteView({ settings, onSaved, pcs, runtimes }: Props) {
         <div>
           <section className="section">
             <h2>
-              <Globe size={17} /> Синхронізація статусів
+              <Globe size={17} /> {tr('siteset.syncTitle')}
             </h2>
             <div className="hint">
-              Головний ПК надсилає POST із JSON на сайт: одразу при зміні статусу будь-якого ПК (зміни за {site.debounceSec} с об'єднуються в один запит) і
-              heartbeat, якщо змін не було {fmtInterval(site.heartbeatSec)}.
+              {tr('siteset.syncHint', { debounce: site.debounceSec, interval: fmtInterval(site.heartbeatSec, tr) })}
             </div>
-            <Option title="Синхронізацію увімкнено" on={site.enabled} onChange={(v) => update((d) => void (d.site.enabled = v))} />
+            <Option title={tr('siteset.syncEnabled')} on={site.enabled} onChange={(v) => update((d) => void (d.site.enabled = v))} />
             <div className="form-grid" style={{ marginTop: 6 }}>
               <div className="field full">
                 <label>Webhook URL</label>
@@ -94,7 +110,7 @@ export function SiteView({ settings, onSaved, pcs, runtimes }: Props) {
                   spellCheck={false}
                   onChange={(e) => update((d) => void (d.site.url = e.target.value))}
                 />
-                {site.url.startsWith('http://') && <span className="hint" style={{ color: 'var(--warn)' }}>Без https токен іде відкритим текстом.</span>}
+                {site.url.startsWith('http://') && <span className="hint" style={{ color: 'var(--warn)' }}>{tr('siteset.httpWarn')}</span>}
               </div>
               <div className="field full">
                 <label>API Secret / Bearer Token</label>
@@ -105,62 +121,61 @@ export function SiteView({ settings, onSaved, pcs, runtimes }: Props) {
                     value={site.token}
                     spellCheck={false}
                     autoComplete="off"
-                    placeholder="надсилається як Authorization: Bearer <token>"
+                    placeholder={tr('siteset.tokenPlaceholder')}
                     onChange={(e) => update((d) => void (d.site.token = e.target.value))}
                   />
-                  <button className="icon-btn" style={{ width: 32, height: 32 }} title={showToken ? 'Сховати' : 'Показати'} onClick={() => setShowToken((v) => !v)}>
+                  <button className="icon-btn" style={{ width: 32, height: 32 }} title={showToken ? tr('siteset.hide') : tr('siteset.show')} onClick={() => setShowToken((v) => !v)}>
                     {showToken ? <EyeOff size={15} /> : <Eye size={15} />}
                   </button>
                 </div>
               </div>
               <div className="field">
-                <label>Heartbeat без змін, с</label>
+                <label>{tr('siteset.heartbeatLabel')}</label>
                 <input className="input" type="number" min={15} max={86400} value={site.heartbeatSec} onChange={(e) => update((d) => void (d.site.heartbeatSec = Number(e.target.value)))} />
-                <span className="hint">= {fmtInterval(site.heartbeatSec)} · ≈{heartbeatsPerDay} запитів/добу</span>
+                <span className="hint">= {fmtInterval(site.heartbeatSec, tr)} · {tr('siteset.reqPerDay', { count: heartbeatsPerDay })}</span>
               </div>
               <div className="field">
-                <label>Debounce змін, с</label>
+                <label>{tr('siteset.debounceLabel')}</label>
                 <input className="input" type="number" min={0} max={60} value={site.debounceSec} onChange={(e) => update((d) => void (d.site.debounceSec = Number(e.target.value)))} />
-                <span className="hint">Зміни за цей час — один запит.</span>
+                <span className="hint">{tr('siteset.debounceHint')}</span>
               </div>
               <div className="field">
-                <label>Ліміт запитів на добу (UTC)</label>
+                <label>{tr('siteset.dailyLimitLabel')}</label>
                 <input className="input" type="number" min={0} value={site.dailyLimit} onChange={(e) => update((d) => void (d.site.dailyLimit = Number(e.target.value)))} />
-                <span className="hint">0 = без ліміту. Захист ліміту записів у Cloudflare D1 за добу.</span>
+                <span className="hint">{tr('siteset.dailyLimitHint')}</span>
               </div>
             </div>
             {overBudget && (
               <div className="notice warn" style={{ marginTop: 12 }}>
                 <TriangleAlert size={16} />
-                <span>Лише heartbeat дає ≈{heartbeatsPerDay} запитів на добу — це не менше за ліміт. Збільште інтервал (рекомендовано 600 с).</span>
+                <span>{tr('siteset.overBudgetWarn', { count: heartbeatsPerDay })}</span>
               </div>
             )}
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 14, flexWrap: 'wrap' }}>
               <button className="btn" disabled={testing || !site.url.trim()} onClick={() => void runTest()}>
-                {testing ? <LoaderCircle size={15} className="spin" /> : <Plug size={15} />} Тест підключення
+                {testing ? <LoaderCircle size={15} className="spin" /> : <Plug size={15} />} {tr('siteset.testBtn')}
               </button>
               {test && (
                 <span className={`result-chip ${test.ok ? 's-ok' : 's-error'}`}>
                   {test.ok ? <CircleCheck size={15} /> : <CircleX size={15} />}
-                  {test.status ? `HTTP ${test.status} ${test.statusText ?? ''}` : test.error} · {test.ms} мс
+                  {test.status ? `HTTP ${test.status} ${test.statusText ?? ''}` : test.error} · {test.ms} {tr('siteset.msLabel')}
                 </span>
               )}
               {testError && <span className="s-error">{testError}</span>}
             </div>
             <div className="hint" style={{ marginTop: 6 }}>
-              Тест надсилає поточні статуси з заголовком <span className="mono">X-Vade-Event: test</span> (використовує незбережені URL і токен) і не
-              рахується в ліміт.
+              {tr('siteset.testHintBefore')} <span className="mono">X-Vade-Event: test</span> {tr('siteset.testHintAfter')}
             </div>
           </section>
 
           <section className="section">
-            <h2>Стан відправки</h2>
+            <h2>{tr('siteset.sendStatusTitle')}</h2>
             {status ? (
               <>
                 <div className="hint">
-                  Сьогодні (UTC {status.day}): <strong>{status.sentToday}</strong>
-                  {status.dailyLimit > 0 ? ` з ${status.dailyLimit}` : ''} успішних запитів
-                  {status.lastOkAt ? ` · останній успішний ${fmtDateTime(status.lastOkAt)}` : ''}
+                  {tr('siteset.sentTodayPrefix', { day: status.day })} <strong>{status.sentToday}</strong>
+                  {status.dailyLimit > 0 ? tr('siteset.sentTodayOf', { limit: status.dailyLimit }) : ''} {tr('siteset.sentTodayOk')}
+                  {status.lastOkAt ? tr('siteset.sentLastOk', { time: fmtDateTime(status.lastOkAt, locale, t('common.todayTime')) }) : ''}
                 </div>
                 {status.dailyLimit > 0 && (
                   <div className={`meter ${usedPct >= 100 ? 'err' : usedPct >= 80 ? 'warn' : ''}`}>
@@ -170,28 +185,28 @@ export function SiteView({ settings, onSaved, pcs, runtimes }: Props) {
                 {status.limitReached && (
                   <div className="notice warn" style={{ margin: '8px 0' }}>
                     <TriangleAlert size={16} />
-                    <span>Добовий ліміт вичерпано — відправка відновиться о 00:00 UTC.</span>
+                    <span>{tr('siteset.limitReachedWarn')}</span>
                   </div>
                 )}
                 {status.history.length === 0 ? (
                   <div className="dim" style={{ marginTop: 8 }}>
-                    {status.enabled ? 'Ще нічого не надсилалось (перший запит — через ~15 с після запуску).' : 'Синхронізацію вимкнено.'}
+                    {status.enabled ? tr('siteset.nothingSentYet') : tr('siteset.syncDisabled')}
                   </div>
                 ) : (
                   <table className="plan" style={{ marginTop: 8 }}>
                     <thead>
                       <tr>
-                        <th>Час</th>
-                        <th>Подія</th>
-                        <th>Результат</th>
-                        <th style={{ textAlign: 'right' }}>мс</th>
+                        <th>{t('audit.colTime')}</th>
+                        <th>{tr('siteset.colEvent')}</th>
+                        <th>{tr('siteset.colResult')}</th>
+                        <th style={{ textAlign: 'right' }}>{tr('siteset.msLabel')}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {status.history.slice(0, 10).map((a, i) => (
                         <tr key={i}>
                           <td>{new Date(a.at).toLocaleTimeString(locale)}</td>
-                          <td>{EVENT_LABEL[a.event]}</td>
+                          <td>{tr(EVENT_LABEL_KEY[a.event])}</td>
                           <td className={a.ok ? 's-ok' : 's-error'}>{a.ok ? `HTTP ${a.status}` : a.error}</td>
                           <td style={{ textAlign: 'right' }}>{a.ms}</td>
                         </tr>
@@ -201,7 +216,7 @@ export function SiteView({ settings, onSaved, pcs, runtimes }: Props) {
                 )}
               </>
             ) : (
-              <div className="dim">Завантаження…</div>
+              <div className="dim">{t('app.loading')}</div>
             )}
             <TvRemoteStatusBox
               publishStatus={tvPublishStatus}
@@ -215,39 +230,39 @@ export function SiteView({ settings, onSaved, pcs, runtimes }: Props) {
         <div>
           <section className="section">
             <h2>
-              <ShieldCheck size={17} /> Що бачить сайт
+              <ShieldCheck size={17} /> {tr('siteset.whatSiteSeesTitle')}
             </h2>
             <div className="hint">
-              Лише номер столу, зону і публічний статус. IP, MAC-адреси, назви ПК, ключ клубу, логи та дані гравців не передаються.
+              {tr('siteset.whatSiteSeesHint')}
             </div>
             <div className="summary" style={{ margin: '4px 0 10px' }}>
               {(Object.keys(counts) as PublicPcStatus[]).map((k) => (
                 <span key={k} className={`badge ${k === 'free' ? 'st-online' : k === 'occupied' ? 'st-occ' : k === 'maintenance' ? 'st-updating' : 'st-offline'}`}>
-                  {PUBLIC_STATUS_TITLES[k]} {counts[k]}
+                  {tr(PUBLIC_STATUS_KEY[k])} {counts[k]}
                 </span>
               ))}
             </div>
             <pre className="json">
               {JSON.stringify({ ...payload, pcs: payload.pcs.slice(0, 8) }, null, 2)}
-              {payload.pcs.length > 8 ? `\n// … і ще ${payload.pcs.length - 8} ПК у масиві pcs` : ''}
+              {payload.pcs.length > 8 ? `\n// ${tr('siteset.morePcsInArray', { count: payload.pcs.length - 8 })}` : ''}
             </pre>
             <table className="plan" style={{ marginTop: 12 }}>
               <tbody>
                 <tr>
                   <td className="mono">free</td>
-                  <td>агент на зв'язку, гравця немає</td>
+                  <td>{tr('siteset.statusFreeDesc')}</td>
                 </tr>
                 <tr>
                   <td className="mono">occupied</td>
-                  <td>гравець за ПК; також коли детектор не може визначити (щоб сайт не пропонував, можливо, зайняте місце)</td>
+                  <td>{tr('siteset.statusOccupiedDesc')}</td>
                 </tr>
                 <tr>
                   <td className="mono">maintenance</td>
-                  <td>іде обслуговування, оновлення або вхід SteamCMD</td>
+                  <td>{tr('siteset.statusMaintenanceDesc')}</td>
                 </tr>
                 <tr>
                   <td className="mono">offline</td>
-                  <td>ПК вимкнений, спить або агент недоступний</td>
+                  <td>{tr('siteset.statusOfflineDesc')}</td>
                 </tr>
               </tbody>
             </table>
@@ -255,16 +270,15 @@ export function SiteView({ settings, onSaved, pcs, runtimes }: Props) {
 
           <section className="section">
             <h2>
-              <Info size={17} /> Запит
+              <Info size={17} /> {tr('siteset.requestTitle')}
             </h2>
             <pre className="json">{`POST ${site.url || 'https://our-site.com/api/club-status'}
 Content-Type: application/json
 Authorization: Bearer ${site.token ? '••••••••' : '<token>'}
 X-Vade-Event: change | heartbeat | test
-User-Agent: VadeLauncher/<версія>`}</pre>
+User-Agent: VadeLauncher/<${tr('siteset.versionPlaceholder')}>`}</pre>
             <div className="hint" style={{ marginTop: 8 }}>
-              Будь-яка відповідь 2xx — успіх; інакше повтор через 30 с → 1 хв → … (не частіше heartbeat). Приймач сайту на Cloudflare Pages + D1/R2 — у
-              docs/SITE_INTEGRATION.md.
+              {tr('siteset.requestHint')}
             </div>
           </section>
         </div>

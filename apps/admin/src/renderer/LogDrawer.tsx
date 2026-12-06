@@ -4,7 +4,6 @@ import {
   deriveDisplayStatus,
   diskLevel,
   formatGb,
-  STEP_TITLES,
   type AppSettings,
   type PcRecord,
   type PcRuntime,
@@ -12,7 +11,7 @@ import {
 } from '@vade/protocol';
 import type { PcAction, UiLogLine } from '../shared/api';
 import { api, errorText } from './api';
-import { APP_STATUS, fmtDateTime, occupancyOf, occupancyText, RESULT_LABEL, STEP_ICON_CLASS } from './format';
+import { APP_STATUS, appStatusLabel, fmtDateTime, occupancyOf, occupancyText, resultLabel, STEP_ICON_CLASS, stepTitle } from './format';
 import { useI18n } from './i18n';
 import { ConfirmDialog, StatusBadge, Switch, useToast } from './ui';
 
@@ -40,6 +39,7 @@ function timeOf(ts: string, locale = 'uk-UA'): string {
 
 export function LogDrawer({ pc, rt, settings, onSettingsSaved, onClose, onAction, onDiag }: Props) {
   const { t, locale } = useI18n();
+  const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const toast = useToast();
   const [lines, setLines] = useState<UiLogLine[]>([]);
   const [showSteam, setShowSteam] = useState(true);
@@ -110,7 +110,13 @@ export function LogDrawer({ pc, rt, settings, onSettingsSaved, onClose, onAction
     d.senetLockTitles = add(d.senetLockTitles, presence.foregroundTitle.trim());
     try {
       onSettingsSaved(await api.saveSettings(next));
-      toast('ok', `Збережено: процес SENET ${presence.foreground}${presence.foregroundTitle.trim() ? `, заголовок «${presence.foregroundTitle.trim()}»` : ''}`);
+      const trimmedTitle = presence.foregroundTitle.trim();
+      toast(
+        'ok',
+        trimmedTitle
+          ? tr('pcui.log.senetSavedWithTitleToast', { process: presence.foreground, title: trimmedTitle })
+          : tr('pcui.log.senetSavedToast', { process: presence.foreground }),
+      );
     } catch (e) {
       toast('error', errorText(e));
     }
@@ -123,7 +129,8 @@ export function LogDrawer({ pc, rt, settings, onSettingsSaved, onClose, onAction
       const next = structuredClone(settings);
       next.maintenance.update.ignoreAppIds = [...next.maintenance.update.ignoreAppIds, appId];
       onSettingsSaved(await api.saveSettings(next));
-      toast('ok', `AppID ${appId}${name ? ` (${name})` : ''} додано до списку ігнорування — налаштування надіслано агентам`);
+      const appLabel = name ? `${appId} (${name})` : String(appId);
+      toast('ok', tr('pcui.log.ignoredAppToast', { app: appLabel }));
     } catch (e) {
       toast('error', errorText(e));
     } finally {
@@ -183,33 +190,33 @@ export function LogDrawer({ pc, rt, settings, onSettingsSaved, onClose, onAction
           <div className="occ-box">
             <div className="row">
               <span className={`occ occ-${occ}`}>{t(`occ.${occ}`)}</span>
-              <span>{occupancyText(rt)}</span>
+              <span>{occupancyText(rt, tr)}</span>
             </div>
             {presence && (
               <div className="row dim" style={{ fontSize: 12 }}>
                 {presence.locked && (
                   <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
-                    <Lock size={12} /> Windows заблоковано ·
+                    <Lock size={12} /> {tr('pcui.log.windowsLocked')} ·
                   </span>
                 )}
                 <span>
-                  Активне вікно: <span className="mono">{presence.foreground || '—'}</span>
+                  {tr('pcui.log.activeWindow')} <span className="mono">{presence.foreground || '—'}</span>
                   {presence.foregroundTitle ? ` «${presence.foregroundTitle}»` : ''}
                 </span>
                 {presence.foreground && !settings.detector.senetProcesses.some((s) => s.toLowerCase() === presence.foreground.toLowerCase()) && (
-                  <button className="btn small ghost" title="Додати цей процес і заголовок у налаштування SENET" onClick={() => setConfirmSenet(true)}>
-                    Це екран входу SENET
+                  <button className="btn small ghost" title={tr('pcui.log.senetBtnTitle')} onClick={() => setConfirmSenet(true)}>
+                    {tr('pcui.log.senetBtn')}
                   </button>
                 )}
               </div>
             )}
             {online && rt?.status?.disks && rt.status.disks.length > 0 && (
               <div className="row" style={{ fontSize: 12 }}>
-                <span className="dim">Диски:</span>
+                <span className="dim">{tr('pcui.log.disks')}</span>
                 <span className="disks">
                   {rt.status.disks.map((d) => (
                     <span key={d.drive} className={`disk ${diskLevel(d.freeBytes, settings.alerts)}`}>
-                      {d.drive} {formatGb(d.freeBytes)} з {formatGb(d.totalBytes)}
+                      {tr('pcui.log.diskFreeOfTotal', { drive: d.drive, free: formatGb(d.freeBytes), total: formatGb(d.totalBytes) })}
                     </span>
                   ))}
                 </span>
@@ -217,7 +224,10 @@ export function LogDrawer({ pc, rt, settings, onSettingsSaved, onClose, onAction
             )}
             {rt?.status?.lastQuickClean && (
               <div className="row dim" style={{ fontSize: 12 }}>
-                Останнє очищення логінів ({rt.status.lastQuickClean.trigger === 'auto' ? 'авто' : 'вручну'}, {fmtDateTime(rt.status.lastQuickClean.at)}):{' '}
+                {tr('pcui.log.lastQuickClean', {
+                  trigger: tr(rt.status.lastQuickClean.trigger === 'auto' ? 'pcui.log.triggerAuto' : 'pcui.log.triggerManual'),
+                  time: fmtDateTime(rt.status.lastQuickClean.at, locale, t('common.todayTime')),
+                })}{' '}
                 {rt.status.lastQuickClean.summary}
               </div>
             )}
@@ -226,19 +236,19 @@ export function LogDrawer({ pc, rt, settings, onSettingsSaved, onClose, onAction
         {shownJob && (
           <div className="job-box">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <strong>{job ? 'Поточне завдання' : 'Останнє завдання'}</strong>
+              <strong>{tr(job ? 'pcui.log.currentJob' : 'pcui.log.lastJob')}</strong>
               <span className="dim" style={{ fontSize: 12 }}>
-                {fmtDateTime(shownJob.startedAt)}
-                {shownJob.finishedAt ? ` → ${fmtDateTime(shownJob.finishedAt)}` : ''}
+                {fmtDateTime(shownJob.startedAt, locale, t('common.todayTime'))}
+                {shownJob.finishedAt ? ` → ${fmtDateTime(shownJob.finishedAt, locale, t('common.todayTime'))}` : ''}
               </span>
               <span className="spacer" />
-              {shownJob.result && <span className={shownJob.result === 'ok' ? 's-ok' : 's-error'}>{RESULT_LABEL[shownJob.result]}</span>}
+              {shownJob.result && <span className={shownJob.result === 'ok' ? 's-ok' : 's-error'}>{resultLabel(shownJob.result, tr)}</span>}
             </div>
             <ul className="steps">
               {shownJob.steps.map((s) => (
                 <li key={s.id} className={STEP_ICON_CLASS[s.status]}>
                   {STEP_ICON[s.status]}
-                  <span style={{ color: 'var(--text)' }}>{STEP_TITLES[s.id]}</span>
+                  <span style={{ color: 'var(--text)' }}>{stepTitle(s.id, tr)}</span>
                   {s.note && <span className="note">{s.note}</span>}
                 </li>
               ))}
@@ -258,9 +268,9 @@ export function LogDrawer({ pc, rt, settings, onSettingsSaved, onClose, onAction
                 <thead>
                   <tr>
                     <th>AppID</th>
-                    <th>Гра</th>
-                    <th>Статус</th>
-                    <th>Бібліотека</th>
+                    <th>{tr('pcui.log.colGame')}</th>
+                    <th>{tr('pcui.log.colStatus')}</th>
+                    <th>{tr('pcui.log.colLibrary')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -273,19 +283,19 @@ export function LogDrawer({ pc, rt, settings, onSettingsSaved, onClose, onAction
                         <td>{a.name ?? '—'}</td>
                         <td className={APP_STATUS[a.status].cls} title={a.message}>
                           <div className="app-status-row">
-                            <span>{APP_STATUS[a.status].label}</span>
+                            <span>{appStatusLabel(a.status, tr)}</span>
                             {canIgnore &&
                               (alreadyIgnored ? (
-                                <span className="ignore-tag">в ігнорі</span>
+                                <span className="ignore-tag">{tr('pcui.log.inIgnore')}</span>
                               ) : (
                                 <button
                                   type="button"
                                   className="ignore-btn"
                                   disabled={ignoringApp === a.appId}
-                                  title={`Додати AppID ${a.appId} у список ігнорування`}
+                                  title={tr('pcui.log.addIgnoreTitle', { appId: a.appId })}
                                   onClick={() => void addToIgnore(a.appId, a.name)}
                                 >
-                                  <Ban size={11} /> + в ігнор
+                                  <Ban size={11} /> {tr('pcui.log.addIgnoreBtn')}
                                 </button>
                               ))}
                           </div>
@@ -319,7 +329,7 @@ export function LogDrawer({ pc, rt, settings, onSettingsSaved, onClose, onAction
           {shown.map((l, i) => (
             <div key={i} className={l.admin ? 'l-admin' : `l-${l.level}`}>
               <span className="ts">{timeOf(l.ts, locale)}</span>
-              {l.admin ? '[адмін] ' : ''}
+              {l.admin ? `${tr('pcui.log.adminTag')} ` : ''}
               {l.msg}
             </div>
           ))}
@@ -327,26 +337,18 @@ export function LogDrawer({ pc, rt, settings, onSettingsSaved, onClose, onAction
       </div>
       {confirmSenet && presence && (
         <ConfirmDialog
-          title="Позначити як екран входу SENET?"
+          title={tr('pcui.log.senetModalTitle')}
           text={
             <>
               <p style={{ marginTop: 0 }}>
-                Процес <span className="mono">{presence.foreground}</span>
-                {presence.foregroundTitle.trim() ? (
-                  <>
-                    {' '}
-                    і заголовок «{presence.foregroundTitle.trim()}»
-                  </>
-                ) : null}{' '}
-                буде додано в налаштування детектора для всіх ПК.
+                {presence.foregroundTitle.trim()
+                  ? tr('pcui.log.senetModalIntroWithTitle', { process: presence.foreground, title: presence.foregroundTitle.trim() })
+                  : tr('pcui.log.senetModalIntro', { process: presence.foreground })}
               </p>
-              <p>
-                Робіть це, лише коли на цьому ПК зараз показано екран входу SENET. Інакше ПК із цією програмою завжди вважатимуться
-                зайнятими. Виправити можна на вкладці «Розклад і завдання».
-              </p>
+              <p>{tr('pcui.log.senetModalWarn')}</p>
             </>
           }
-          confirmLabel="Так, це екран входу SENET"
+          confirmLabel={tr('pcui.log.senetModalConfirm')}
           onConfirm={() => void markSenetLock()}
           onClose={() => setConfirmSenet(false)}
         />

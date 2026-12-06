@@ -1,7 +1,7 @@
 import { ArrowUpRight, CalendarCheck, Eye, Radio, Star, Tag } from 'lucide-react';
 import { useState } from 'react';
 import { sanitizeTimestampIso, type SiteContent, type SiteContentLang } from '@vade/protocol';
-import { useI18n } from '../i18n';
+import { translate, useI18n } from '../i18n';
 import {
   formatPromoDateWindow,
   resolveLocalized,
@@ -17,34 +17,15 @@ interface PreviewProps {
   activeSection: ContentSectionId;
 }
 
-const PROMO_BADGE_UI: Record<SiteContentLang, string> = {
-  pl: 'Promo',
-  uk: 'Акція',
-  en: 'Promo',
-  ru: 'Акция',
-};
+const RU_PROMO_BADGE = '\u0410\u043a\u0446\u0438\u044f';
+const RU_LIVE_BADGE = '\u0412 \u044d\u0444\u0438\u0440\u0435';
+const RU_PRICE_UNIT = '\u0437\u043b/\u0447\u0430\u0441';
+const RU_PRICE_FROM = '\u043e\u0442 {price}';
 
-const LIVE_BADGE_UI: Record<SiteContentLang, string> = {
-  pl: 'Na żywo',
-  uk: 'Наживо',
-  en: 'Live',
-  ru: 'В эфире',
-};
-
-/** Hourly price unit as the website shows it, per website language. */
-const PRICE_UNIT_UI: Record<SiteContentLang, string> = {
-  pl: 'zł/h',
-  uk: 'зл/год',
-  en: 'zł/h',
-  ru: 'зл/час',
-};
-
-const PRICE_FROM_UI: Record<SiteContentLang, string> = {
-  pl: 'od {price}',
-  uk: 'від {price}',
-  en: 'from {price}',
-  ru: 'от {price}',
-};
+function previewUiText(key: string, lang: SiteContentLang, ruFallback: string): string {
+  if (lang === 'ru') return ruFallback;
+  return translate(lang, key as never);
+}
 
 function lowestHourlyPrice(content: SiteContent): number | null {
   const prices: number[] = [];
@@ -85,7 +66,10 @@ export function SiteContentPreview({ content, activeSection }: PreviewProps) {
     (offIso === null || nowMs < Date.parse(offIso));
 
   const minPrice = lowestHourlyPrice(content);
-  const currency = PRICE_UNIT_UI[previewLang];
+  const currency = previewUiText('siteset.previewPriceUnit', previewLang, RU_PRICE_UNIT);
+  const priceFromTpl = previewUiText('siteset.previewPriceFrom', previewLang, RU_PRICE_FROM);
+  const liveBadge = previewUiText('siteset.previewLiveBadge', previewLang, RU_LIVE_BADGE);
+  const promoBadge = previewUiText('siteset.previewPromoBadge', previewLang, RU_PROMO_BADGE);
   const highlights = (content.highlights ?? []).map((h) => resolveLocalized(h, previewLang)).filter(Boolean);
   const games = (content.games ?? []).map((g) => resolveLocalized(g, previewLang)).filter(Boolean);
   const exceptions = upcomingExceptions(content.hours?.exceptions, nowMs);
@@ -126,7 +110,7 @@ export function SiteContentPreview({ content, activeSection }: PreviewProps) {
               </span>
               {minPrice !== null && (
                 <span className="sc-pv-chip">
-                  {PRICE_FROM_UI[previewLang].replace('{price}', `${minPrice} ${currency}`)}
+                  {priceFromTpl.replace('{price}', `${minPrice} ${currency}`)}
                 </span>
               )}
             </div>
@@ -137,7 +121,7 @@ export function SiteContentPreview({ content, activeSection }: PreviewProps) {
         {(liveActiveNow || (live?.active && activeSection === 'stream')) && (
           <div className={`sc-pv-live ${liveActiveNow ? '' : 'is-muted'}`}>
             <span className="sc-pv-live-badge">
-              <Radio size={12} /> {LIVE_BADGE_UI[previewLang]}
+              <Radio size={12} /> {liveBadge}
             </span>
             <div className="sc-pv-live-text">
               <strong>{resolveLocalized(live?.text, previewLang) || 'Transmisja na żywo'}</strong>
@@ -151,7 +135,7 @@ export function SiteContentPreview({ content, activeSection }: PreviewProps) {
         {(promoInWindow || (promo?.enabled && promoText)) && (
           <div className={`sc-pv-promo ${promoInWindow ? '' : 'is-scheduled'}`}>
             <span className="sc-pv-promo-badge">
-              <Tag size={12} /> {PROMO_BADGE_UI[previewLang]}
+              <Tag size={12} /> {promoBadge}
             </span>
             <span className="sc-pv-promo-text">{promoText}</span>
             {promo?.url && <ArrowUpRight size={15} className="sc-pv-promo-arrow" />}

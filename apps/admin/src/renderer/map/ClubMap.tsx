@@ -1,5 +1,5 @@
 /**
- * Interactive club map of the "Комп'ютери" tab: every PC at its real table, coloured by status.
+ * Interactive club map of the "PCs" tab: every PC at its real table, coloured by status.
  * View mode: hover card, click / right click menu, Ctrl+click and Shift/Ctrl+frame selection, pan and zoom.
  * Edit mode: group select & drag, zone boxes with resize handles, walls, landmarks (rotatable), PC/slot placement,
  * full Undo/Redo, and JSON export/import.
@@ -57,7 +57,6 @@ import {
   defaultMapLayout,
   deriveMapLayoutUrl,
   LANDMARK_KINDS,
-  LANDMARK_TITLES,
   MAP_LIMITS,
   PUBLIC_MAP_LIMITS,
   PUBLIC_MAP_STATUS_CAP,
@@ -121,7 +120,7 @@ import {
 } from './mapEdit';
 import { CELL, LabelGlyph, LandmarkGlyph, PcGlyph, ZoneBoxGlyph } from './MapGlyphs';
 import { EditContextMenu, Floating, PcMenu, PcTooltip, type Anchor } from './MapPopups';
-import { jobProgress, LEGEND, mapTone, pcAlertLevel, TONE_COLOR } from './mapStatus';
+import { getLegend, jobProgress, mapTone, pcAlertLevel, TONE_COLOR } from './mapStatus';
 
 export type SelectMode = 'toggle' | 'add' | 'replace';
 
@@ -233,10 +232,22 @@ const LANDMARK_ICON: Record<LandmarkKind, ReactNode> = {
   extinguisher: <FireExtinguisher size={15} />,
 };
 
-const TOOL_HINT: Record<Tool, string> = {
-  move: 'Клік / рамка / Ctrl+клік — вибір групи · перетягуйте разом · R — поворот орієнтира · Delete — прибрати · ПКМ — меню · Пробіл/СКМ — рух карти',
-  wall: 'Тягніть від вузла сітки до вузла: стіна малюється горизонтально або вертикально.',
-  erase: 'Клікніть по стіні, зоні, орієнтиру, підпису або ПК, щоб прибрати з карти (ПК залишиться в pcs.json).',
+const TOOL_HINT_KEY: Record<Tool, string> = {
+  move: 'mapui.hintMove',
+  wall: 'mapui.hintWall',
+  erase: 'mapui.hintErase',
+};
+
+const LANDMARK_TITLE_KEY: Record<LandmarkKind, string> = {
+  entrance: 'mapui.landmark.entrance',
+  exit: 'mapui.landmark.exit',
+  reception: 'mapui.landmark.reception',
+  wc: 'mapui.landmark.wc',
+  bar: 'mapui.landmark.bar',
+  sofa: 'mapui.landmark.sofa',
+  console: 'mapui.landmark.console',
+  server: 'mapui.landmark.server',
+  extinguisher: 'mapui.landmark.extinguisher',
 };
 
 function hitOf(target: EventTarget | null): Hit {
@@ -275,6 +286,9 @@ function zoneRectFromDrag(l: Pick<MapLayout, 'cols' | 'rows'>, a: Point, b: Poin
 export function ClubMap(props: Props) {
   const { pcs, runtimes, settings, selected, visible, filterActive, runStates, latestAgentVersion } = props;
   const { t, locale } = useI18n();
+  const tr = useCallback((k: string, p?: Record<string, string | number>) => t(k as never, p), [t]);
+  const trRef = useRef(tr);
+  trRef.current = tr;
   const { requireOwner } = useRole();
   const toast = useToast();
   const [saved, setSaved] = useState<MapLayout | null>(null);
@@ -322,7 +336,7 @@ export function ClubMap(props: Props) {
   spaceRef.current = spaceDown;
 
   useEffect(() => {
-    api.getMapLayout().then(setSaved, (e) => toast('error', `Карта клубу: ${errorText(e)}`));
+    api.getMapLayout().then(setSaved, (e) => toast('error', trRef.current('mapui.loadError', { error: errorText(e) })));
   }, [toast]);
 
   useEffect(() => {
@@ -542,9 +556,9 @@ export function ClubMap(props: Props) {
     setEditSel(new Set());
     setEditMenu(null);
     if (removedDbPcs > 0) {
-      toast('info', removedDbPcs === 1 ? 'ПК прибрано з карти (залишився у pcs.json)' : `Прибрано з карти ${removedDbPcs} ПК (залишилися у pcs.json)`);
+      toast('info', removedDbPcs === 1 ? tr('mapui.removedOnePc') : tr('mapui.removedManyPcs', { count: removedDbPcs }));
     }
-  }, [commit, toast]);
+  }, [commit, toast, tr]);
 
   useEffect(() => {
     if (!editing) {
@@ -664,7 +678,7 @@ export function ClubMap(props: Props) {
     try {
       setSaved(await api.saveMapLayout(draft));
       stopEdit();
-      toast('ok', 'Карту клубу збережено');
+      toast('ok', tr('mapui.savedToast'));
     } catch (e) {
       toast('error', errorText(e));
     } finally {
@@ -731,7 +745,7 @@ export function ClubMap(props: Props) {
     if (!l) return;
     try {
       const r = await api.exportMapLayout(l);
-      if (r.ok && r.path) toast('ok', `Карту експортовано:\n${r.path}`);
+      if (r.ok && r.path) toast('ok', tr('mapui.exportedToast', { path: r.path }));
       else if (r.error) toast('error', r.error);
     } catch (e) {
       toast('error', errorText(e));
@@ -749,7 +763,7 @@ export function ClubMap(props: Props) {
         commit(r.layout);
         setEditSel(new Set());
         autoFit.current = true;
-        toast('ok', 'Карту імпортовано. Перевірте схему й натисніть «Зберегти».');
+        toast('ok', tr('mapui.importedToast'));
       }
     } catch (e) {
       toast('error', errorText(e));
@@ -761,7 +775,7 @@ export function ClubMap(props: Props) {
     if (!l) return;
     const occupied = pcAt(l, cx, cy);
     if (occupied != null) {
-      toast('warn', `Клітинка зайнята місцем №${occupied}`);
+      toast('warn', tr('mapui.cellOccupied', { id: occupied }));
       return;
     }
     const suggestedId = nextFreeSlotId(l, pcs.map((p) => p.id));
@@ -771,7 +785,7 @@ export function ClubMap(props: Props) {
       if (!cur) return;
       if (cur.pcs.some((s) => s.id === created.id)) {
         // User picked an ID that already had an empty reserve slot on the map
-        toast('info', `ПК №${created.id} прив’язано до існуючого слоту на карті`);
+        toast('info', tr('mapui.boundToExistingSlot', { id: created.id }));
         return;
       }
       const next = placePc(cur, created.id, cx, cy);
@@ -809,23 +823,23 @@ export function ClubMap(props: Props) {
       if (!cur) return;
       const next = replaceSlotId(cur, slotId, pc.id);
       if (next === cur) {
-        toast('warn', `ПК №${pc.id} уже розміщено на карті`);
+        toast('warn', tr('mapui.pcAlreadyPlaced', { id: pc.id }));
         return;
       }
       commit(next);
       setEditSel(new Set([itemKey({ type: 'pc', id: pc.id })]));
-      toast('ok', `ПК №${pc.id} прив’язано до місця (натисніть «Зберегти»)`);
+      toast('ok', tr('mapui.boundNeedSave', { id: pc.id }));
     } else if (saved) {
       const next = replaceSlotId(saved, slotId, pc.id);
       if (next === saved) {
-        toast('warn', `ПК №${pc.id} уже розміщено на карті`);
+        toast('warn', tr('mapui.pcAlreadyPlaced', { id: pc.id }));
         return;
       }
       requireOwner(t('map.editLockHint'), () => {
         void (async () => {
           try {
             setSaved(await api.saveMapLayout(next));
-            toast('ok', `ПК №${pc.id} прив’язано до місця на карті`);
+            toast('ok', tr('mapui.boundSaved', { id: pc.id }));
           } catch (e) {
             toast('error', errorText(e));
           }
@@ -841,7 +855,7 @@ export function ClubMap(props: Props) {
       const c = snapCell(l, g.x, g.y);
       const next = placePc(l, placing.id, c.x, c.y);
       if (next === l) {
-        toast('warn', `Клітинка зайнята місцем №${pcAt(l, c.x, c.y)}`);
+        toast('warn', tr('mapui.cellOccupied', { id: pcAt(l, c.x, c.y) ?? 0 }));
         return;
       }
       commit(next);
@@ -884,7 +898,7 @@ export function ClubMap(props: Props) {
     else if (hit.pc != null) {
       const existsInDb = byId.has(hit.pc);
       commit(removePc(l, hit.pc));
-      if (existsInDb) toast('info', `ПК №${hit.pc} прибрано з карти (залишився у pcs.json)`);
+      if (existsInDb) toast('info', tr('mapui.removedPcNum', { id: hit.pc }));
     } else return false;
     return true;
   };
@@ -1094,7 +1108,7 @@ export function ClubMap(props: Props) {
         const { dx, dy } = clampGroupDelta(cur, gs.items, g.x - gs.anchorGrid.x, g.y - gs.anchorGrid.y);
         if (dx === 0 && dy === 0) return;
         if (hasGroupPcConflict(cur, gs.items, dx, dy)) {
-          toast('warn', 'Не можна перемістити групу: клітинка зайнята іншим ПК');
+          toast('warn', tr('mapui.groupMoveConflict'));
           return;
         }
         commit(moveGroup(cur, gs.items, dx, dy));
@@ -1116,7 +1130,7 @@ export function ClubMap(props: Props) {
               const h = Math.min(3, cur.rows - c.y);
               return { x: c.x, y: c.y, w: Math.max(1, w), h: Math.max(1, h) };
             })();
-        const next = addZone(cur, { name: gs.name, color: gs.color, ...rect });
+        const next = addZone(cur, { name: gs.name, color: gs.color, ...rect }, t('siteContent.zoneLabel'));
         const added = next.zones[next.zones.length - 1];
         commit(next);
         if (added) setEditSel(new Set([itemKey({ type: 'zone', id: added.id })]));
@@ -1206,20 +1220,20 @@ export function ClubMap(props: Props) {
   const newPcGhostId = layout ? nextFreeSlotId(layout, pcs.map((p) => p.id)) : 1;
 
   const placingHint = (() => {
-    if (!placing) return TOOL_HINT[tool];
+    if (!placing) return tr(TOOL_HINT_KEY[tool]);
     switch (placing.type) {
       case 'pc':
-        return `Клікніть на вільну клітинку, щоб поставити ПК №${placing.id}. Esc — скасувати.`;
+        return tr('mapui.placingPc', { id: placing.id });
       case 'new-pc':
-        return 'Клікніть на порожню клітинку, щоб створити новий ПК і одразу розмістити його там. Esc — скасувати.';
+        return tr('mapui.placingNewPc');
       case 'slot':
-        return `Клікніть на вільну клітинку, щоб поставити резервний слот №${placing.id}. Esc — скасувати.`;
+        return tr('mapui.placingSlot', { id: placing.id });
       case 'landmark':
-        return `Клікніть на карті, щоб поставити «${LANDMARK_TITLES[placing.kind]}» (клавіша R — поворот на 90°). Esc — скасувати.`;
+        return tr('mapui.placingLandmark', { title: tr(LANDMARK_TITLE_KEY[placing.kind]) });
       case 'label':
-        return `Клікніть на карті, щоб поставити підпис «${placing.text}». Esc — скасувати.`;
+        return tr('mapui.placingLabel', { text: placing.text });
       case 'zone':
-        return `Протягніть прямокутник зони «${placing.name}» по сітці (або клікніть раз для 4×3). Esc — скасувати.`;
+        return tr('mapui.placingZone', { name: placing.name });
     }
   })();
 
@@ -1236,7 +1250,7 @@ export function ClubMap(props: Props) {
   return (
     <div ref={boxRef} className={mapClasses}>
       {!layout ? (
-        <div className="map-loading">Завантаження карти…</div>
+        <div className="map-loading">{tr('mapui.loading')}</div>
       ) : (
         <svg
           ref={svgRef}
@@ -1405,12 +1419,12 @@ export function ClubMap(props: Props) {
       {layout && !editing && (
         <div className="map-overlay map-toprow">
           <div className="map-hint">
-            Клік або ПКМ — дії з ПК · Ctrl+клік — вибір · Shift/Ctrl + рамка — вибір групи · тягніть — рух карти · коліщатко — масштаб
+            {tr('mapui.viewHint')}
             {unplaced.length > 0 && (
               <div className="map-unplaced">
-                Не на карті: {unplaced.map((id) => `№${id}`).join(', ')}
+                {tr('mapui.unplacedLabel')} {unplaced.map((id) => `№${id}`).join(', ')}
                 <button className="btn small" onClick={startEdit}>
-                  Розмістити
+                  {tr('mapui.placeBtn')}
                 </button>
               </div>
             )}
@@ -1460,7 +1474,7 @@ export function ClubMap(props: Props) {
               {publishing ? t('map.publishingBtn') : t('map.publishBtn')}
             </button>
             <button className="btn small" onClick={startEdit}>
-              <PencilRuler size={14} /> Редагувати карту
+              <PencilRuler size={14} /> {tr('mapui.editMapBtn')}
             </button>
           </div>
         </div>
@@ -1472,16 +1486,16 @@ export function ClubMap(props: Props) {
             <div className="segmented">
               {(
                 [
-                  ['move', <Move size={14} key="i" />, 'Переміщення'],
-                  ['wall', <BrickWall size={14} key="i" />, 'Стіни'],
-                  ['erase', <Eraser size={14} key="i" />, 'Гумка'],
+                  ['move', <Move size={14} key="i" />, tr('mapui.toolMove')],
+                  ['wall', <BrickWall size={14} key="i" />, tr('mapui.toolWalls')],
+                  ['erase', <Eraser size={14} key="i" />, tr('mapui.toolErase')],
                 ] as const
-              ).map(([t, icon, label]) => (
+              ).map(([toolId, icon, label]) => (
                 <button
-                  key={t}
-                  className={tool === t && !placing ? 'active' : ''}
+                  key={toolId}
+                  className={tool === toolId && !placing ? 'active' : ''}
                   onClick={() => {
-                    setTool(t);
+                    setTool(toolId);
                     setPlacing(null);
                   }}
                 >
@@ -1494,13 +1508,13 @@ export function ClubMap(props: Props) {
               down
               trigger={(open) => (
                 <button className="btn small" onClick={open}>
-                  <Plus size={14} /> Додати <ChevronDown size={13} />
+                  <Plus size={14} /> {tr('mapui.addMenuBtn')} <ChevronDown size={13} />
                 </button>
               )}
             >
               {(close) => (
                 <div className="meb-menu">
-                  <div className="meb-menu-head">Комп’ютери</div>
+                  <div className="meb-menu-head">{t('nav.pcs')}</div>
                   <button
                     onClick={() => {
                       close();
@@ -1508,7 +1522,7 @@ export function ClubMap(props: Props) {
                     }}
                   >
                     <Monitor size={15} />
-                    <span>Додати існуючий ПК на карту…{unplaced.length > 0 ? ` (${unplaced.length})` : ''}</span>
+                    <span>{unplaced.length > 0 ? tr('mapui.addExistingPcCount', { count: unplaced.length }) : tr('mapui.addExistingPc')}</span>
                   </button>
                   <button
                     onClick={() => {
@@ -1518,7 +1532,7 @@ export function ClubMap(props: Props) {
                     }}
                   >
                     <PlusSquare size={15} />
-                    <span>Створити новий ПК тут</span>
+                    <span>{tr('mapui.createNewPcHere')}</span>
                   </button>
                   <button
                     onClick={() => {
@@ -1527,10 +1541,10 @@ export function ClubMap(props: Props) {
                     }}
                   >
                     <SquareDashed size={15} />
-                    <span>Додати порожній слот (резерв)…</span>
+                    <span>{tr('mapui.addEmptySlot')}</span>
                   </button>
                   <hr />
-                  <div className="meb-menu-head">Зони</div>
+                  <div className="meb-menu-head">{tr('mapui.menuZones')}</div>
                   <button
                     onClick={() => {
                       close();
@@ -1538,7 +1552,7 @@ export function ClubMap(props: Props) {
                     }}
                   >
                     <Square size={15} />
-                    <span>Рамка зони…</span>
+                    <span>{tr('mapui.addZoneBox')}</span>
                   </button>
                   <button
                     onClick={() => {
@@ -1547,10 +1561,10 @@ export function ClubMap(props: Props) {
                     }}
                   >
                     <Type size={15} />
-                    <span>Підпис зони…</span>
+                    <span>{tr('mapui.addZoneLabel')}</span>
                   </button>
                   <hr />
-                  <div className="meb-menu-head">Орієнтири</div>
+                  <div className="meb-menu-head">{tr('mapui.menuLandmarks')}</div>
                   {LANDMARK_KINDS.map((k) => (
                     <button
                       key={k}
@@ -1560,7 +1574,7 @@ export function ClubMap(props: Props) {
                         setPlacing({ type: 'landmark', kind: k, rot: 0 });
                       }}
                     >
-                      {LANDMARK_ICON[k]} <span>{LANDMARK_TITLES[k]}</span>
+                      {LANDMARK_ICON[k]} <span>{tr(LANDMARK_TITLE_KEY[k])}</span>
                     </button>
                   ))}
                 </div>
@@ -1568,24 +1582,24 @@ export function ClubMap(props: Props) {
             </Menu>
 
             <span className="meb-size">
-              Сітка
+              {tr('mapui.gridLabel')}
               <GridNumber value={draft.cols} min={MAP_LIMITS.minCols} max={MAP_LIMITS.maxCols} onCommit={(v) => commit(resizeGrid(draft, v, draft.rows))} />×
               <GridNumber value={draft.rows} min={MAP_LIMITS.minRows} max={MAP_LIMITS.maxRows} onCommit={(v) => commit(resizeGrid(draft, draft.cols, v))} />
             </span>
 
             <span className="divider-v" />
 
-            <button className="icon-btn" disabled={!hist.past.length} onClick={undo} title="Назад (Ctrl+Z)">
+            <button className="icon-btn" disabled={!hist.past.length} onClick={undo} title={tr('mapui.undoTitle')}>
               <Undo2 size={15} />
             </button>
-            <button className="icon-btn" disabled={!hist.future.length} onClick={redo} title="Повторити (Ctrl+Y / Ctrl+Shift+Z)">
+            <button className="icon-btn" disabled={!hist.future.length} onClick={redo} title={tr('mapui.redoTitle')}>
               <Redo2 size={15} />
             </button>
             <button
               className="icon-btn"
               disabled={selectedLandmarkIds.length === 0 && placing?.type !== 'landmark'}
               onClick={rotateSelected}
-              title="Повернути вибраний орієнтир на 90° (R)"
+              title={tr('mapui.rotateTitle')}
             >
               <RotateCw size={15} />
             </button>
@@ -1593,30 +1607,30 @@ export function ClubMap(props: Props) {
               className="icon-btn"
               disabled={selectedItems.length === 0}
               onClick={deleteSelected}
-              title="Прибрати вибране з карти (Delete)"
+              title={tr('mapui.deleteTitle')}
             >
               <Trash2 size={15} />
             </button>
 
             <span className="divider-v" />
 
-            <button className="btn small ghost" onClick={() => void exportMap()} title="Експортувати схему у JSON (map_layout.json)">
-              <Download size={14} /> Експорт
+            <button className="btn small ghost" onClick={() => void exportMap()} title={tr('mapui.exportTitle')}>
+              <Download size={14} /> {tr('mapui.exportBtn')}
             </button>
-            <button className="btn small ghost" onClick={() => void importMap()} title="Імпортувати схему з JSON-файлу">
-              <Upload size={14} /> Імпорт
+            <button className="btn small ghost" onClick={() => void importMap()} title={tr('mapui.importTitle')}>
+              <Upload size={14} /> {tr('mapui.importBtn')}
             </button>
 
             <span className="spacer" />
 
             <button className="btn small ghost" onClick={() => setDialog('reset')}>
-              <RotateCcw size={14} /> Скинути
+              <RotateCcw size={14} /> {tr('mapui.resetBtn')}
             </button>
             <button className="btn small" onClick={() => (dirty ? setDialog('discard') : stopEdit())}>
-              Скасувати
+              {t('common.cancel')}
             </button>
             <button className="btn small primary" disabled={!dirty || saving} onClick={() => void save()}>
-              {saving ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />} Зберегти
+              {saving ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />} {t('common.save')}
             </button>
             <button
               className="btn small"
@@ -1630,17 +1644,17 @@ export function ClubMap(props: Props) {
           </div>
           <div className="meb-row meb-hint">
             {selectedItems.length > 0 && (
-              <span className="meb-sel-pill">Вибрано: {selectedItems.length}</span>
+              <span className="meb-sel-pill">{tr('mapui.selectedCount', { count: selectedItems.length })}</span>
             )}
             <span>{placingHint}</span>
             {unplaced.length > 0 && (
               <span className="meb-unplaced">
-                Не на карті:
+                {tr('mapui.unplacedLabel')}
                 {unplaced.map((id) => (
                   <button
                     key={id}
                     className={`chip ${placing?.type === 'pc' && placing.id === id ? 'active' : ''}`}
-                    title="Клікніть, потім клікніть на вільну клітинку карти"
+                    title={tr('mapui.unplacedChipTitle')}
                     onClick={() => {
                       setTool('move');
                       setPlacing({ type: 'pc', id });
@@ -1663,29 +1677,29 @@ export function ClubMap(props: Props) {
       {layout && (
         <>
           <div className="map-overlay map-legend">
-            {LEGEND.map((l) => (
+            {getLegend(tr).map((l) => (
               <span key={l.tone} className="lg-item">
                 <i className={`lg-sw tone-${l.tone}`} style={l.tone === 'empty' ? undefined : { background: TONE_COLOR[l.tone] }} />
                 {l.label}
               </span>
             ))}
             <span className="lg-item">
-              <i className="lg-dot" /> Диск / Залізо / Час
+              <i className="lg-dot" /> {tr('mapui.legendAlerts')}
             </span>
             <span className="lg-item">
-              <i className="lg-repair" /> На ремонті
+              <i className="lg-repair" /> {t('note.repairBadge')}
             </span>
           </div>
           <div className="map-overlay map-zoom">
-            <button className="icon-btn" title="Збільшити" onClick={() => zoomAt(1.25, size.w / 2, size.h / 2)}>
+            <button className="icon-btn" title={tr('mapui.zoomIn')} onClick={() => zoomAt(1.25, size.w / 2, size.h / 2)}>
               <Plus size={16} />
             </button>
-            <button className="icon-btn" title="Зменшити" onClick={() => zoomAt(1 / 1.25, size.w / 2, size.h / 2)}>
+            <button className="icon-btn" title={tr('mapui.zoomOut')} onClick={() => zoomAt(1 / 1.25, size.w / 2, size.h / 2)}>
               <Minus size={16} />
             </button>
             <button
               className="icon-btn"
-              title="Вмістити все"
+              title={tr('mapui.zoomFit')}
               onClick={() => {
                 autoFit.current = true;
                 fit();
@@ -1763,7 +1777,7 @@ export function ClubMap(props: Props) {
               const existsInDb = byId.has(id);
               commit(removePc(draft, id));
               setEditSel(new Set());
-              if (existsInDb) toast('info', `ПК №${id} прибрано з карти (залишився у pcs.json)`);
+              if (existsInDb) toast('info', tr('mapui.removedPcNum', { id }));
             }}
             onRotateLandmark={(id) => commit(rotateLandmark(draft, id))}
             onRemoveLandmark={(id) => {
@@ -1786,9 +1800,9 @@ export function ClubMap(props: Props) {
 
       {dialog === 'reset' && (
         <ConfirmDialog
-          title="Скинути до стандартної карти?"
-          text="Розташування ПК, стіни, зони, орієнтири й підписи буде замінено стандартною схемою залу. Зміни запишуться у файл після «Зберегти»; до того їх можна скасувати."
-          confirmLabel="Скинути"
+          title={tr('mapui.resetConfirmTitle')}
+          text={tr('mapui.resetConfirmText')}
+          confirmLabel={tr('mapui.resetBtn')}
           onConfirm={() => {
             if (draftRef.current) {
               commit(defaultMapLayout());
@@ -1800,9 +1814,9 @@ export function ClubMap(props: Props) {
       )}
       {dialog === 'discard' && (
         <ConfirmDialog
-          title="Скасувати зміни карти?"
-          text="Незбережені зміни розташування буде втрачено."
-          confirmLabel="Скасувати зміни"
+          title={tr('mapui.discardConfirmTitle')}
+          text={tr('mapui.discardConfirmText')}
+          confirmLabel={tr('mapui.discardConfirmBtn')}
           danger
           onConfirm={stopEdit}
           onClose={() => setDialog(null)}
@@ -1810,8 +1824,8 @@ export function ClubMap(props: Props) {
       )}
       {dialog === 'existing-pc' && (
         <ExistingPcDialog
-          title="Додати існуючий ПК на карту"
-          hint="Оберіть ПК із pcs.json, якого ще немає на карті, а потім клікніть на вільну клітинку сітки."
+          title={tr('mapui.existingPcTitle')}
+          hint={tr('mapui.existingPcHint')}
           pcs={unplacedPcs}
           onPick={(pc) => {
             setDialog(null);
@@ -1856,8 +1870,8 @@ export function ClubMap(props: Props) {
       )}
       {dialog && typeof dialog === 'object' && dialog.kind === 'bind-slot' && (
         <ExistingPcDialog
-          title={`Прив’язати ПК до слоту №${dialog.slotId}`}
-          hint="Оберіть існуючий ПК із бази, який ще не розміщено на карті. Його буде поставлено на місце цього слоту."
+          title={tr('mapui.bindSlotTitle', { id: dialog.slotId })}
+          hint={tr('mapui.bindSlotHint')}
           pcs={unplacedPcs}
           onPick={(pc) => {
             const { slotId, inEdit } = dialog;

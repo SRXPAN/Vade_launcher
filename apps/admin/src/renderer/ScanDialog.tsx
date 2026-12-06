@@ -18,6 +18,7 @@ type Row = { host: ScanHost; byIp?: PcRecord; byMac?: PcRecord };
 
 export function ScanDialog({ pcs, settings, onClose, onAdd, onPcsChanged }: Props) {
   const { t } = useI18n();
+  const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const toast = useToast();
   const [hosts, setHosts] = useState<ScanHost[] | null>(null);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
@@ -54,7 +55,7 @@ export function ScanDialog({ pcs, settings, onClose, onAdd, onPcsChanged }: Prop
     const r = await api.savePc({ ...pc, ...patch }, pc.id);
     if (r.ok) {
       onPcsChanged(r.pcs);
-      toast('ok', `ПК №${pc.id}: ${what}`);
+      toast('ok', `${t('common.pcNum', { id: pc.id })}: ${what}`);
     } else toast('error', r.errors.join('\n'));
   };
 
@@ -63,16 +64,16 @@ export function ScanDialog({ pcs, settings, onClose, onAdd, onPcsChanged }: Prop
   return (
     <Modal
       wide
-      title={`Сканування мережі ${settings.network.subnet}`}
+      title={tr('pcui.scan.title', { subnet: settings.network.subnet })}
       icon={<Radar size={18} color="var(--accent)" />}
       onClose={onClose}
       footer={
         <>
           <span className="dim" style={{ marginRight: 'auto', fontSize: 13 }}>
-            {hosts && !scanning && `Знайдено пристроїв: ${hosts.length}, нових з MAC: ${newCount}`}
+            {hosts && !scanning && tr('pcui.scan.summary', { total: hosts.length, newCount })}
           </span>
           <button className="btn" disabled={scanning} onClick={() => void scan()}>
-            <RefreshCw size={15} /> Сканувати ще раз
+            <RefreshCw size={15} /> {tr('pcui.scan.rescanBtn')}
           </button>
           <button className="btn primary" onClick={onClose}>
             {t('common.done')}
@@ -81,14 +82,13 @@ export function ScanDialog({ pcs, settings, onClose, onAdd, onPcsChanged }: Prop
       }
     >
       <p className="hint" style={{ marginTop: 0 }}>
-        Ping по всіх адресах підмережі + перевірка порту агента {settings.network.agentPort} + таблиця ARP Windows. MAC-адреси видно навіть у ПК,
-        що блокують ping. Вимкнені ПК не відповідають — їх додавайте вручну.
+        {tr('pcui.scan.hint', { port: settings.network.agentPort })}
       </p>
       {error && <div className="errors">{error}</div>}
       {scanning && (
         <div style={{ margin: '14px 0' }}>
           <div className="muted" style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-            <LoaderCircle size={15} className="spin" /> Сканування… {progress ? `${progress.done} / ${progress.total}` : ''}
+            <LoaderCircle size={15} className="spin" /> {tr('pcui.scan.scanning')} {progress ? `${progress.done} / ${progress.total}` : ''}
           </div>
           <div className="progress">
             <i style={{ width: progress ? `${(progress.done / progress.total) * 100}%` : '0%' }} />
@@ -103,35 +103,39 @@ export function ScanDialog({ pcs, settings, onClose, onAdd, onPcsChanged }: Prop
                 <th>IP</th>
                 <th>MAC</th>
                 <th>Ping</th>
-                <th>Агент</th>
-                <th>Стан</th>
+                <th>{tr('pcui.scan.colAgent')}</th>
+                <th>{tr('pcui.scan.colState')}</th>
                 <th />
               </tr>
             </thead>
             <tbody>
               {rows.map(({ host, byIp, byMac }) => {
-                let state: ReactNode = <span className="s-running">Новий пристрій</span>;
+                let state: ReactNode = <span className="s-running">{tr('pcui.scan.newDevice')}</span>;
                 let action: ReactNode = host.mac ? (
                   <button className="btn small" onClick={() => onAdd(host.ip, host.mac!)}>
-                    <Plus size={14} /> Додати
+                    <Plus size={14} /> {tr('pcui.scan.addBtn')}
                   </button>
                 ) : null;
                 if (host.self) {
-                  state = <span className="dim">Цей ПК (адмін)</span>;
+                  state = <span className="dim">{tr('pcui.scan.thisAdminPc')}</span>;
                   action = null;
                 } else if (byIp) {
                   const macDiffers = !!host.mac && host.mac !== byIp.mac;
-                  state = macDiffers ? <span className="s-error">ПК №{byIp.id}: MAC відрізняється</span> : <span className="s-ok">ПК №{byIp.id}</span>;
+                  state = macDiffers ? (
+                    <span className="s-error">{tr('pcui.scan.macDiffers', { id: byIp.id })}</span>
+                  ) : (
+                    <span className="s-ok">{t('common.pcNum', { id: byIp.id })}</span>
+                  );
                   action = macDiffers ? (
-                    <button className="btn small" onClick={() => void update(byIp, { mac: host.mac! }, `MAC оновлено на ${host.mac}`)}>
-                      Оновити MAC
+                    <button className="btn small" onClick={() => void update(byIp, { mac: host.mac! }, tr('pcui.scan.macUpdatedToast', { mac: host.mac! }))}>
+                      {tr('pcui.scan.updateMacBtn')}
                     </button>
                   ) : null;
                 } else if (byMac) {
-                  state = <span className="s-error">ПК №{byMac.id}: IP змінився ({byMac.ip})</span>;
+                  state = <span className="s-error">{tr('pcui.scan.ipChanged', { id: byMac.id, ip: byMac.ip })}</span>;
                   action = (
-                    <button className="btn small" onClick={() => void update(byMac, { ip: host.ip }, `IP оновлено на ${host.ip}`)}>
-                      Оновити IP
+                    <button className="btn small" onClick={() => void update(byMac, { ip: host.ip }, tr('pcui.scan.ipUpdatedToast', { ip: host.ip }))}>
+                      {tr('pcui.scan.updateIpBtn')}
                     </button>
                   );
                 }

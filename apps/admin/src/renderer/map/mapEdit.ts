@@ -183,13 +183,14 @@ export function removeLabel(l: MapLayout, id: string): MapLayout {
 export function addZone(
   l: MapLayout,
   input: { name: string; color: string; x: number; y: number; w: number; h: number },
+  defaultName = 'Zone',
 ): MapLayout {
   if (l.zones.length >= MAP_LIMITS.maxZones) return l;
   const x = Math.round(clamp(input.x, 0, l.cols - 1));
   const y = Math.round(clamp(input.y, 0, l.rows - 1));
   const w = Math.round(clamp(input.w, 1, l.cols - x));
   const h = Math.round(clamp(input.h, 1, l.rows - y));
-  const name = input.name.trim().slice(0, MAP_LIMITS.maxZoneNameLength) || 'Зона';
+  const name = input.name.trim().slice(0, MAP_LIMITS.maxZoneNameLength) || defaultName;
   const color = /^#[0-9a-fA-F]{6}$/.test(input.color) ? input.color.toLowerCase() : ZONE_COLORS[0].value;
   return { ...l, zones: [...l.zones, { id: newId(l.zones, 'zone'), name, x, y, w, h, color }] };
 }

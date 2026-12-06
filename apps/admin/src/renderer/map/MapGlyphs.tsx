@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { memo } from 'react';
 import type { DiskLevel, LandmarkKind, MapLabel, MapLandmark, MapZoneBox } from '@vade/protocol';
+import { useI18n } from '../i18n';
 import type { ZoneHandle } from './mapEdit';
 import { TONE_COLOR, type MapTone } from './mapStatus';
 
@@ -163,19 +164,22 @@ const LANDMARK_COLOR: Record<LandmarkKind, string> = {
   extinguisher: 'var(--err)',
 };
 
-const LANDMARK_CAPTION: Record<LandmarkKind, string> = {
-  entrance: 'ВХІД',
-  exit: 'ВИХІД',
-  reception: 'АДМІН',
+const LANDMARK_CAPTION_KEY: Record<LandmarkKind, string> = {
+  entrance: 'mapui.lmCapEntrance',
+  exit: 'mapui.lmCapExit',
+  reception: 'mapui.lmCapReception',
   wc: '',
-  bar: 'БАР',
-  sofa: 'ДИВАН',
-  console: 'PS5',
-  server: 'СЕРВЕР',
+  bar: 'mapui.lmCapBar',
+  sofa: 'mapui.lmCapSofa',
+  console: '',
+  server: 'mapui.lmCapServer',
   extinguisher: '',
 };
 
 export function LandmarkGlyph({ m, ghost, editSelected }: { m: MapLandmark; ghost?: boolean; editSelected?: boolean }) {
+  const { t } = useI18n();
+  const captionKey = LANDMARK_CAPTION_KEY[m.kind];
+  const caption = captionKey ? t(captionKey as never) : m.kind === 'console' ? 'PS5' : '';
   const color = LANDMARK_COLOR[m.kind];
   const small = m.kind === 'extinguisher';
   const r = small ? 12 : 16;
@@ -212,9 +216,9 @@ export function LandmarkGlyph({ m, ghost, editSelected }: { m: MapLandmark; ghos
           {m.kind === 'extinguisher' && <FireExtinguisher x={-8} y={-8} width={16} height={16} color={color} strokeWidth={2} />}
         </g>
       )}
-      {LANDMARK_CAPTION[m.kind] && (
+      {caption && (
         <text className="lm-caption" x={0} y={r + 11} textAnchor="middle" fontSize={9.5} fontWeight={700} letterSpacing={1.1}>
-          {LANDMARK_CAPTION[m.kind]}
+          {caption}
         </text>
       )}
     </g>

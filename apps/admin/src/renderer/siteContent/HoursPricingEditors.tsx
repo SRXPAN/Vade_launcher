@@ -1,6 +1,6 @@
 import { CalendarClock, Coins, Plus } from 'lucide-react';
 import type { SiteContent } from '@vade/protocol';
-import { useI18n } from '../i18n';
+import { translate, useI18n } from '../i18n';
 import { Switch } from '../ui';
 import { moveListItem, WEEK_DAYS, type WeekDay } from './helpers';
 import { ListItemToolbar, LocalizedInputs } from './LocalizedInputs';
@@ -209,7 +209,12 @@ export function PricingEditor({ draft, mutate, readOnly }: SectionEditorProps) {
                 d.zones = [
                   ...(d.zones ?? []),
                   {
-                    name: { pl: 'Nowa strefa', uk: 'Нова зона', en: 'New zone', ru: 'Новая зона' },
+                    name: {
+                      pl: translate('pl', 'siteset.defaultZoneName' as never),
+                      uk: translate('uk', 'siteset.defaultZoneName' as never),
+                      en: translate('en', 'siteset.defaultZoneName' as never),
+                      ru: '\u041d\u043e\u0432\u0430\u044f \u0437\u043e\u043d\u0430',
+                    },
                     price: '',
                     rates: [],
                     specs: [],
@@ -344,7 +349,12 @@ export function PricingEditor({ draft, mutate, readOnly }: SectionEditorProps) {
                             target.rates = [
                               ...(target.rates ?? []),
                               {
-                                days: { pl: 'Pn – Czw', uk: 'Пн – Чт', en: 'Mon – Thu', ru: 'Пн – Чт' },
+                                days: {
+                                  pl: translate('pl', 'siteset.defaultRateDays' as never),
+                                  uk: translate('uk', 'siteset.defaultRateDays' as never),
+                                  en: translate('en', 'siteset.defaultRateDays' as never),
+                                  ru: '\u041f\u043d \u2013 \u0427\u0442',
+                                },
                                 hours: { pl: '', uk: '', en: '', ru: '' },
                                 price: 10,
                               },
@@ -507,7 +517,12 @@ export function PricingEditor({ draft, mutate, readOnly }: SectionEditorProps) {
                   {
                     name: { pl: '', uk: '', en: '', ru: '' },
                     price: 55,
-                    unit: { pl: 'pakiet', uk: 'пакет', en: 'package', ru: 'пакет' },
+                    unit: {
+                      pl: translate('pl', 'siteset.defaultPackageUnit' as never),
+                      uk: translate('uk', 'siteset.defaultPackageUnit' as never),
+                      en: translate('en', 'siteset.defaultPackageUnit' as never),
+                      ru: '\u043f\u0430\u043a\u0435\u0442',
+                    },
                   },
                 ];
               })

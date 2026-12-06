@@ -5057,8 +5057,7 @@ button.pc-chip {
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
-.tv-studio-body,
-.tv-setup-body {
+.tv-studio-body {
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
@@ -5067,6 +5066,14 @@ button.pc-chip {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+.tv-setup-layout {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+.tv-setup-layout .settings-body {
+  max-width: 1180px;
 }
 .tv-layout-strip {
   background: var(--bg-surface);

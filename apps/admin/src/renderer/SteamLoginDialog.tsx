@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { PcRuntime } from '@vade/protocol';
 import type { SteamLoginReply } from '../shared/api';
 import { api, errorText } from './api';
+import { useI18n } from './i18n';
 import { Modal } from './ui';
 
 interface Props {
@@ -18,6 +19,8 @@ interface Props {
  * of each agent connection and never stored.
  */
 export function SteamLoginDialog({ pcIds, defaultUser, runtimes, onClose }: Props) {
+  const { t } = useI18n();
+  const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const [user, setUser] = useState(defaultUser);
   const [password, setPassword] = useState('');
   const [guard, setGuard] = useState('');
@@ -46,45 +49,44 @@ export function SteamLoginDialog({ pcIds, defaultUser, runtimes, onClose }: Prop
 
   return (
     <Modal
-      title="Вхід SteamCMD на ігрових ПК"
+      title={tr('pcui.steam.title')}
       icon={<KeyRound size={18} color="var(--accent)" />}
       onClose={onClose}
       footer={
         <>
           <button className="btn" onClick={onClose}>
-            Закрити
+            {t('common.close')}
           </button>
           <button className="btn primary" disabled={busy || !user.trim() || !password || targets.length === 0} onClick={() => void run()}>
             {busy ? <LoaderCircle size={15} className="spin" /> : <ShieldCheck size={15} />}
-            {Object.keys(results).length ? `Повторити для ${targets.length} ПК` : `Увійти на ${targets.length} ПК`}
+            {Object.keys(results).length ? tr('pcui.steam.retryBtn', { count: targets.length }) : tr('pcui.steam.loginBtn', { count: targets.length })}
           </button>
         </>
       }
     >
       <div className="notice" style={{ marginBottom: 14 }}>
         <ShieldCheck size={16} />
-        <span>
-          Потрібно один раз на кожному ПК. Пароль передається агенту зашифрованим і ніде не зберігається — SteamCMD запам'ятовує вхід сам.
-          Код Steam Guard діє ~30 с, тому для кількох ПК вводьте новий код і повторюйте для тих, де він знадобився.
-        </span>
+        <span>{tr('pcui.steam.notice')}</span>
       </div>
       {error && <div className="errors">{error}</div>}
       <div className="form-grid">
         <div className="field">
-          <label>Логін Steam клубу</label>
+          <label>{tr('pcui.steam.userLabel')}</label>
           <input className="input" value={user} onChange={(e) => setUser(e.target.value)} autoComplete="off" />
         </div>
         <div className="field">
-          <label>Пароль</label>
+          <label>{tr('pcui.steam.passwordLabel')}</label>
           <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" autoFocus />
         </div>
         <div className="field full">
-          <label>Код Steam Guard {needsGuard && <span className="s-error">— потрібен</span>}</label>
+          <label>
+            {tr('pcui.steam.guardLabel')} {needsGuard && <span className="s-error">{tr('pcui.steam.guardRequired')}</span>}
+          </label>
           <input
             className={`input mono ${needsGuard && !guard ? 'invalid' : ''}`}
             value={guard}
             onChange={(e) => setGuard(e.target.value.toUpperCase())}
-            placeholder="необов'язково: з застосунку Steam або пошти"
+            placeholder={tr('pcui.steam.guardPlaceholder')}
             maxLength={8}
           />
         </div>
@@ -96,7 +98,7 @@ export function SteamLoginDialog({ pcIds, defaultUser, runtimes, onClose }: Prop
             const isOnline = runtimes[id]?.link === 'online';
             return (
               <tr key={id}>
-                <td style={{ width: 70 }}>ПК №{id}</td>
+                <td style={{ width: 70 }}>{t('common.pcNum', { id })}</td>
                 <td>
                   {r ? (
                     r.ok ? (
@@ -109,11 +111,11 @@ export function SteamLoginDialog({ pcIds, defaultUser, runtimes, onClose }: Prop
                       </span>
                     )
                   ) : busy && isOnline ? (
-                    <span className="s-running">виконується…</span>
+                    <span className="s-running">{tr('pcui.steam.running')}</span>
                   ) : isOnline ? (
-                    <span className="dim">очікує</span>
+                    <span className="dim">{tr('pcui.steam.waiting')}</span>
                   ) : (
-                    <span className="dim">не в мережі — пропущено</span>
+                    <span className="dim">{tr('pcui.steam.offlineSkip')}</span>
                   )}
                 </td>
               </tr>
@@ -121,7 +123,7 @@ export function SteamLoginDialog({ pcIds, defaultUser, runtimes, onClose }: Prop
           })}
         </tbody>
       </table>
-      {offline.length > 0 && <p className="hint">Не в мережі: {offline.join(', ')}. Увімкніть їх і повторіть.</p>}
+      {offline.length > 0 && <p className="hint">{tr('pcui.steam.offlineHint', { ids: offline.join(', ') })}</p>}
     </Modal>
   );
 }

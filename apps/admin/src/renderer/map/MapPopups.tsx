@@ -36,22 +36,46 @@ import {
   formatClockDrift,
   formatGb,
   isClockDrifted,
-  LANDMARK_TITLES,
-  STEP_TITLES,
   type AppSettings,
+  type LandmarkKind,
   type MapLabel,
   type MapLandmark,
   type MapZoneBox,
   type PcRecord,
   type PcRuntime,
   type RestartLauncherApp,
+  type StepId,
 } from '@vade/protocol';
 import type { PcAction } from '../../shared/api';
-import { fmtAgo, fmtDateTime, fmtTime, occupancyText, RESULT_LABEL, scheduleLabel } from '../format';
+import { fmtAgo, fmtDateTime, fmtTime, occupancyText, scheduleLabel } from '../format';
 import { useI18n } from '../i18n';
 import { StatusBadge } from '../ui';
 import { clamp, type EditItemRef } from './mapEdit';
-import { TONE_COLOR, TONE_LABEL, type MapTone } from './mapStatus';
+import { TONE_COLOR, toneLabel, type MapTone } from './mapStatus';
+
+const STEP_TITLE_KEY: Record<StepId, string> = {
+  closeSteam: 'mapui.step.closeSteam',
+  cleanTemp: 'mapui.step.cleanTemp',
+  steamLogins: 'mapui.step.steamLogins',
+  steamCache: 'mapui.step.steamCache',
+  userdata: 'mapui.step.userdata',
+  workshop: 'mapui.step.workshop',
+  update: 'mapui.step.update',
+  extraUpdaters: 'mapui.step.extraUpdaters',
+  after: 'mapui.step.after',
+};
+
+const LANDMARK_TITLE_KEY: Record<LandmarkKind, string> = {
+  entrance: 'mapui.landmark.entrance',
+  exit: 'mapui.landmark.exit',
+  reception: 'mapui.landmark.reception',
+  wc: 'mapui.landmark.wc',
+  bar: 'mapui.landmark.bar',
+  sofa: 'mapui.landmark.sofa',
+  console: 'mapui.landmark.console',
+  server: 'mapui.landmark.server',
+  extinguisher: 'mapui.landmark.extinguisher',
+};
 
 export interface Anchor {
   left: number;
@@ -105,16 +129,16 @@ interface TooltipProps {
 }
 
 export function PcTooltip({ id, pc, rt, tone, settings, runState, latestAgentVersion }: TooltipProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   if (!pc) {
     return (
       <>
         <div className="mt-head">
           <span className="mt-num">№{id}</span>
-          <span className="mt-chip">резервний слот</span>
+          <span className="mt-chip">{tr('mapui.reserveSlot')}</span>
         </div>
-        <div className="mt-row dim">ПК з цим номером ще не додано в базу. Клікніть, щоб прив’язати або створити ПК.</div>
+        <div className="mt-row dim">{tr('mapui.unlinkedPcHint')}</div>
       </>
     );
   }
@@ -133,6 +157,15 @@ export function PcTooltip({ id, pc, rt, tone, settings, runState, latestAgentVer
   const drift = online ? clockDriftSec(st?.agentTimeMs) : null;
   const drifted = online && isClockDrifted(st?.agentTimeMs);
   const worstSsdWear = health?.ssd.reduce<number | null>((acc, d) => (d.wearPct != null && (acc == null || d.wearPct > acc) ? d.wearPct : acc), null) ?? null;
+  const lastResultText = last
+    ? last.result === 'ok'
+      ? t('history.statusOk')
+      : last.result === 'errors'
+        ? tr('mapui.resultErrors')
+        : last.result === 'cancelled'
+          ? t('queue.cancelled')
+          : tr('mapui.resultRunning')
+    : null;
 
   return (
     <>
@@ -143,10 +176,12 @@ export function PcTooltip({ id, pc, rt, tone, settings, runState, latestAgentVer
         <StatusBadge status={deriveDisplayStatus(rt)} />
       </div>
       <div className="mt-row mt-sub">
-        <span className="ellipsis">{host ?? (rt?.lastSeen ? `був онлайн ${fmtAgo(rt.lastSeen)}` : 'агент ще не підключався')}</span>
+        <span className="ellipsis">
+          {host ?? (rt?.lastSeen ? tr('mapui.wasOnlineAgo', { ago: fmtAgo(rt.lastSeen) }) : tr('mapui.agentNeverConnected'))}
+        </span>
         {version && (
-          <span className={outdated ? 'ver-old' : 'dim'} title={outdated ? `Доступна версія ${latestAgentVersion}` : undefined}>
-            агент v{version}
+          <span className={outdated ? 'ver-old' : 'dim'} title={outdated ? tr('mapui.versionAvailable', { version: latestAgentVersion }) : undefined}>
+            {tr('mapui.agentVersion', { version })}
           </span>
         )}
       </div>
@@ -155,7 +190,7 @@ export function PcTooltip({ id, pc, rt, tone, settings, runState, latestAgentVer
       </div>
       <div className="mt-row">
         <span className="mt-dot" style={{ background: TONE_COLOR[tone] }} />
-        <b>{TONE_LABEL[tone]}</b>
+        <b>{toneLabel(tone, tr)}</b>
       </div>
       {tone === 'busy' && <div className="mt-row dim">{occupancyText(rt)}</div>}
       {pc.serviceNote?.outOfService && (
@@ -178,7 +213,7 @@ export function PcTooltip({ id, pc, rt, tone, settings, runState, latestAgentVer
           {st.disks.map((d, i) => (
             <span key={d.drive}>
               {i > 0 && <span className="dim"> | </span>}
-              <span className={`disk-${diskLevel(d.freeBytes, settings.alerts)}`} title={`вільно з ${formatGb(d.totalBytes)}`}>
+              <span className={`disk-${diskLevel(d.freeBytes, settings.alerts)}`} title={tr('mapui.diskFreeOf', { total: formatGb(d.totalBytes) })}>
                 {d.drive} {formatGb(d.freeBytes)}
               </span>
             </span>
@@ -187,15 +222,19 @@ export function PcTooltip({ id, pc, rt, tone, settings, runState, latestAgentVer
       )}
       {health && (
         <div className="mt-row mt-hw">
-          <span className={hwIssues.some((i) => i.kind === 'ram') ? 'mt-err' : undefined}>RAM {health.ramTotalGb} ГБ</span>
+          <span className={hwIssues.some((i) => i.kind === 'ram') ? 'mt-err' : undefined}>{tr('mapui.hwRamGb', { gb: health.ramTotalGb })}</span>
           {health.refreshRateHz != null && (
-            <span className={hwIssues.some((i) => i.kind === 'refreshRate') ? 'mt-warn' : undefined}>· {health.refreshRateHz} Гц</span>
+            <span className={hwIssues.some((i) => i.kind === 'refreshRate') ? 'mt-warn' : undefined}>
+              · {tr('mapui.hwHz', { hz: health.refreshRateHz })}
+            </span>
           )}
           {health.gpuTempC != null && (
             <span className={hwIssues.some((i) => i.kind === 'gpuTemp') ? 'mt-warn' : undefined}>· GPU {health.gpuTempC}°C</span>
           )}
           {worstSsdWear != null && (
-            <span className={hwIssues.some((i) => i.kind === 'ssdWear' || i.kind === 'ssdHealth') ? 'mt-warn' : undefined}>· SSD знос {worstSsdWear}%</span>
+            <span className={hwIssues.some((i) => i.kind === 'ssdWear' || i.kind === 'ssdHealth') ? 'mt-warn' : undefined}>
+              · {tr('mapui.hwSsdWear', { pct: worstSsdWear })}
+            </span>
           )}
         </div>
       )}
@@ -206,27 +245,29 @@ export function PcTooltip({ id, pc, rt, tone, settings, runState, latestAgentVer
       ))}
       {job ? (
         <div className="mt-row" style={{ color: TONE_COLOR.work }}>
-          {running ? STEP_TITLES[running.id] : 'Обслуговування'}
+          {running ? tr(STEP_TITLE_KEY[running.id]) : t('log.maintenance')}
           {job.progress && ` · ${job.progress.appId} ${job.progress.pct.toFixed(0)}%`}
         </div>
       ) : st?.state === 'steam-login' ? (
         <div className="mt-row" style={{ color: TONE_COLOR.work }}>
-          Вхід SteamCMD…
+          {tr('mapui.steamLoginInProgress')}
         </div>
       ) : null}
       <div className={`mt-row ${last?.result === 'errors' ? 'mt-err' : ''}`}>
-        <span className="dim">Останнє обслуговування:</span>
-        {last ? `${last.result ? RESULT_LABEL[last.result] : 'триває'} · ${fmtDateTime(last.finishedAt ?? last.startedAt)}` : 'ще не було'}
+        <span className="dim">{tr('mapui.lastMaintenance')}</span>
+        {last
+          ? `${lastResultText} · ${fmtDateTime(last.finishedAt ?? last.startedAt, locale, t('common.todayTime'))}`
+          : tr('mapui.neverRun')}
       </div>
       <div className="mt-row">
-        <span className="dim">Наступний слот:</span>
-        {st?.nextRunAt ? fmtDateTime(st.nextRunAt) : (slot ?? 'не в нічному розкладі')}
+        <span className="dim">{tr('mapui.nextSlot')}</span>
+        {st?.nextRunAt ? fmtDateTime(st.nextRunAt, locale, t('common.todayTime')) : (slot ?? tr('mapui.notInNightSchedule'))}
       </div>
-      {st?.pendingPower && <div className="mt-row mt-warn">Дія живлення о {fmtTime(st.pendingPower.at)}</div>}
-      {st?.quickCleanAt && <div className="mt-row mt-warn">Очищення логінів о {fmtTime(st.quickCleanAt)}</div>}
-      {drifted && drift != null && <div className="mt-row mt-warn">Збитий час ({formatClockDrift(drift)})</div>}
+      {st?.pendingPower && <div className="mt-row mt-warn">{tr('mapui.pendingPowerAt', { time: fmtTime(st.pendingPower.at) })}</div>}
+      {st?.quickCleanAt && <div className="mt-row mt-warn">{tr('mapui.quickCleanAt', { time: fmtTime(st.quickCleanAt) })}</div>}
+      {drifted && drift != null && <div className="mt-row mt-warn">{tr('mapui.clockDrift', { drift: formatClockDrift(drift) })}</div>}
       {runState && <div className="mt-row" style={{ color: 'var(--accent)' }}>{runState}</div>}
-      {wolRecent && <div className="mt-row dim">WoL надіслано о {fmtTime(rt!.wolSentAt)}</div>}
+      {wolRecent && <div className="mt-row dim">{tr('mapui.wolSentAt', { time: fmtTime(rt!.wolSentAt) })}</div>}
       {(rt?.link === 'auth-failed' || rt?.link === 'incompatible') && rt.lastError && <div className="mt-row mt-err">{rt.lastError}</div>}
     </>
   );
@@ -270,14 +311,17 @@ export function PcMenu(p: MenuProps) {
     return (
       <>
         <div className="mm-head">
-          <b>Місце №{p.id}</b>
-          <span className="dim">резервний слот</span>
+          <b>{tr('mapui.seatNum', { id: p.id })}</b>
+          <span className="dim">{tr('mapui.reserveSlot')}</span>
         </div>
         <button onClick={run(() => p.onAdd(p.id))}>
-          <Plus size={15} /> <span>Створити ПК №{p.id}…</span>
+          <Plus size={15} /> <span>{tr('mapui.createPcNum', { id: p.id })}</span>
         </button>
         <button onClick={run(() => p.onBindSlot(p.id))}>
-          <Link2 size={15} /> <span>Прив’язати існуючий ПК{p.unplacedCount > 0 ? ` (${p.unplacedCount})` : ''}…</span>
+          <Link2 size={15} />{' '}
+          <span>
+            {p.unplacedCount > 0 ? tr('mapui.bindExistingPcCount', { count: p.unplacedCount }) : tr('mapui.bindExistingPc')}
+          </span>
         </button>
       </>
     );
@@ -293,15 +337,15 @@ export function PcMenu(p: MenuProps) {
       <span>{label}</span>
     </button>
   );
-  const offlineHint = online ? undefined : 'ПК не на зв’язку';
+  const offlineHint = online ? undefined : tr('mapui.pcOfflineHint');
   return (
     <>
       <div className="mm-head">
-        <b>ПК №{pc.id}</b>
+        <b>{t('common.pcNum', { id: pc.id })}</b>
         <span className="mt-dot" style={{ background: TONE_COLOR[p.tone] }} />
-        <span className="dim">{TONE_LABEL[p.tone]}</span>
+        <span className="dim">{toneLabel(p.tone, tr)}</span>
       </div>
-      {item(t('action.test'), <Play size={15} />, act('test'), { disabled: !online || busy, title: busy ? 'Уже виконується завдання' : offlineHint })}
+      {item(t('action.test'), <Play size={15} />, act('test'), { disabled: !online || busy, title: busy ? tr('mapui.taskAlreadyRunning') : offlineHint })}
       {item(t('action.cleanLogins'), <BrushCleaning size={15} />, act('clean-logins'), { disabled: !online || busy, title: offlineHint })}
       {item(t('pcs.quickDiag'), <Activity size={15} />, run(() => p.onDiag(pc.id)), { disabled: !online, title: offlineHint })}
       {item(t('pcs.liveLog'), <ScrollText size={15} />, run(() => p.onLogs(pc.id)))}
@@ -349,7 +393,7 @@ export function PcMenu(p: MenuProps) {
         </>
       )}
       <hr />
-      {item(p.selected ? 'Прибрати з вибору' : 'Додати до вибору', <ListChecks size={15} />, run(() => p.onToggleSelect(pc.id)))}
+      {item(p.selected ? tr('mapui.deselectPc') : tr('mapui.selectPc'), <ListChecks size={15} />, run(() => p.onToggleSelect(pc.id)))}
     </>
   );
 }
@@ -379,6 +423,8 @@ interface EditMenuProps {
 }
 
 export function EditContextMenu(p: EditMenuProps) {
+  const { t } = useI18n();
+  const tr = (k: string, params?: Record<string, string | number>) => t(k as never, params);
   const run = (fn: () => void) => () => {
     p.onClose();
     fn();
@@ -391,15 +437,15 @@ export function EditContextMenu(p: EditMenuProps) {
       return (
         <>
           <div className="mm-head">
-            <b>ПК №{pc.id}</b>
+            <b>{t('common.pcNum', { id: pc.id })}</b>
             <span className="dim">{pc.zone}</span>
           </div>
           <button onClick={run(() => p.onEditPc(pc))}>
-            <Pencil size={15} /> <span>Редагувати ПК…</span>
+            <Pencil size={15} /> <span>{tr('mapui.editPcDots')}</span>
           </button>
           <hr />
-          <button className="danger" onClick={run(() => p.onRemovePcFromMap(id))} title="ПК залишиться у pcs.json, знімуться лише координати">
-            <Unlink size={15} /> <span>Прибрати ПК з карти</span>
+          <button className="danger" onClick={run(() => p.onRemovePcFromMap(id))} title={tr('mapui.removePcTooltip')}>
+            <Unlink size={15} /> <span>{tr('mapui.removePcFromMap')}</span>
           </button>
         </>
       );
@@ -407,18 +453,21 @@ export function EditContextMenu(p: EditMenuProps) {
     return (
       <>
         <div className="mm-head">
-          <b>Слот №{id}</b>
-          <span className="dim">резерв</span>
+          <b>{tr('mapui.slotNum', { id })}</b>
+          <span className="dim">{tr('mapui.reserveBadge')}</span>
         </div>
         <button onClick={run(() => p.onCreatePcOnSlot(id))}>
-          <Plus size={15} /> <span>Створити новий ПК №{id}…</span>
+          <Plus size={15} /> <span>{tr('mapui.createNewPcNum', { id })}</span>
         </button>
         <button onClick={run(() => p.onBindSlot(id))}>
-          <Link2 size={15} /> <span>Прив’язати існуючий ПК{p.unplacedCount > 0 ? ` (${p.unplacedCount})` : ''}…</span>
+          <Link2 size={15} />{' '}
+          <span>
+            {p.unplacedCount > 0 ? tr('mapui.bindExistingPcCount', { count: p.unplacedCount }) : tr('mapui.bindExistingPc')}
+          </span>
         </button>
         <hr />
         <button className="danger" onClick={run(() => p.onRemovePcFromMap(id))}>
-          <Trash2 size={15} /> <span>Видалити слот</span>
+          <Trash2 size={15} /> <span>{tr('mapui.deleteSlot')}</span>
         </button>
       </>
     );
@@ -429,15 +478,15 @@ export function EditContextMenu(p: EditMenuProps) {
     return (
       <>
         <div className="mm-head">
-          <b>{LANDMARK_TITLES[lm.kind]}</b>
+          <b>{tr(LANDMARK_TITLE_KEY[lm.kind])}</b>
           <span className="dim">{lm.rot}°</span>
         </div>
         <button onClick={run(() => p.onRotateLandmark(lm.id))}>
-          <RotateCw size={15} /> <span>Повернути на 90° (R)</span>
+          <RotateCw size={15} /> <span>{tr('mapui.rotate90')}</span>
         </button>
         <hr />
         <button className="danger" onClick={run(() => p.onRemoveLandmark(lm.id))}>
-          <Trash2 size={15} /> <span>Видалити орієнтир</span>
+          <Trash2 size={15} /> <span>{tr('mapui.deleteLandmark')}</span>
         </button>
       </>
     );
@@ -448,15 +497,15 @@ export function EditContextMenu(p: EditMenuProps) {
     return (
       <>
         <div className="mm-head">
-          <b>Підпис</b>
+          <b>{tr('mapui.labelTitle')}</b>
           <span className="dim">{lbl.text}</span>
         </div>
         <button onClick={run(() => p.onEditLabel(lbl))}>
-          <Pencil size={15} /> <span>Редагувати підпис…</span>
+          <Pencil size={15} /> <span>{tr('mapui.editLabel')}</span>
         </button>
         <hr />
         <button className="danger" onClick={run(() => p.onRemoveLabel(lbl.id))}>
-          <Trash2 size={15} /> <span>Видалити підпис</span>
+          <Trash2 size={15} /> <span>{tr('mapui.deleteLabel')}</span>
         </button>
       </>
     );
@@ -468,17 +517,17 @@ export function EditContextMenu(p: EditMenuProps) {
       <>
         <div className="mm-head">
           <span className="mt-dot" style={{ background: z.color }} />
-          <b>Зона «{z.name}»</b>
+          <b>{tr('mapui.zoneQuoted', { name: z.name })}</b>
           <span className="dim">
             {z.w}×{z.h}
           </span>
         </div>
         <button onClick={run(() => p.onEditZone(z))}>
-          <Pencil size={15} /> <span>Налаштувати зону…</span>
+          <Pencil size={15} /> <span>{tr('mapui.editZone')}</span>
         </button>
         <hr />
         <button className="danger" onClick={run(() => p.onRemoveZone(z.id))}>
-          <Trash2 size={15} /> <span>Видалити рамку зони</span>
+          <Trash2 size={15} /> <span>{tr('mapui.deleteZone')}</span>
         </button>
       </>
     );

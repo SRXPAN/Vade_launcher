@@ -1,22 +1,30 @@
 import { Clock, LogOut, StickyNote, TimerOff, User, Wrench } from 'lucide-react';
 import { memo } from 'react';
 import {
-  AFTER_ACTION_TITLES,
   clockDriftSec,
   compareVersions,
   deriveDisplayStatus,
   diskLevel,
   evaluateHealth,
-  formatClockDrift,
   formatGb,
   isClockDrifted,
   isReservationWindowActive,
-  STEP_TITLES,
   type AlertSettings,
   type PcRecord,
   type PcRuntime,
 } from '@vade/protocol';
-import { fmtAgo, fmtBytes, fmtDateTime, fmtTime, occupancyOf, occupancyText, RESULT_LABEL } from './format';
+import {
+  afterActionTitle,
+  fmtAgo,
+  fmtBytes,
+  fmtClockDrift,
+  fmtDateTime,
+  fmtTime,
+  occupancyOf,
+  occupancyText,
+  resultLabel,
+  stepTitle,
+} from './format';
 import { useI18n } from './i18n';
 import type { Anchor } from './map/MapPopups';
 import { CheckBox, StatusBadge } from './ui';
@@ -30,14 +38,12 @@ interface Props {
   alerts: AlertSettings;
   /** Version of the agent shipped with this admin app (older agents are highlighted) */
   latestAgentVersion: string | null;
-  /** "Черга: у черзі" / "Оновлення агента: …" while a queue or rollout includes this PC */
+  /** Queue or agent rollout status line while active */
   runState: string | null;
   onToggle: (id: number) => void;
   onOpenMenu: (pc: PcRecord, anchor: Anchor) => void;
   onLogs: (id: number) => void;
 }
-
-const POWER_LABEL = { ...AFTER_ACTION_TITLES, restart: 'Перезавантаження' } as const;
 
 function PcCardImpl({
   pc,
@@ -52,7 +58,7 @@ function PcCardImpl({
   onOpenMenu,
   onLogs,
 }: Props) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const status = deriveDisplayStatus(rt);
   const occ = occupancyOf(rt);
@@ -63,7 +69,10 @@ function PcCardImpl({
   const progress = job?.progress;
   const last = st?.lastJob ?? rt?.status?.lastJob ?? null;
   const wolRecent = rt?.wolSentAt && Date.now() - new Date(rt.wolSentAt).getTime() < 5 * 60_000;
-  const subtitle = pc.name || rt?.info?.hostname || (rt?.lastSeen ? `був онлайн ${fmtAgo(rt.lastSeen)}` : 'агент ще не підключався');
+  const subtitle =
+    pc.name ||
+    rt?.info?.hostname ||
+    (rt?.lastSeen ? tr('pcui.pcCard.wasOnline', { ago: fmtAgo(rt.lastSeen, tr, locale, t('common.todayTime')) }) : tr('pcui.pcCard.neverConnected'));
   const version = rt?.info?.version;
   const outdated = !!version && !!latestAgentVersion && compareVersions(version, latestAgentVersion) < 0;
   const health = online ? st?.health : null;
@@ -75,12 +84,18 @@ function PcCardImpl({
   const hasNoteText = Boolean(pc.serviceNote?.text?.trim());
   const outOfService = Boolean(pc.serviceNote?.outOfService);
   const reservationActive = isReservationWindowActive(pc.reservation);
-  const reservedFromLabel = reservationActive && pc.reservation ? fmtTime(pc.reservation.from) : '';
+  const reservedFromLabel = reservationActive && pc.reservation ? fmtTime(pc.reservation.from, locale) : '';
+
+  const pendingPowerLabel = st?.pendingPower
+    ? st.pendingPower.action === 'restart'
+      ? tr('pcui.pcCard.powerRestart')
+      : afterActionTitle(st.pendingPower.action, tr)
+    : '';
 
   return (
     <div
       className={`card status-${status} occ-${occ ?? 'none'}${selected ? ' selected' : ''}${menuOpen ? ' menu-open' : ''}${outOfService ? ' out-of-service' : ''}`}
-        onClick={(e) => {
+      onClick={(e) => {
         if (e.ctrlKey || e.metaKey) {
           onToggle(pc.id);
           return;
@@ -115,7 +130,7 @@ function PcCardImpl({
         <div className="card-sub" title={subtitle}>
           {subtitle}
           {version && online ? (
-            <span className={outdated ? 'ver-old' : 'dim'} title={outdated ? `Доступна версія агента ${latestAgentVersion}` : undefined}>
+            <span className={outdated ? 'ver-old' : 'dim'} title={outdated ? tr('pcui.pcCard.agentUpdateAvail', { version: latestAgentVersion ?? '' }) : undefined}>
               {' '}
               · v{version}
             </span>
@@ -123,7 +138,7 @@ function PcCardImpl({
           {st?.dryRun ? <span className="dim"> · dry-run</span> : null}
         </div>
         {occ && (
-          <span className={`occ occ-${occ}`} title={occupancyText(rt)}>
+          <span className={`occ occ-${occ}`} title={occupancyText(rt, tr)}>
             {occ === 'occupied' && <User size={11} strokeWidth={3} />}
             {t(`occ.${occ}`)}
           </span>
@@ -169,7 +184,7 @@ function PcCardImpl({
             <span
               key={d.drive}
               className={`disk ${diskLevel(d.freeBytes, alerts)}`}
-              title={`${d.drive} вільно ${formatGb(d.freeBytes)} з ${formatGb(d.totalBytes)}`}
+              title={tr('pcui.pcCard.diskFreeTitle', { drive: d.drive, free: formatGb(d.freeBytes), total: formatGb(d.totalBytes) })}
             >
               {d.drive} {formatGb(d.freeBytes)}
             </span>
@@ -178,21 +193,21 @@ function PcCardImpl({
       )}
       {online && health && (
         <div className="hw-chips">
-          <span className={`hw-chip ${hwIssues.find((i) => i.kind === 'ram')?.level ?? ''}`} title="Оперативна пам'ять">
-            {health.ramTotalGb} ГБ
+          <span className={`hw-chip ${hwIssues.find((i) => i.kind === 'ram')?.level ?? ''}`} title={tr('pcui.pcCard.ramTitle')}>
+            {tr('pcui.pcCard.ramValue', { gb: health.ramTotalGb })}
           </span>
           {health.refreshRateHz != null && (
-            <span className={`hw-chip ${hwIssues.find((i) => i.kind === 'refreshRate')?.level ?? ''}`} title="Частота оновлення монітора">
-              {health.refreshRateHz} Гц
+            <span className={`hw-chip ${hwIssues.find((i) => i.kind === 'refreshRate')?.level ?? ''}`} title={tr('pcui.pcCard.hzTitle')}>
+              {tr('pcui.pcCard.hzValue', { hz: health.refreshRateHz })}
             </span>
           )}
           {health.gpuTempC != null && (
-            <span className={`hw-chip ${hwIssues.find((i) => i.kind === 'gpuTemp')?.level ?? ''}`} title="Температура GPU">
+            <span className={`hw-chip ${hwIssues.find((i) => i.kind === 'gpuTemp')?.level ?? ''}`} title={tr('pcui.pcCard.gpuTempTitle')}>
               GPU {health.gpuTempC}°C
             </span>
           )}
           {worstSsdWear != null && (
-            <span className={`hw-chip ${hwIssues.find((i) => i.kind === 'ssdWear' || i.kind === 'ssdHealth')?.level ?? ''}`} title="Максимальний знос SSD">
+            <span className={`hw-chip ${hwIssues.find((i) => i.kind === 'ssdWear' || i.kind === 'ssdHealth')?.level ?? ''}`} title={tr('pcui.pcCard.ssdWearTitle')}>
               SSD {worstSsdWear}%
             </span>
           )}
@@ -202,7 +217,7 @@ function PcCardImpl({
         {job ? (
           <>
             <div className="row">
-              {running ? STEP_TITLES[running.id] : 'Обслуговування'}
+              {running ? stepTitle(running.id, tr) : t('log.maintenance')}
               {progress && (
                 <span className="dim">
                   · {progress.appId} {progress.pct.toFixed(0)}%
@@ -219,29 +234,32 @@ function PcCardImpl({
             )}
           </>
         ) : st?.state === 'steam-login' ? (
-          <div className="row">Вхід SteamCMD…</div>
+          <div className="row">{tr('pcui.pcCard.steamLoginProgress')}</div>
         ) : (
           <>
             {st?.pendingPower && (
               <div className="row warn">
-                <TimerOff size={13} /> {POWER_LABEL[st.pendingPower.action]} о {fmtTime(st.pendingPower.at)}
+                <TimerOff size={13} /> {tr('pcui.pcCard.pendingPower', { action: pendingPowerLabel, time: fmtTime(st.pendingPower.at, locale) })}
               </div>
             )}
             {st?.quickCleanAt && (
               <div className="row warn">
-                <LogOut size={13} /> Очищення логінів о {new Date(st.quickCleanAt).toLocaleTimeString('uk-UA')}
+                <LogOut size={13} /> {tr('pcui.pcCard.quickCleanAt', { time: new Date(st.quickCleanAt).toLocaleTimeString(locale) })}
               </div>
             )}
             {last && (
               <div className={`row ${last.result === 'errors' ? 'err' : ''}`}>
-                Останнє: {last.result ? RESULT_LABEL[last.result] : '—'} · {fmtDateTime(last.finishedAt ?? last.startedAt)}
+                {tr('pcui.pcCard.lastJob', {
+                  result: last.result ? resultLabel(last.result, tr) : '—',
+                  time: fmtDateTime(last.finishedAt ?? last.startedAt, locale, t('common.todayTime')),
+                })}
               </div>
             )}
-            <div className="row dim">{runTime ? `Розклад: ${runTime}` : 'Не в нічному розкладі'}</div>
-            {!online && wolRecent && <div className="row dim">WoL надіслано о {fmtTime(rt!.wolSentAt)}</div>}
+            <div className="row dim">{runTime ? tr('pcui.pcCard.scheduleAt', { time: runTime }) : tr('pcui.pcCard.notInSchedule')}</div>
+            {!online && wolRecent && <div className="row dim">{tr('pcui.pcCard.wolSentAt', { time: fmtTime(rt!.wolSentAt, locale) })}</div>}
             {drifted && drift != null && (
               <div className="row warn">
-                <Clock size={13} /> Збитий час ({formatClockDrift(drift)})
+                <Clock size={13} /> {tr('pcui.pcCard.clockDrift', { drift: fmtClockDrift(drift, tr) })}
               </div>
             )}
             {(rt?.link === 'auth-failed' || rt?.link === 'incompatible') && rt.lastError && <div className="row err">{rt.lastError}</div>}

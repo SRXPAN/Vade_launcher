@@ -26,7 +26,7 @@ import type { AppLanguage, AppSettings, HealthThresholds, PcRecord, ThemeMode, U
 import type { AppInfo, AppUpdateState, BackupStatus } from '../shared/api';
 import { api, errorText } from './api';
 import { fmtDateTime } from './format';
-import { LANGUAGE_LABELS, useI18n } from './i18n';
+import { LANGUAGE_LABELS, useI18n, type I18nKey } from './i18n';
 import { useRole } from './role';
 import { SaveBar } from './SaveBar';
 import {
@@ -70,6 +70,33 @@ function getSystemDark(): boolean {
 
 function resolveThemeMode(mode: ThemeMode): 'dark' | 'light' {
   return mode === 'system' ? (getSystemDark() ? 'dark' : 'light') : mode;
+}
+
+function formatUpdateMessage(
+  appUpd: AppUpdateState | null,
+  currentVersion: string | undefined,
+  t: (k: I18nKey, p?: Record<string, string | number>) => string,
+  tr: (k: string, p?: Record<string, string | number>) => string,
+): string {
+  if (!appUpd || appUpd.phase === 'idle') {
+    return t('settings.currentVersion', { version: currentVersion ?? '—' });
+  }
+  switch (appUpd.phase) {
+    case 'checking':
+      return tr('siteset.updChecking');
+    case 'available':
+      return tr('siteset.updAvailable', { version: appUpd.availableVersion ?? '' });
+    case 'downloading': {
+      const base = tr('siteset.updDownloading', { version: appUpd.availableVersion ?? '' });
+      return appUpd.percent != null ? `${base} (${appUpd.percent}%)` : base;
+    }
+    case 'downloaded':
+      return tr('siteset.updDownloaded', { version: appUpd.availableVersion ?? '' });
+    case 'not-available':
+      return tr('siteset.updNotAvailable');
+    case 'error':
+      return tr('siteset.updError');
+  }
 }
 
 export function SettingsView({ settings, onSaved, onRestored, info }: Props) {
@@ -281,7 +308,7 @@ export function SettingsView({ settings, onSaved, onRestored, info }: Props) {
       void (async () => {
         try {
           onSaved(await api.regenerateClubKey());
-          toast('warn', 'Новий ключ створено. Перевстановіть агент на всіх ПК (експортуйте пакет ще раз).');
+          toast('warn', tr('siteset.clubKeyRegeneratedToast'));
         } catch (e) {
           toast('error', errorText(e));
         }
@@ -741,8 +768,7 @@ export function SettingsView({ settings, onSaved, onRestored, info }: Props) {
                 <div className="opt-text">
                   <div className="opt-title">{t('settings.updatesLabel')}</div>
                   <div className="opt-desc">
-                    {appUpd?.message || t('settings.currentVersion', { version: info?.version ?? '—' })}
-                    {appUpd?.phase === 'downloading' && appUpd.percent != null ? ` (${appUpd.percent}%)` : ''}
+                    {formatUpdateMessage(appUpd, info?.version, t, tr)}
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: 6 }}>
@@ -782,35 +808,35 @@ export function SettingsView({ settings, onSaved, onRestored, info }: Props) {
               <h2>
                 <Network size={17} /> {t('settings.network')}
               </h2>
-              <div className="hint">Локальна мережа, без хмари. IP цього ПК: {info?.localIps.join(', ') || '—'}</div>
+              <div className="hint">{tr('siteset.networkHint', { ips: info?.localIps.join(', ') || '—' })}</div>
               <div className="form-grid">
                 <div className="field">
-                  <label>Підмережа (для сканування)</label>
+                  <label>{tr('siteset.subnetLabel')}</label>
                   <input className="input mono" value={n.subnet} onChange={(e) => update((d) => void (d.network.subnet = e.target.value))} />
                 </div>
                 <div className="field">
-                  <label>Broadcast для Wake-on-LAN</label>
+                  <label>{tr('siteset.broadcastLabel')}</label>
                   <input className="input mono" value={n.broadcast} onChange={(e) => update((d) => void (d.network.broadcast = e.target.value))} />
                 </div>
                 <div className="field">
-                  <label>Порт агента (TCP)</label>
+                  <label>{tr('siteset.agentPortLabel')}</label>
                   <input className="input" type="number" value={n.agentPort} onChange={(e) => update((d) => void (d.network.agentPort = Number(e.target.value)))} />
                 </div>
                 <div className="field">
-                  <label>Порт Wake-on-LAN (UDP)</label>
+                  <label>{tr('siteset.wolPortLabel')}</label>
                   <input className="input" type="number" value={n.wolPort} onChange={(e) => update((d) => void (d.network.wolPort = Number(e.target.value)))} />
                 </div>
               </div>
               <div style={{ marginTop: 10 }}>
                 <Option
-                  title="Автопідхоплення зміни IP по MAC (UDP-маяк)"
-                  desc="Якщо роутер видасть ігровому ПК новий IP по DHCP, агент повідомить свій MAC по UDP, а адмінка автоматично оновить IP у pcs.json і перепідключиться."
+                  title={tr('siteset.discoveryTitle')}
+                  desc={tr('siteset.discoveryDesc')}
                   on={n.discoveryEnabled}
                   onChange={(v) => update((d) => void (d.network.discoveryEnabled = v))}
                 >
                   <div className="inline-fields">
                     <div className="field">
-                      <label>Порт маяка (UDP)</label>
+                      <label>{tr('siteset.discoveryPortLabel')}</label>
                       <input
                         className="input"
                         type="number"
@@ -829,11 +855,11 @@ export function SettingsView({ settings, onSaved, onRestored, info }: Props) {
               <h2>
                 <Package size={17} /> {t('settings.agentSection')}
               </h2>
-              <div className="hint">Легкий Windows-сервіс (SYSTEM), що виконує обслуговування, оновлення і команди живлення.</div>
+              <div className="hint">{tr('siteset.agentHint')}</div>
               <ol className="muted" style={{ margin: '4px 0 12px', paddingLeft: 20, lineHeight: 1.7 }}>
-                <li>Збережіть ZIP-флешку або експортуйте папку з ключем клубу та IP адміна.</li>
-                <li>На ігровому ПК запустіть install.cmd (права адміністратора) — без ручного вводу налаштувань.</li>
-                <li>ПК стане Online → виконайте «Вхід SteamCMD» для нього.</li>
+                <li>{tr('siteset.agentStep1')}</li>
+                <li>{tr('siteset.agentStep2')}</li>
+                <li>{tr('siteset.agentStep3')}</li>
               </ol>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button className="btn primary" disabled={exportingZip || !info?.agentPackageAvailable} onClick={() => void exportUsbZip()}>
@@ -843,10 +869,9 @@ export function SettingsView({ settings, onSaved, onRestored, info }: Props) {
                   <Package size={15} /> {t('settings.exportDir')}
                 </button>
               </div>
-              {info && !info.agentPackageAvailable && <div className="hint" style={{ marginTop: 8 }}>Пакет агента не зібрано. Виконайте: npm run build:agent</div>}
+              {info && !info.agentPackageAvailable && <div className="hint" style={{ marginTop: 8 }}>{tr('siteset.agentNotBuilt')}</div>}
               <div className="hint" style={{ marginTop: 10 }}>
-                Інсталятор налаштовує живлення (гібернація, таймери пробудження, без пароля після сну — для SENET), брандмауер, Wake-on-LAN на мережевій
-                карті та виключення Windows Defender.
+                {tr('siteset.agentInstallerHint')}
               </div>
             </section>
           </>
@@ -863,17 +888,17 @@ export function SettingsView({ settings, onSaved, onRestored, info }: Props) {
               <h2>
                 <HardDrive size={17} /> {t('settings.disks')}
               </h2>
-              <div className="hint">Агенти раз на хвилину надсилають вільне місце всіх локальних дисків; картка ПК підсвічує диск за порогами.</div>
+              <div className="hint">{tr('siteset.disksHint')}</div>
               <div className="form-grid">
                 <div className="field">
                   <label>
-                    <span style={{ color: 'var(--warn)' }}>Жовтий</span>, якщо менше ніж, ГБ
+                    <span style={{ color: 'var(--warn)' }}>{tr('siteset.diskWarnColor')}</span>{tr('siteset.diskThresholdSuffix')}
                   </label>
                   <input className="input" type="number" min={1} value={draft.alerts.diskWarnGb} onChange={(e) => update((d) => void (d.alerts.diskWarnGb = Number(e.target.value)))} />
                 </div>
                 <div className="field">
                   <label>
-                    <span style={{ color: 'var(--err)' }}>Червоний</span>, якщо менше ніж, ГБ
+                    <span style={{ color: 'var(--err)' }}>{tr('siteset.diskCritColor')}</span>{tr('siteset.diskThresholdSuffix')}
                   </label>
                   <input className="input" type="number" min={1} value={draft.alerts.diskCritGb} onChange={(e) => update((d) => void (d.alerts.diskCritGb = Number(e.target.value)))} />
                 </div>
@@ -885,15 +910,15 @@ export function SettingsView({ settings, onSaved, onRestored, info }: Props) {
                 <Cpu size={17} /> {t('settings.hardware')}
               </h2>
               <div className="hint">
-                Контроль RAM, герцовки монітора, температури GPU та зносу SSD. Значення 0 вимикає перевірку порогу.
+                {tr('siteset.hardwareHint')}
               </div>
               <div className="form-grid">
                 <div className="field">
-                  <label>Мін. RAM, ГБ</label>
+                  <label>{tr('siteset.minRamLabel')}</label>
                   <input className="input" type="number" min={0} max={1024} value={draft.alerts.minRamGb} onChange={(e) => update((d) => void (d.alerts.minRamGb = Number(e.target.value)))} />
                 </div>
                 <div className="field">
-                  <label>Мін. герцовка монітора, Гц</label>
+                  <label>{tr('siteset.minHzLabel')}</label>
                   <input
                     className="input"
                     type="number"
@@ -904,17 +929,17 @@ export function SettingsView({ settings, onSaved, onRestored, info }: Props) {
                   />
                 </div>
                 <div className="field">
-                  <label>Макс. температура GPU, °C</label>
+                  <label>{tr('siteset.maxGpuTempLabel')}</label>
                   <input className="input" type="number" min={0} max={120} value={draft.alerts.maxGpuTempC} onChange={(e) => update((d) => void (d.alerts.maxGpuTempC = Number(e.target.value)))} />
                 </div>
                 <div className="field">
-                  <label>Макс. знос SSD, %</label>
+                  <label>{tr('siteset.maxSsdWearLabel')}</label>
                   <input className="input" type="number" min={0} max={100} value={draft.alerts.maxSsdWearPct} onChange={(e) => update((d) => void (d.alerts.maxSsdWearPct = Number(e.target.value)))} />
                 </div>
               </div>
               <div style={{ marginTop: 12 }}>
                 <div className="label" style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 6 }}>
-                  Окремі пороги по зонах (наприклад Stream / VIP)
+                  {tr('siteset.zoneThresholdsTitle')}
                 </div>
                 {Object.entries(draft.alerts.zoneThresholds ?? {}).map(([zoneName, ov]) => {
                   const setZoneField = (k: keyof HealthThresholds, val: string) =>
@@ -943,11 +968,11 @@ export function SettingsView({ settings, onSaved, onRestored, info }: Props) {
                       </div>
                       <div className="inline-fields">
                         <div className="field" style={{ width: 105 }}>
-                          <label>RAM ≥ ГБ</label>
+                          <label>{tr('siteset.zoneRamLabel')}</label>
                           <input className="input" type="number" placeholder={String(draft.alerts.minRamGb)} value={ov.minRamGb ?? ''} onChange={(e) => setZoneField('minRamGb', e.target.value)} />
                         </div>
                         <div className="field" style={{ width: 105 }}>
-                          <label>Гц ≥</label>
+                          <label>{tr('siteset.zoneHzLabel')}</label>
                           <input className="input" type="number" placeholder={String(draft.alerts.minRefreshRateHz)} value={ov.minRefreshRateHz ?? ''} onChange={(e) => setZoneField('minRefreshRateHz', e.target.value)} />
                         </div>
                         <div className="field" style={{ width: 105 }}>
@@ -975,7 +1000,7 @@ export function SettingsView({ settings, onSaved, onRestored, info }: Props) {
                           })
                         }
                       >
-                        + Поріг для {z}
+                        {tr('siteset.addZoneThreshold', { zone: z })}
                       </button>
                     ),
                   )}
@@ -1079,7 +1104,7 @@ export function SettingsView({ settings, onSaved, onRestored, info }: Props) {
                 <KeyRound size={17} /> {t('settings.clubKey')}
               </h2>
               <div className="hint">
-                Спільний секрет адмінки та агентів. Сам ключ мережею не передається (HMAC challenge-response), ним же шифрується пароль Steam.
+                {tr('siteset.clubKeyHint')}
               </div>
               <div className="key-row">
                 <input
@@ -1089,26 +1114,26 @@ export function SettingsView({ settings, onSaved, onRestored, info }: Props) {
                   onChange={(e) => update((d) => void (d.security.clubKey = e.target.value))}
                   spellCheck={false}
                 />
-                <button className="icon-btn" style={{ width: 32, height: 32 }} title={showKey ? 'Сховати' : 'Показати'} onClick={() => setShowKey((v) => !v)}>
+                <button className="icon-btn" style={{ width: 32, height: 32 }} title={showKey ? tr('siteset.hide') : tr('siteset.show')} onClick={() => setShowKey((v) => !v)}>
                   {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
                 </button>
                 <button
                   className="icon-btn"
                   style={{ width: 32, height: 32 }}
-                  title="Копіювати"
-                  onClick={() => void navigator.clipboard.writeText(draft.security.clubKey).then(() => toast('ok', 'Ключ скопійовано'))}
+                  title={tr('siteset.copy')}
+                  onClick={() => void navigator.clipboard.writeText(draft.security.clubKey).then(() => toast('ok', tr('siteset.clubKeyCopied')))}
                 >
                   <Copy size={15} />
                 </button>
               </div>
               <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
                 <button className="btn danger small" onClick={() => setConfirmRegen(true)}>
-                  <RefreshCw size={14} /> Згенерувати новий
+                  <RefreshCw size={14} /> {tr('siteset.regenKeyBtn')}
                 </button>
               </div>
               <div className="notice warn" style={{ marginTop: 12 }}>
                 <TriangleAlert size={16} />
-                <span>Після зміни ключа агенти перестануть приймати команди, доки ви не перевстановите їх з новим пакетом.</span>
+                <span>{tr('siteset.clubKeyRegenWarn')}</span>
               </div>
             </section>
           </>
@@ -1195,9 +1220,9 @@ export function SettingsView({ settings, onSaved, onRestored, info }: Props) {
       <SaveBar dirty={dirty} saving={saving} onSave={save} onReset={reset} />
       {confirmRegen && (
         <ConfirmDialog
-          title="Згенерувати новий ключ клубу?"
-          text="Усі встановлені агенти перестануть приймати команди, доки ви не перевстановите їх з новим пакетом."
-          confirmLabel="Згенерувати"
+          title={tr('siteset.regenConfirmTitle')}
+          text={tr('siteset.regenConfirmText')}
+          confirmLabel={tr('siteset.regenConfirmBtn')}
           danger
           onConfirm={regen}
           onClose={() => setConfirmRegen(false)}

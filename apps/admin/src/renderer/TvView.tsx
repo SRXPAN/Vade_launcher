@@ -109,6 +109,17 @@ interface Props {
 
 type TvMode = 'studio' | 'setup';
 type InspectorTab = 'slides' | 'qr' | 'visuals' | 'schedule';
+type SetupTab = 'lan' | 'site' | 'displays' | 'scenes';
+
+const SETUP_GUIDE_KEYS: Record<
+  SetupTab,
+  'tv.setup.guide.lan' | 'tv.setup.guide.site' | 'tv.setup.guide.displays' | 'tv.setup.guide.scenes'
+> = {
+  lan: 'tv.setup.guide.lan',
+  site: 'tv.setup.guide.site',
+  displays: 'tv.setup.guide.displays',
+  scenes: 'tv.setup.guide.scenes',
+};
 
 const DISPLAY_METHOD_KEY: Partial<Record<DisplayPowerMethod, string>> = {
   cec: 'tv.displayMethodCec',
@@ -461,6 +472,7 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
 
   const [mode, setMode] = useState<TvMode>('studio');
   const [inspector, setInspector] = useState<InspectorTab>('slides');
+  const [setupTab, setSetupTab] = useState<SetupTab>('lan');
   const [addScreenOpen, setAddScreenOpen] = useState(false);
 
   const [saved, setSaved] = useState<TvDisplayConfig | null>(null);
@@ -887,7 +899,12 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
       const othersUsing = d.screens.filter((s) => s.id !== previewScreenId && (s.sceneId || d.scenes[0].id) === curScene.id).length;
 
       if (othersUsing === 0) {
+        const wasAutoName =
+          !curScene.name.trim() ||
+          curScene.name === 'Map + Promo' ||
+          TV_SCENE_TYPES.some((k) => curScene.name === tr(STUDIO_SCENE_TYPE_KEY[k]));
         curScene.type = nextType;
+        if (wasAutoName) curScene.name = tr(STUDIO_SCENE_TYPE_KEY[nextType]);
         if (nextType === 'night' && !curScene.options?.slideTag) {
           curScene.options = { ...(curScene.options ?? {}), dimOpacity: curScene.options?.dimOpacity ?? 0.58, slideTag: 'night' };
         }
@@ -1265,6 +1282,14 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
     activePreviewScene.type === 'map_promo' || activePreviewScene.type === 'promo_full' || activePreviewScene.type === 'night';
   const layoutSupportsQr = activePreviewScene.type === 'map_promo';
 
+  const setupTabs: Array<{ id: SetupTab; label: string; icon: ReactNode; dotOn?: boolean; badge?: string }> = [
+    { id: 'lan', label: tr('tv.setup.lan'), icon: <Tv size={15} />, dotOn: serverRunning },
+    { id: 'site', label: tr('tv.setup.site'), icon: <Globe size={15} />, dotOn: Boolean(tvEndpointUrl) },
+    { id: 'displays', label: tr('tv.setup.displays'), icon: <Monitor size={15} />, badge: `${onlineScreensCount}/${displayedScreens.length}` },
+    { id: 'scenes', label: tr('tv.setup.scenes'), icon: <Layers size={15} />, badge: `${draftScenes.length}` },
+  ];
+  const activeSetupTab = setupTabs.find((x) => x.id === setupTab)!;
+
   return (
     <div className="tv-studio">
       {/* Hidden file inputs */}
@@ -1454,15 +1479,59 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
         </div>
       )}
 
-      {/* Setup view: Server, Website Sync, All Screens & Display PCs, Advanced Scenes */}
+      {/* Setup view: canonical Discord 4-tab split-view */}
       {mode === 'setup' && (
-        <div className="tv-setup-body">
-          {onSettingsSaved && (
-            <GuideCard guideKey="tv.setup" defaultText={tr('tv.guide.setup')} settings={settings} onSaved={onSettingsSaved} />
-          )}
+        <div className="settings-layout tv-setup-layout">
+          <aside className="settings-nav">
+            <div className="settings-nav-head">{tr('tv.modeSetup')}</div>
+            <div className="schedule-nav-sub">{tr('tv.subtitle')}</div>
+            {setupTabs.map((stItem) => (
+              <button
+                key={stItem.id}
+                type="button"
+                className={`settings-nav-item ${setupTab === stItem.id ? 'active' : ''}`}
+                onClick={() => setSetupTab(stItem.id)}
+              >
+                {stItem.icon}
+                <span>{stItem.label}</span>
+                {stItem.dotOn !== undefined && <span className={`settings-nav-dot ${stItem.dotOn ? 'on' : 'off'}`} />}
+                {stItem.badge !== undefined && <span className="settings-nav-badge">{stItem.badge}</span>}
+              </button>
+            ))}
+          </aside>
 
-      {/* Top 2-column panel */}
-      <div className="cols">
+          <div className="settings-body">
+            <div className="settings-cat-head">
+              <div>
+                <h1>{activeSetupTab.label}</h1>
+                <p className="settings-cat-sub">{tr('tv.subtitle')}</p>
+              </div>
+              {activeSetupTab.badge ? (
+                <span className="schedule-status-pill on">{activeSetupTab.badge}</span>
+              ) : (
+                <span className={`schedule-status-pill ${activeSetupTab.dotOn ? 'on' : 'off'}`}>
+                  {activeSetupTab.id === 'lan'
+                    ? serverRunning
+                      ? tr('tv.serverOnline')
+                      : tr('tv.serverOffline')
+                    : tvEndpointUrl
+                      ? tr('tv.publishBtn')
+                      : tr('tv.serverOffline')}
+                </span>
+              )}
+            </div>
+
+            {onSettingsSaved && (
+              <GuideCard
+                guideKey={`tv.setup.${setupTab}`}
+                defaultText={tr(SETUP_GUIDE_KEYS[setupTab])}
+                settings={settings}
+                onSaved={onSettingsSaved}
+              />
+            )}
+
+      {/* LAN TV Server */}
+      {setupTab === 'lan' && (
         <section className="section">
           <h2>
             <Tv size={17} /> {tr('tv.serverTitle')}
@@ -1611,7 +1680,9 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
             )}
           </div>
         </section>
+      )}
 
+      {setupTab === 'site' && (
         <section className="section">
           <h2>
             <Globe size={17} /> {tr('tv.displayTitle')}
@@ -1751,9 +1822,10 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
             onCheck={() => void checkRemote()}
           />
         </section>
-      </div>
+      )}
 
       {/* Registered TV Screens table (LAN SSE + remote site heartbeats + saved screen names) */}
+      {setupTab === 'displays' && (
       <section className="section">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 4 }}>
           <h2 style={{ margin: 0 }}>
@@ -2162,8 +2234,10 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
           )}
         </div>
       </section>
+      )}
 
       {/* TV Scenes Editor (all scenes in setup view) */}
+      {setupTab === 'scenes' && (
       <TvScenesEditor
         scenes={draftScenes}
         availableTags={Array.from(new Set(draft.slides.flatMap((s) => s.tags ?? [])))}
@@ -2176,6 +2250,8 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
         }}
         nextSceneId={(existing) => nextUniqueId('scene', existing).slice(0, 32)}
       />
+      )}
+          </div>
         </div>
       )}
 
@@ -2221,35 +2297,18 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
       <section className="section">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
           <h2 style={{ margin: 0 }}>
-            <Monitor size={17} /> {tr('tv.previewTitle')}
+            <Monitor size={17} /> {tr('tv.previewTitle')} · {activeScreenLabel}
           </h2>
+          <span className="pill">{tr(STUDIO_SCENE_TYPE_KEY[activePreviewScene.type])}</span>
           <span className="hint" style={{ margin: 0 }}>
             {tr('tv.previewSummary', { slides: effectivePreviewSlides.length, cards: enabledCards.length })}
           </span>
-          <select
-            className="input"
-            style={{ width: 160 }}
-            value={previewScreenId}
-            onChange={(e) => {
-              setPreviewScreenId(e.target.value);
-              setPreviewManualScene(false);
-            }}
-          >
-            {displayedScreens.some((s) => s.id === DEFAULT_TV_SCREEN_ID) ? null : (
-              <option value={DEFAULT_TV_SCREEN_ID}>{DEFAULT_TV_SCREEN_ID}</option>
-            )}
-            {displayedScreens.map((scr) => (
-              <option key={scr.id} value={scr.id}>
-                {scr.name ? `${scr.name} (${scr.id})` : scr.id}
-              </option>
-            ))}
-          </select>
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
             <span className="muted">{tr('tv.previewAtLabel')}:</span>
             <input
               type="datetime-local"
               className="input mono"
-              style={{ width: 185 }}
+              style={{ width: 175 }}
               value={previewAtInput}
               onChange={(e) => {
                 setPreviewAtInput(e.target.value);
@@ -2269,21 +2328,6 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
               {tr('tv.previewNowBtn')}
             </button>
           )}
-          <select
-            className="input"
-            style={{ width: 180 }}
-            value={activePreviewScene.id}
-            onChange={(e) => {
-              setPreviewSceneId(e.target.value);
-              setPreviewManualScene(true);
-            }}
-          >
-            {draftScenes.map((sc) => (
-              <option key={sc.id} value={sc.id}>
-                {sc.name || sc.id}
-              </option>
-            ))}
-          </select>
           <button
             type="button"
             className="btn small"
@@ -3715,7 +3759,7 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                     />
                   </div>
                   <div className="field">
-                    <label>{tr('tv.sceneTypeLabel')}</label>
+                    <label>{tr('tv.screenPresetLabel')}</label>
                     <select
                       className="input"
                       value={draftScenes.some((s) => s.id === activeScreenStatus?.sceneId) ? activeScreenStatus.sceneId : draftScenes[0].id}

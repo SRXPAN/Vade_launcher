@@ -115,6 +115,7 @@ interface BookingGamesProps {
 /** Edits `booking`, `games` (with import from Club Games Matrix), and `highlights`. */
 export function BookingGamesEditor({ draft, mutate, readOnly, settings, pcs, runtimes }: BookingGamesProps) {
   const { t } = useI18n();
+  const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const toast = useToast();
   const [pullingGames, setPullingGames] = useState(false);
 
@@ -301,7 +302,7 @@ export function BookingGamesEditor({ draft, mutate, readOnly, settings, pcs, run
                     className="input mono"
                     value={item.src}
                     disabled={readOnly}
-                    placeholder="/media/... або https://..."
+                    placeholder={tr('siteset.gallerySrcPlaceholder')}
                     onChange={(e) =>
                       mutate((d) => {
                         if (!d.gallery?.[idx]) return;

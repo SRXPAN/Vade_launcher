@@ -2,6 +2,7 @@
 import { Monitor, Search, Square, SquareDashed, Type } from 'lucide-react';
 import { useState } from 'react';
 import { MAP_LIMITS, ZONE_COLORS, type PcRecord } from '@vade/protocol';
+import { useI18n } from '../i18n';
 import { Modal } from '../ui';
 
 /* ------------------------------------------------------------------ */
@@ -15,6 +16,8 @@ export function ExistingPcDialog(props: {
   onPick: (pc: PcRecord) => void;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
+  const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const [q, setQ] = useState('');
   const term = q.trim().toLowerCase();
   const list = props.pcs.filter((p) => {
@@ -29,7 +32,7 @@ export function ExistingPcDialog(props: {
       onClose={props.onClose}
       footer={
         <button className="btn" onClick={props.onClose}>
-          Закрити
+          {t('common.close')}
         </button>
       }
     >
@@ -37,7 +40,7 @@ export function ExistingPcDialog(props: {
         {props.hint}
       </p>
       {props.pcs.length === 0 ? (
-        <div className="notice">Усі ПК із бази (pcs.json) уже розміщено на карті.</div>
+        <div className="notice">{tr('mapui.allPcsPlaced')}</div>
       ) : (
         <>
           {props.pcs.length > 6 && (
@@ -47,7 +50,7 @@ export function ExistingPcDialog(props: {
                 className="input"
                 style={{ width: '100%' }}
                 autoFocus
-                placeholder="Пошук за номером, зоною, IP або назвою…"
+                placeholder={tr('mapui.searchExistingPc')}
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
               />
@@ -56,7 +59,7 @@ export function ExistingPcDialog(props: {
           <div className="pc-picker">
             {list.length === 0 ? (
               <div className="dim" style={{ padding: '12px 4px' }}>
-                Нічого не знайдено.
+                {t('pcs.empty')}
               </div>
             ) : (
               list.map((pc) => (
@@ -86,6 +89,8 @@ export function EmptySlotDialog(props: {
   onDone: (id: number) => void;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
+  const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const [val, setVal] = useState(String(props.suggestedId));
   const id = Number(val);
   const validInt = Number.isInteger(id) && id >= 1 && id <= 999;
@@ -99,25 +104,25 @@ export function EmptySlotDialog(props: {
 
   return (
     <Modal
-      title="Додати порожній слот (резерв)"
+      title={tr('mapui.emptySlotTitle')}
       icon={<SquareDashed size={18} color="var(--accent)" />}
       onClose={props.onClose}
       footer={
         <>
           <button className="btn" onClick={props.onClose}>
-            Скасувати
+            {t('common.cancel')}
           </button>
           <button className="btn primary" disabled={!canSubmit} onClick={submit}>
-            Поставити на карту
+            {tr('mapui.placeOnMap')}
           </button>
         </>
       }
     >
       <p className="hint" style={{ marginTop: 0 }}>
-        Пунктирний слот для майбутнього столу. Пізніше одним кліком можна прив’язати існуючий або створити новий ПК.
+        {tr('mapui.emptySlotHint')}
       </p>
       <div className="field">
-        <label>Номер майбутнього столу</label>
+        <label>{tr('mapui.futureTableNum')}</label>
         <input
           className={`input ${val && !canSubmit ? 'invalid' : ''}`}
           type="number"
@@ -128,10 +133,10 @@ export function EmptySlotDialog(props: {
           onChange={(e) => setVal(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && submit()}
         />
-        {onMap && <span className="hint" style={{ color: 'var(--err)' }}>Місце №{id} уже є на карті.</span>}
+        {onMap && <span className="hint" style={{ color: 'var(--err)' }}>{tr('mapui.slotAlreadyOnMap', { id })}</span>}
         {!onMap && inDb && (
           <span className="hint" style={{ color: 'var(--warn)' }}>
-            ПК №{id} уже існує в базі — додайте його через «Додати існуючий ПК на карту…».
+            {tr('mapui.pcAlreadyInDb', { id })}
           </span>
         )}
       </div>
@@ -148,6 +153,8 @@ export function LabelDialog(props: {
   onClose: () => void;
   onDone: (text: string, zone: string | undefined) => void;
 }) {
+  const { t } = useI18n();
+  const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const [text, setText] = useState(props.initial?.text ?? '');
   const [zone, setZone] = useState(props.initial ? (props.initial.zone ?? '') : 'Regular');
   const ok = text.trim().length > 0;
@@ -155,39 +162,39 @@ export function LabelDialog(props: {
 
   return (
     <Modal
-      title={props.initial ? 'Редагувати підпис' : 'Підпис зони'}
+      title={props.initial ? tr('mapui.editLabelTitle') : tr('mapui.newLabelTitle')}
       icon={<Type size={18} color="var(--accent)" />}
       onClose={props.onClose}
       footer={
         <>
           <button className="btn" onClick={props.onClose}>
-            Скасувати
+            {t('common.cancel')}
           </button>
           <button className="btn primary" disabled={!ok} onClick={submit}>
-            {props.initial ? 'Зберегти' : 'Поставити на карту'}
+            {props.initial ? t('common.save') : tr('mapui.placeOnMap')}
           </button>
         </>
       }
     >
       <div className="form-grid">
         <div className="field">
-          <label>Текст</label>
+          <label>{tr('mapui.labelText')}</label>
           <input
             className="input"
             autoFocus
             maxLength={MAP_LIMITS.maxLabelLength}
             value={text}
-            placeholder="наприклад VIP"
+            placeholder={tr('mapui.labelPlaceholder')}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && submit()}
           />
         </div>
         <div className="field">
-          <label>Колір</label>
+          <label>{tr('mapui.labelColor')}</label>
           <select className="input" value={zone} onChange={(e) => setZone(e.target.value)}>
-            <option value="Regular">як Regular (сірий)</option>
-            <option value="Stream">як Stream (фіолетовий)</option>
-            <option value="">нейтральний</option>
+            <option value="Regular">{tr('mapui.colorRegular')}</option>
+            <option value="Stream">{tr('mapui.colorStream')}</option>
+            <option value="">{tr('mapui.colorNeutral')}</option>
           </select>
         </div>
       </div>
@@ -207,11 +214,24 @@ const ZONE_PRESETS = [
   { name: 'Lounge', color: '#06b6d4' },
 ];
 
+const ZONE_COLOR_KEY: Record<string, string> = {
+  '#4f8cff': 'mapui.zoneColorBlue',
+  '#9a8bff': 'mapui.zoneColorPurple',
+  '#eab308': 'mapui.zoneColorGold',
+  '#10b981': 'mapui.zoneColorEmerald',
+  '#f97316': 'mapui.zoneColorOrange',
+  '#ef4444': 'mapui.zoneColorRed',
+  '#06b6d4': 'mapui.zoneColorCyan',
+  '#64748b': 'mapui.zoneColorSlate',
+};
+
 export function ZoneBoxDialog(props: {
   initial?: { name: string; color: string };
   onClose: () => void;
   onDone: (name: string, color: string) => void;
 }) {
+  const { t } = useI18n();
+  const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const [name, setName] = useState(props.initial?.name ?? 'VIP');
   const [color, setColor] = useState(props.initial?.color ?? ZONE_COLORS[2].value);
   const ok = name.trim().length > 0;
@@ -219,34 +239,34 @@ export function ZoneBoxDialog(props: {
 
   return (
     <Modal
-      title={props.initial ? 'Налаштування рамки зони' : 'Нова рамка зони'}
+      title={props.initial ? tr('mapui.editZoneTitle') : tr('mapui.newZoneTitle')}
       icon={<Square size={18} color={color} />}
       onClose={props.onClose}
       footer={
         <>
           <button className="btn" onClick={props.onClose}>
-            Скасувати
+            {t('common.cancel')}
           </button>
           <button className="btn primary" disabled={!ok} onClick={submit}>
-            {props.initial ? 'Зберегти' : 'Намалювати на карті'}
+            {props.initial ? t('common.save') : tr('mapui.drawOnMap')}
           </button>
         </>
       }
     >
       {!props.initial && (
         <p className="hint" style={{ marginTop: 0 }}>
-          Після підтвердження протягніть прямокутник на сітці (або клікніть один раз для стандартного 4×3). Потім його можна розтягувати за кути й краї.
+          {tr('mapui.zoneDrawHint')}
         </p>
       )}
       <div className="form-grid">
         <div className="field full">
-          <label>Назва зони</label>
+          <label>{tr('mapui.zoneNameLabel')}</label>
           <input
             className="input"
             autoFocus
             maxLength={MAP_LIMITS.maxZoneNameLength}
             value={name}
-            placeholder="наприклад VIP, Stream, Regular"
+            placeholder={tr('mapui.zoneNamePlaceholder')}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && submit()}
           />
@@ -267,18 +287,21 @@ export function ZoneBoxDialog(props: {
           </div>
         </div>
         <div className="field full">
-          <label>Колір виділення</label>
+          <label>{tr('mapui.zoneHighlightColor')}</label>
           <div className="color-swatches">
-            {ZONE_COLORS.map((c) => (
-              <button
-                key={c.value}
-                type="button"
-                className={`color-swatch ${color.toLowerCase() === c.value ? 'active' : ''}`}
-                style={{ background: c.value }}
-                title={c.label}
-                onClick={() => setColor(c.value)}
-              />
-            ))}
+            {ZONE_COLORS.map((c) => {
+              const colorKey = ZONE_COLOR_KEY[c.value];
+              return (
+                <button
+                  key={c.value}
+                  type="button"
+                  className={`color-swatch ${color.toLowerCase() === c.value ? 'active' : ''}`}
+                  style={{ background: c.value }}
+                  title={colorKey ? tr(colorKey) : c.value}
+                  onClick={() => setColor(c.value)}
+                />
+              );
+            })}
           </div>
         </div>
       </div>

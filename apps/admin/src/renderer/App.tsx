@@ -26,6 +26,7 @@ import {
   isDisplayPc,
   resolveActiveAnnouncement,
   worstDiskLevel,
+  type AppLanguage,
   type AppSettings,
   type PcRecord,
   type PcRuntime,
@@ -39,7 +40,7 @@ import { api, errorText } from './api';
 import { occupancyOf, STATUS_ORDER } from './format';
 import { GamesView } from './GamesView';
 import { HistoryView } from './HistoryView';
-import { I18nProvider, useI18n, type I18nKey } from './i18n';
+import { I18nProvider, translate, useI18n, type I18nKey } from './i18n';
 import { MediaView } from './MediaView';
 import { PcsView } from './PcsView';
 import { RoleControls, RoleProvider, useRole } from './role';
@@ -429,7 +430,11 @@ export function App() {
     };
   }, []);
 
-  if (!settings) return <div className="loading">Завантаження…</div>;
+  if (!settings) {
+    const navLang = typeof navigator !== 'undefined' ? navigator.language.toLowerCase() : '';
+    const fallbackLang: AppLanguage = navLang.startsWith('pl') ? 'pl' : navLang.startsWith('en') ? 'en' : 'uk';
+    return <div className="loading">{translate(fallbackLang, 'app.loading')}</div>;
+  }
 
   return (
     <I18nProvider lang={settings.ui.language ?? 'uk'}>

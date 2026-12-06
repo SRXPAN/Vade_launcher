@@ -32,27 +32,51 @@ export const TONE_COLOR: Record<MapTone, string> = {
   empty: 'var(--tone-empty)',
 };
 
-export const TONE_LABEL: Record<MapTone, string> = {
-  free: 'Online · Вільний',
-  online: 'Online · зайнятість невідома',
-  busy: 'Online · Зайнятий',
-  work: 'Обслуговування',
-  error: 'Помилка',
-  sleep: 'Сон',
-  offline: 'Offline',
-  empty: 'Не додано в базу',
+export type MapTranslator = (key: string, params?: Record<string, string | number>) => string;
+
+export const TONE_LABEL_KEY: Record<MapTone, string> = {
+  free: 'mapui.toneFree',
+  online: 'mapui.toneOnline',
+  busy: 'mapui.toneBusy',
+  work: 'mapui.toneWork',
+  error: 'mapui.toneError',
+  sleep: 'mapui.toneSleep',
+  offline: 'status.offline',
+  empty: 'mapui.toneEmpty',
 };
 
+const TONE_FALLBACK: Record<MapTone, string> = {
+  free: 'Online · Free',
+  online: 'Online · occupancy unknown',
+  busy: 'Online · Occupied',
+  work: 'Maintenance',
+  error: 'Error',
+  sleep: 'Sleeping',
+  offline: 'Offline',
+  empty: 'Not in database',
+};
+
+export function toneLabel(tone: MapTone, tr?: MapTranslator): string {
+  return tr ? tr(TONE_LABEL_KEY[tone]) : TONE_FALLBACK[tone];
+}
+
 /** Legend under the map, in the order a glance needs it. */
-export const LEGEND: Array<{ tone: MapTone; label: string }> = [
-  { tone: 'free', label: 'Вільний' },
-  { tone: 'busy', label: 'Зайнятий' },
-  { tone: 'work', label: 'Cleaning / Updating' },
-  { tone: 'error', label: 'Помилка' },
-  { tone: 'sleep', label: 'Сон' },
-  { tone: 'offline', label: 'Offline' },
-  { tone: 'empty', label: 'Не додано' },
+const LEGEND_ITEMS: Array<{ tone: MapTone; key: string; fallback: string }> = [
+  { tone: 'free', key: 'occ.free', fallback: 'Free' },
+  { tone: 'busy', key: 'occ.occupied', fallback: 'Occupied' },
+  { tone: 'work', key: 'mapui.legendWork', fallback: 'Cleaning / Updating' },
+  { tone: 'error', key: 'mapui.toneError', fallback: 'Error' },
+  { tone: 'sleep', key: 'mapui.toneSleep', fallback: 'Sleeping' },
+  { tone: 'offline', key: 'status.offline', fallback: 'Offline' },
+  { tone: 'empty', key: 'mapui.legendEmpty', fallback: 'Not added' },
 ];
+
+export function getLegend(tr?: MapTranslator): Array<{ tone: MapTone; label: string }> {
+  return LEGEND_ITEMS.map((item) => ({
+    tone: item.tone,
+    label: tr ? tr(item.key) : item.fallback,
+  }));
+}
 
 export function mapTone(rt: PcRuntime | undefined, exists: boolean): MapTone {
   if (!exists) return 'empty';

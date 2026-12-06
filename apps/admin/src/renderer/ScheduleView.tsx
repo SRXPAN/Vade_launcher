@@ -14,7 +14,6 @@ import {
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import {
-  AFTER_ACTION_TITLES,
   BROWSER_IDS,
   BROWSER_TITLES,
   formatHHMM,
@@ -64,6 +63,15 @@ const GUIDE_KEYS: Record<
   detector: 'schedule.guide.detector',
   updates: 'schedule.guide.updates',
 };
+
+const AFTER_ACTION_KEYS: Record<AfterAction, string> = {
+  none: 'afterAction.none',
+  sleep: 'afterAction.sleep',
+  hibernate: 'afterAction.hibernate',
+  shutdown: 'afterAction.shutdown',
+};
+
+const AFTER_ACTIONS: AfterAction[] = ['none', 'sleep', 'hibernate', 'shutdown'];
 
 export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
   const { t } = useI18n();
@@ -187,63 +195,60 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
               <div className="schedule-flow-step">
                 <span className="schedule-flow-label">{tr('schedule.flowRun')}</span>
                 <span className="schedule-flow-val mono">
-                  {s.startTime} · {s.mode === 'queue' ? `×${s.maxConcurrentUpdates}` : `+${s.stepMin} хв`}
+                  {s.startTime} · {s.mode === 'queue' ? `×${s.maxConcurrentUpdates}` : tr('sched.flowStepMin', { min: s.stepMin })}
                 </span>
               </div>
               <ArrowRight size={14} className="schedule-flow-arrow" />
               <div className="schedule-flow-step">
                 <span className="schedule-flow-label">{tr('schedule.flowAfter')}</span>
                 <span className="schedule-flow-val">
-                  {AFTER_ACTION_TITLES[m.after.action]} ({m.after.delaySec} с)
+                  {tr('sched.flowAfterVal', { action: tr(AFTER_ACTION_KEYS[m.after.action]), sec: m.after.delaySec })}
                 </span>
               </div>
             </div>
 
             <section className="section">
               <h2>
-                <CalendarClock size={17} /> Нічне обслуговування
+                <CalendarClock size={17} /> {tr('sched.nightTitle')}
               </h2>
               <div className="hint">
                 {s.mode === 'queue'
-                  ? `О ${s.startTime} головний ПК формує чергу: одночасно обслуговуються ${s.maxConcurrentUpdates} ПК, щойно один завершив — стартує наступний. Вимкнені ПК отримують Wake-on-LAN, коли настає їхня черга.`
-                  : `ПК №N стартує о «час старту + (N − 1) × крок». Головний ПК шле Wake-on-LAN за ${s.wolLeadMin} хв до старту, а агент сам запускає завдання у свій час — навіть якщо адмінка вимкнена (ПК прокидається таймером RTC).`}
+                  ? tr('sched.nightHintQueue', { time: s.startTime, max: s.maxConcurrentUpdates })
+                  : tr('sched.nightHintStaggered', { lead: s.wolLeadMin })}
               </div>
-              <Option title="Розклад увімкнено" on={s.enabled} onChange={(v) => update((d) => void (d.schedule.enabled = v))} />
+              <Option title={tr('sched.enabled')} on={s.enabled} onChange={(v) => update((d) => void (d.schedule.enabled = v))} />
               <Option
-                title="Автосинхронізація часу (NTP)"
-                desc="Якщо годинник ПК збився більш ніж на 2 хвилини, адмінка автоматично запускає w32tm /resync, щоб нічний розклад стартував вчасно."
+                title={tr('sched.autoSyncTitle')}
+                desc={tr('sched.autoSyncDesc')}
                 on={s.autoSyncTime}
                 onChange={(v) => update((d) => void (d.schedule.autoSyncTime = v))}
               />
               <div className="field" style={{ margin: '6px 0 10px' }}>
-                <label>Режим (контроль навантаження на інтернет)</label>
+                <label>{tr('sched.modeLabel')}</label>
                 <Segmented<ScheduleMode>
                   value={s.mode}
                   onChange={(v) => update((d) => void (d.schedule.mode = v))}
                   options={[
-                    { value: 'staggered', label: `Кроком (+${s.stepMin} хв на ПК)` },
-                    { value: 'queue', label: `Чергою (${s.maxConcurrentUpdates} одночасно)` },
+                    { value: 'staggered', label: tr('sched.modeStaggered', { min: s.stepMin }) },
+                    { value: 'queue', label: tr('sched.modeQueue', { max: s.maxConcurrentUpdates }) },
                   ]}
                 />
               </div>
               {s.mode === 'queue' && (
                 <div className="notice warn" style={{ marginBottom: 8 }}>
                   <Info size={16} />
-                  <span>
-                    У режимі черги ПК не запускають обслуговування самі: головний ПК з адмінкою має працювати вночі. Режим «кроком» працює й без
-                    нього.
-                  </span>
+                  <span>{tr('sched.queueNotice')}</span>
                 </div>
               )}
               <div className="inline-fields" style={{ marginTop: 6 }}>
                 <div className="field">
-                  <label>{s.mode === 'queue' ? 'Старт черги' : 'Старт ПК №1'}</label>
+                  <label>{s.mode === 'queue' ? tr('sched.startQueue') : tr('sched.startFirstPc')}</label>
                   <input className="input" type="time" value={s.startTime} onChange={(e) => update((d) => void (d.schedule.startTime = e.target.value))} />
                 </div>
                 {s.mode === 'queue' ? (
                   <>
                     <div className="field">
-                      <label>Одночасно ПК (1–10)</label>
+                      <label>{tr('sched.maxConcurrent')}</label>
                       <input
                         className="input"
                         type="number"
@@ -254,48 +259,48 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
                       />
                     </div>
                     <div className="field" style={{ width: 230 }}>
-                      <label>Порядок зон (по одній у рядку)</label>
+                      <label>{tr('sched.zoneOrderLabel')}</label>
                       <NameListInput value={s.zoneOrder} onChange={(v) => update((d) => void (d.schedule.zoneOrder = v))} rows={2} placeholder={'Stream\nRegular'} />
-                      <span className="hint">Порожньо = за номером ПК.</span>
+                      <span className="hint">{tr('sched.zoneOrderHint')}</span>
                     </div>
                   </>
                 ) : (
                   <>
                     <div className="field">
-                      <label>Крок між ПК, хв</label>
+                      <label>{tr('sched.stepMinLabel')}</label>
                       <input className="input" type="number" min={0} max={60} value={s.stepMin} onChange={(e) => update((d) => void (d.schedule.stepMin = Number(e.target.value)))} />
                     </div>
                     <div className="field">
-                      <label>WoL раніше на, хв</label>
+                      <label>{tr('sched.wolLeadLabel')}</label>
                       <input className="input" type="number" min={1} max={15} value={s.wolLeadMin} onChange={(e) => update((d) => void (d.schedule.wolLeadMin = Number(e.target.value)))} />
                     </div>
                   </>
                 )}
                 <div className="field">
-                  <label>Запізнення до, хв</label>
+                  <label>{tr('sched.catchUpLabel')}</label>
                   <input className="input" type="number" min={0} max={240} value={s.catchUpMin} onChange={(e) => update((d) => void (d.schedule.catchUpMin = Number(e.target.value)))} />
-                  <span className="hint">ПК, що увімкнувся пізніше, ще виконає завдання.</span>
+                  <span className="hint">{tr('sched.catchUpHint')}</span>
                 </div>
               </div>
             </section>
 
             <section className="section">
               <h2>
-                <Power size={17} /> Після завершення
+                <Power size={17} /> {tr('sched.afterTitle')}
               </h2>
               <div className="form-grid">
                 <div className="field">
-                  <label>Дія</label>
+                  <label>{tr('sched.afterActionLabel')}</label>
                   <select className="input" value={m.after.action} onChange={(e) => update((d) => void (d.maintenance.after.action = e.target.value as AfterAction))}>
-                    {(Object.keys(AFTER_ACTION_TITLES) as AfterAction[]).map((a) => (
+                    {AFTER_ACTIONS.map((a) => (
                       <option key={a} value={a}>
-                        {AFTER_ACTION_TITLES[a]}
+                        {tr(AFTER_ACTION_KEYS[a])}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div className="field">
-                  <label>Затримка: {m.after.delaySec} с</label>
+                  <label>{tr('sched.afterDelayLabel', { sec: m.after.delaySec })}</label>
                   <input
                     type="range"
                     min={30}
@@ -309,7 +314,7 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
               </div>
               <div className="notice" style={{ marginTop: 12 }}>
                 <Info size={16} />
-                <span>Тест-запуск із вкладки «Комп'ютери» ніколи не вимикає ПК. Для окремого ПК дію можна змінити в його картці.</span>
+                <span>{tr('sched.afterNotice')}</span>
               </div>
             </section>
           </>
@@ -318,31 +323,31 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
         {cat === 'plan' && (
           <section className="section">
             <h2>
-              <ListChecks size={17} /> План на ніч
+              <ListChecks size={17} /> {t('schedule.cat.plan')}
             </h2>
             <div className="hint">
               {!s.enabled
-                ? 'Розклад вимкнено — нічні запуски не відбуваються. Перемикачі нижче діють, коли розклад увімкнено.'
+                ? tr('sched.planDisabledHint')
                 : s.mode === 'queue'
-                  ? `Черга о ${s.startTime}: ${scheduledCount} з ${pcs.length} ПК, по ${s.maxConcurrentUpdates} одночасно`
-                  : `У розкладі ${scheduledCount} з ${pcs.length} ПК · останній старт о ${lastStart}`}
+                  ? tr('sched.planQueueHint', { time: s.startTime, scheduled: scheduledCount, total: pcs.length, max: s.maxConcurrentUpdates })
+                  : tr('sched.planStaggeredHint', { scheduled: scheduledCount, total: pcs.length, last: lastStart })}
             </div>
             <div className="plan-wrap">
               <table className="plan">
                 <thead>
                   <tr>
-                    <th>ПК</th>
-                    <th>Зона</th>
+                    <th>{tr('sched.colPc')}</th>
+                    <th>{tr('sched.colZone')}</th>
                     {s.mode === 'queue' ? (
-                      <th>№ у черзі</th>
+                      <th>{tr('sched.colQueuePos')}</th>
                     ) : (
                       <>
                         <th>WoL</th>
-                        <th>Старт</th>
+                        <th>{tr('sched.colStart')}</th>
                       </>
                     )}
-                    <th>Після</th>
-                    <th style={{ textAlign: 'right' }}>У розкладі</th>
+                    <th>{tr('sched.colAfter')}</th>
+                    <th style={{ textAlign: 'right' }}>{tr('sched.colScheduled')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -365,11 +370,11 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
                           </>
                         )}
                         <td>
-                          {AFTER_ACTION_TITLES[resolveMaintenance(draft, pc).after.action]}
-                          {pc.overrides?.afterAction && <span className="dim"> (інд.)</span>}
+                          {tr(AFTER_ACTION_KEYS[resolveMaintenance(draft, pc).after.action])}
+                          {pc.overrides?.afterAction && <span className="dim"> ({tr('sched.planIndivShort')})</span>}
                         </td>
                         <td style={{ textAlign: 'right' }}>
-                          <Switch on={pc.overrides?.scheduleEnabled !== false} onChange={(v) => void togglePcSchedule(pc, v)} label={`ПК ${pc.id} у розкладі`} />
+                          <Switch on={pc.overrides?.scheduleEnabled !== false} onChange={(v) => void togglePcSchedule(pc, v)} label={tr('sched.planSwitchLabel', { id: pc.id })} />
                         </td>
                       </tr>
                     );
@@ -383,21 +388,17 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
         {cat === 'postSession' && (
           <section className="section">
             <h2>
-              <LogOut size={17} /> Після виходу клієнта
+              <LogOut size={17} /> {tr('sched.postTitle')}
             </h2>
-            <div className="hint">
-              Коли ПК стає з «Зайнятий» на «Вільний», агент чекає {ps.delaySec} с (раптом клієнт лише докидає час) і за 2–3 с закриває програми та видаляє
-              входи: наступний клієнт не потрапить у чужий Steam, FACEIT, Telegram Web чи Gmail. Кеш, ігри й Майстерня не чіпаються, SteamCMD не
-              запускається.
-            </div>
+            <div className="hint">{tr('sched.postHint', { sec: ps.delaySec })}</div>
             <Option
-              title="Швидке очищення після виходу клієнта"
+              title={tr('sched.postEnabled')}
               on={ps.enabled}
               onChange={(v) => update((d) => void (d.postSessionClean.enabled = v))}
             >
               <div className="inline-fields">
                 <div className="field">
-                  <label>Пауза, с</label>
+                  <label>{tr('sched.postDelayLabel')}</label>
                   <input
                     className="input"
                     type="number"
@@ -410,14 +411,14 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
               </div>
             </Option>
             <Option
-              title="Логіни Steam"
-              desc="loginusers.vdf, ssfn*, local.vdf, AutoLoginUser / RememberPassword у реєстрі."
+              title={tr('sched.steamLoginsTitle')}
+              desc={tr('sched.postSteamLoginsDesc')}
               on={ps.cleanSteamLogins}
               onChange={(v) => update((d) => void (d.postSessionClean.cleanSteamLogins = v))}
             />
             <Option
-              title="Сесії браузерів"
-              desc="Куки, збережені паролі, відкриті вкладки, Local/Session Storage та IndexedDB. Закладки, розширення й налаштування лишаються."
+              title={tr('sched.postBrowsersTitle')}
+              desc={tr('sched.postBrowsersDesc')}
               on={ps.cleanBrowsers}
               onChange={(v) => update((d) => void (d.postSessionClean.cleanBrowsers = v))}
             >
@@ -443,8 +444,8 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
             </Option>
             <div className="opt">
               <div className="opt-text">
-                <div className="opt-title">Лаунчери і месенджери (токени входу)</div>
-                <div className="opt-desc">Видаляє лише збережені сесії, токени та веб-кеш авторизації — встановлені ігри не чіпаються.</div>
+                <div className="opt-title">{tr('sched.postLaunchersTitle')}</div>
+                <div className="opt-desc">{tr('sched.postLaunchersDesc')}</div>
                 <div className="opt-extra">
                   <div className="radio-row">
                     {LAUNCHER_IDS.map((id) => (
@@ -462,16 +463,13 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
               </div>
             </div>
             <div className="field" style={{ marginTop: 6 }}>
-              <label>Закривати програми (по одній у рядку)</label>
+              <label>{tr('sched.postCloseAppsLabel')}</label>
               <NameListInput value={ps.closeApps} onChange={(v) => update((d) => void (d.postSessionClean.closeApps = v))} rows={4} />
-              <span className="hint">Процеси вибраних браузерів закриваються автоматично.</span>
+              <span className="hint">{tr('sched.postCloseAppsHint')}</span>
             </div>
             <div className="notice warn" style={{ marginTop: 10 }}>
               <Info size={16} />
-              <span>
-                Без налаштованого SENET «Вільний» означає {draft.detector.idleMinutes} хв без миші й клавіатури. Якщо клієнти довго дивляться відео
-                не торкаючись миші, збільште цей час у «Детекторі зайнятості» або налаштуйте екран входу SENET.
-              </span>
+              <span>{tr('sched.postSenetNotice', { min: draft.detector.idleMinutes })}</span>
             </div>
           </section>
         )}
@@ -479,45 +477,44 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
         {cat === 'cleaning' && (
           <section className="section">
             <h2>
-              <Eraser size={17} /> Очищення
+              <Eraser size={17} /> {tr('sched.cleanTitle')}
             </h2>
             <Option
               title="Windows TEMP"
-              desc="C:\Users\*\AppData\Local\Temp і C:\Windows\Temp. Зайняті файли пропускаються."
+              desc={tr('sched.cleanTempDesc')}
               on={m.cleanTemp}
               onChange={(v) => update((d) => void (d.maintenance.cleanTemp = v))}
             />
             <Option
-              title="Логіни Steam"
-              desc="loginusers.vdf, ssfn*, local.vdf та AutoLoginUser / RememberPassword у реєстрі всіх користувачів Windows (неактивні профілі підвантажуються з NTUSER.DAT)."
+              title={tr('sched.steamLoginsTitle')}
+              desc={tr('sched.cleanSteamLoginsDesc')}
               on={m.cleanSteamLogins}
               onChange={(v) => update((d) => void (d.maintenance.cleanSteamLogins = v))}
             />
             <Option
-              title="Кеш Steam"
-              desc="htmlcache, appcache, logs, dumps, depotcache і AppData\Local\Steam\htmlcache."
+              title={tr('sched.cleanSteamCacheTitle')}
+              desc={tr('sched.cleanSteamCacheDesc')}
               on={m.cleanSteamCache}
               onChange={(v) => update((d) => void (d.maintenance.cleanSteamCache = v))}
             />
             <Option
               title="Steam userdata"
-              desc="Видаляє локальні налаштування та конфіги гравців (userdata). Зазвичай вимкнено."
+              desc={tr('sched.cleanUserdataDesc')}
               on={m.cleanUserdata}
               onChange={(v) => update((d) => void (d.maintenance.cleanUserdata = v))}
             />
             <Option
-              title="Майстерня Steam (Workshop)"
-              desc="workshop\content, downloads, temp і appworkshop_*.acf у всіх бібліотеках Steam."
+              title={tr('sched.cleanWorkshopTitle')}
+              desc={tr('sched.cleanWorkshopDesc')}
               on={m.workshop.enabled}
               onChange={(v) => update((d) => void (d.maintenance.workshop.enabled = v))}
             >
               <div className="radio-row">
                 <label>
-                  <input type="radio" checked={m.workshop.mode === 'all'} onChange={() => update((d) => void (d.maintenance.workshop.mode = 'all'))} /> Усі ігри
+                  <input type="radio" checked={m.workshop.mode === 'all'} onChange={() => update((d) => void (d.maintenance.workshop.mode = 'all'))} /> {tr('sched.cleanWorkshopAll')}
                 </label>
                 <label>
-                  <input type="radio" checked={m.workshop.mode === 'list'} onChange={() => update((d) => void (d.maintenance.workshop.mode = 'list'))} /> Лише вказані
-                  AppID
+                  <input type="radio" checked={m.workshop.mode === 'list'} onChange={() => update((d) => void (d.maintenance.workshop.mode = 'list'))} /> {tr('sched.cleanWorkshopList')}
                 </label>
               </div>
               {m.workshop.mode === 'list' && <AppIdsInput value={m.workshop.appIds} onChange={(ids) => update((d) => void (d.maintenance.workshop.appIds = ids))} placeholder="730" />}
@@ -528,16 +525,13 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
         {cat === 'detector' && (
           <section className="section">
             <h2>
-              <User size={17} /> Детектор зайнятості
+              <User size={17} /> {tr('sched.detectorTitle')}
             </h2>
-            <div className="hint">
-              Агент кожні 10 с визначає, чи сидить за ПК гравець: запущена гра, вхід у SENET, блокування Windows, рух миші / клавіатура (без
-              втручання в пам'ять ігор). Результат — бейдж «Вільний / Зайнятий» і статус для карти бронювання на сайті.
-            </div>
-            <Option title="Детектор увімкнено" on={dt.enabled} onChange={(v) => update((d) => void (d.detector.enabled = v))} />
+            <div className="hint">{tr('sched.detectorHint')}</div>
+            <Option title={tr('sched.detectorEnabled')} on={dt.enabled} onChange={(v) => update((d) => void (d.detector.enabled = v))} />
             <Option
-              title="Не переривати гравців уночі"
-              desc={`Якщо ПК зайнятий, нічне обслуговування не стартує й Steam не закривається (у лозі агента: «Skipped: PC is occupied by a player»). Агент перевіряє ще ${s.catchUpMin} хв після слоту і запуститься, щойно ПК звільниться. Ручний запуск з адмінки попередить і дозволить примусово.`}
+              title={tr('sched.skipOccupiedTitle')}
+              desc={tr('sched.skipOccupiedDesc', { min: s.catchUpMin })}
               on={m.skipIfOccupied}
               disabled={!dt.enabled}
               onChange={(v) => update((d) => void (d.maintenance.skipIfOccupied = v))}
@@ -545,7 +539,7 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
             {dt.enabled && (
               <div className="form-grid" style={{ marginTop: 6 }}>
                 <div className="field">
-                  <label>Без дій → «Вільний», хв</label>
+                  <label>{tr('sched.idleMinutesLabel')}</label>
                   <input
                     className="input"
                     type="number"
@@ -554,28 +548,25 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
                     value={dt.idleMinutes}
                     onChange={(e) => update((d) => void (d.detector.idleMinutes = Number(e.target.value)))}
                   />
-                  <span className="hint">Час без миші й клавіатури (геймпад не враховується — для цього список ігор).</span>
+                  <span className="hint">{tr('sched.idleMinutesHint')}</span>
                 </div>
                 <div className="field">
-                  <label>Ігрові процеси (по одному в рядку)</label>
+                  <label>{tr('sched.gameProcessesLabel')}</label>
                   <NameListInput value={dt.gameProcesses} onChange={(v) => update((d) => void (d.detector.gameProcesses = v))} rows={5} />
-                  <span className="hint">Будь-яка гра з папки Steam на передньому плані теж рахується.</span>
+                  <span className="hint">{tr('sched.gameProcessesHint')}</span>
                 </div>
                 <div className="field">
-                  <label>Процеси оболонки SENET</label>
-                  <NameListInput value={dt.senetProcesses} onChange={(v) => update((d) => void (d.detector.senetProcesses = v))} rows={3} placeholder="порожньо = SENET не враховується" />
+                  <label>{tr('sched.senetProcessesLabel')}</label>
+                  <NameListInput value={dt.senetProcesses} onChange={(v) => update((d) => void (d.detector.senetProcesses = v))} rows={3} placeholder={tr('sched.senetProcessesPlaceholder')} />
                 </div>
                 <div className="field">
-                  <label>Заголовки екрана входу SENET</label>
-                  <NameListInput value={dt.senetLockTitles} onChange={(v) => update((d) => void (d.detector.senetLockTitles = v))} rows={3} placeholder="порожньо = будь-яке вікно SENET спереду" />
+                  <label>{tr('sched.senetLockTitlesLabel')}</label>
+                  <NameListInput value={dt.senetLockTitles} onChange={(v) => update((d) => void (d.detector.senetLockTitles = v))} rows={3} placeholder={tr('sched.senetLockTitlesPlaceholder')} />
                 </div>
                 <div className="field full">
                   <div className="notice">
                     <Info size={16} />
-                    <span>
-                      Назви процесу й вікна SENET найпростіше взяти з живого логу ПК (подвійний клік по картці), коли на ньому показано екран входу, —
-                      там є кнопка «Це екран входу SENET».
-                    </span>
+                    <span>{tr('sched.senetNotice')}</span>
                   </div>
                 </div>
               </div>
@@ -587,77 +578,73 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
           <>
             <section className="section">
               <h2>
-                <Download size={17} /> Оновлення ігор через SteamCMD
+                <Download size={17} /> {tr('sched.steamcmdTitle')}
               </h2>
               <Option
-                title="Оновлювати ігри"
-                desc="На місці, у всіх бібліотеках (C:, D: …) через тимчасовий NTFS junction — клієнт Steam одразу бачить ігри оновленими."
+                title={tr('sched.steamcmdEnabled')}
+                desc={tr('sched.steamcmdDesc')}
                 on={m.update.enabled}
                 onChange={(v) => update((d) => void (d.maintenance.update.enabled = v))}
               >
                 <div className="field">
-                  <label>Клубний логін Steam</label>
+                  <label>{tr('sched.steamUserLabel')}</label>
                   <input className="input" value={m.update.steamUser} onChange={(e) => update((d) => void (d.maintenance.update.steamUser = e.target.value))} />
                 </div>
                 <div className="radio-row">
                   <label>
-                    <input type="radio" checked={m.update.mode === 'auto'} onChange={() => update((d) => void (d.maintenance.update.mode = 'auto'))} /> auto — усі
-                    встановлені ігри
+                    <input type="radio" checked={m.update.mode === 'auto'} onChange={() => update((d) => void (d.maintenance.update.mode = 'auto'))} /> {tr('sched.updateModeAuto')}
                   </label>
                   <label>
-                    <input type="radio" checked={m.update.mode === 'list'} onChange={() => update((d) => void (d.maintenance.update.mode = 'list'))} /> Лише AppID
+                    <input type="radio" checked={m.update.mode === 'list'} onChange={() => update((d) => void (d.maintenance.update.mode = 'list'))} /> {tr('sched.updateModeList')}
                   </label>
                 </div>
                 {m.update.mode === 'list' && <AppIdsInput value={m.update.appIds} onChange={(ids) => update((d) => void (d.maintenance.update.appIds = ids))} />}
                 <div className="field">
-                  <label>Ігнорувати AppID (чужі ігри)</label>
+                  <label>{tr('sched.ignoreAppIdsLabel')}</label>
                   <AppIdsInput
                     value={m.update.ignoreAppIds}
                     onChange={(ids) => update((d) => void (d.maintenance.update.ignoreAppIds = ids))}
                     placeholder="1422450"
                   />
-                  <span className="hint">У режимі auto ці ігри пропускаються і не викликають помилок оновлення.</span>
+                  <span className="hint">{tr('sched.ignoreAppIdsHint')}</span>
                 </div>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <Switch
                     on={m.update.treatNoSubscriptionAsError}
                     onChange={(v) => update((d) => void (d.maintenance.update.treatNoSubscriptionAsError = v))}
-                    label="Вважати відсутність ліцензії (No subscription) помилкою"
+                    label={tr('sched.noSubErrorLabel')}
                   />
                   <span>
-                    Вважати відсутність ліцензії (No subscription) помилкою{' '}
-                    <span className="dim">— вимкнено: чужі ігри не переводять ПК у статус Error</span>
+                    {tr('sched.noSubErrorLabel')}{' '}
+                    <span className="dim">{tr('sched.noSubErrorHint')}</span>
                   </span>
                 </label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <Switch on={m.update.validate} onChange={(v) => update((d) => void (d.maintenance.update.validate = v))} label="Validate" />
                   <span>
-                    Validate <span className="dim">— перевірка цілісності файлів (повільно)</span>
+                    Validate <span className="dim">{tr('sched.validateHint')}</span>
                   </span>
                 </label>
                 <div className="notice">
                   <ShieldCheck size={16} />
-                  <span>
-                    Пароль не зберігається. На кожному ПК один раз виконайте «Вхід SteamCMD» (вкладка «Комп'ютери»), далі SteamCMD використовує
-                    кешований вхід, у т.ч. після Steam Guard.
-                  </span>
+                  <span>{tr('sched.steamcmdNotice')}</span>
                 </div>
               </Option>
             </section>
 
             <section className="section">
               <h2>
-                <Download size={17} /> Оновлення лаунчерів (поза Steam)
+                <Download size={17} /> {tr('sched.extraTitle')}
               </h2>
               <Option
-                title="Оновлювати Riot / Epic / FACEIT AC після SteamCMD"
-                desc="По черзі запускає клієнти, чекає мінімальний час, стежить за мережевою активністю і закриває процес після 60 с простою."
+                title={tr('sched.extraEnabled')}
+                desc={tr('sched.extraDesc')}
                 on={m.extraUpdaters.enabled}
                 onChange={(v) => update((d) => void (d.maintenance.extraUpdaters.enabled = v))}
               >
                 <div className="inline-fields">
                   <div className="field">
-                    <label>Мін. очікування, хв</label>
+                    <label>{tr('sched.extraMinWait')}</label>
                     <input
                       className="input"
                       type="number"
@@ -668,7 +655,7 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
                     />
                   </div>
                   <div className="field">
-                    <label>Макс. ліміт, хв</label>
+                    <label>{tr('sched.extraMaxWait')}</label>
                     <input
                       className="input"
                       type="number"
@@ -679,7 +666,7 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
                     />
                   </div>
                   <div className="field">
-                    <label>Поріг простою, КБ/с</label>
+                    <label>{tr('sched.extraIdleKbps')}</label>
                     <input
                       className="input"
                       type="number"
@@ -703,13 +690,13 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
                           className="input"
                           style={{ flex: 1 }}
                           value={app.name}
-                          placeholder="Назва клієнта"
+                          placeholder={tr('sched.extraNamePlaceholder')}
                           onChange={(e) => update((d) => void (d.maintenance.extraUpdaters.apps[idx].name = e.target.value))}
                         />
                         <button
                           type="button"
                           className="icon-btn"
-                          title="Видалити"
+                          title={t('common.delete')}
                           onClick={() => update((d) => void d.maintenance.extraUpdaters.apps.splice(idx, 1))}
                         >
                           <Trash2 size={14} />
@@ -725,7 +712,7 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
                         <input
                           className="input mono"
                           value={app.args ?? ''}
-                          placeholder="Аргументи (необов'язково)"
+                          placeholder={tr('sched.extraArgsPlaceholder')}
                           onChange={(e) => update((d) => void (d.maintenance.extraUpdaters.apps[idx].args = e.target.value))}
                         />
                       </div>
@@ -738,7 +725,7 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
                       update((d) =>
                         void d.maintenance.extraUpdaters.apps.push({
                           id: `app-${Date.now()}`,
-                          name: 'Новий клієнт',
+                          name: tr('sched.extraNewClientName'),
                           exePath: 'C:\\Program Files\\',
                           args: '',
                           enabled: true,
@@ -746,23 +733,23 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
                       )
                     }
                   >
-                    <Plus size={14} /> Додати клієнт
+                    <Plus size={14} /> {tr('sched.extraAddBtn')}
                   </button>
                 </div>
               </Option>
             </section>
 
             <section className="section">
-              <h2>Шляхи на ігрових ПК</h2>
+              <h2>{tr('sched.pathsTitle')}</h2>
               <div className="form-grid">
                 <div className="field full">
-                  <label>Папка Steam</label>
+                  <label>{tr('sched.steamPathLabel')}</label>
                   <input className="input mono" value={m.steamPath} onChange={(e) => update((d) => void (d.maintenance.steamPath = e.target.value))} />
                 </div>
                 <div className="field full">
-                  <label>Папка SteamCMD</label>
+                  <label>{tr('sched.steamcmdPathLabel')}</label>
                   <input className="input mono" value={m.steamcmdDir} onChange={(e) => update((d) => void (d.maintenance.steamcmdDir = e.target.value))} />
-                  <span className="hint">Якщо SteamCMD немає — агент завантажить його сам.</span>
+                  <span className="hint">{tr('sched.steamcmdPathHint')}</span>
                 </div>
               </div>
             </section>

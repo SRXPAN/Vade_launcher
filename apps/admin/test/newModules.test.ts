@@ -154,22 +154,20 @@ describe('Stage 7: i18n dictionary completeness & placeholders parity', () => {
       }
       return out;
     };
-    const nonI18nSources = walk(rendererRoot)
-      .filter((p) => !p.includes(`${path.sep}i18n${path.sep}`))
-      .map((p) => fs.readFileSync(p, 'utf8'))
-      .join('\n');
+    const nonI18nPaths = walk(rendererRoot).filter((p) => !p.includes(`${path.sep}i18n${path.sep}`));
+    const nonI18nSources = nonI18nPaths.map((p) => fs.readFileSync(p, 'utf8')).join('\n');
 
     for (const key of Object.keys(uk)) {
       if (key.startsWith('status.') || key.startsWith('queue.') || key.startsWith('occ.')) continue;
       expect(nonI18nSources, `Unused i18n key: ${key}`).toContain(key);
     }
 
-    for (const file of ['GamesView.tsx', 'DiagDialog.tsx', 'DeployDialog.tsx', 'PinPromptModal.tsx', 'SaveBar.tsx', 'ui.tsx', 'role.tsx', 'ServiceNoteModal.tsx', 'ShiftNotesModal.tsx', 'ShiftMacroModal.tsx', 'NotifyModal.tsx', 'TvView.tsx', 'TvScenesPanel.tsx', 'TvScheduleEditor.tsx', 'TvVisualsPanel.tsx', 'AnnounceModal.tsx', 'ReservationModal.tsx', 'TournamentsView.tsx', 'RulesView.tsx']) {
+    for (const filePath of nonI18nPaths) {
       const noComments = fs
-        .readFileSync(path.join(rendererRoot, file), 'utf8')
+        .readFileSync(filePath, 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, '')
         .replace(/\/\/.*$/gm, '');
-      expect(noComments, `Raw Cyrillic left in ${file}`).not.toMatch(/[А-Яа-яІіЇїЄєҐґ]/);
+      expect(noComments, `Raw Cyrillic left in ${path.relative(rendererRoot, filePath)}`).not.toMatch(/[А-Яа-яІіЇїЄєҐґ]/);
     }
   });
 });
