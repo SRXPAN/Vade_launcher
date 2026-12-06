@@ -198,6 +198,127 @@ describe('public status for the website', () => {
     expect(sanitizePublicTvConfig(raw).screens).toEqual([{ id: 'lobby-1', sceneId: 'map_promo' }]);
   });
 
+  it('publishes TV scenes without names; stream URLs are https Twitch/YouTube only; texts are bounded (task 13)', () => {
+    const local = {
+      ...defaultTvConfig(),
+      scenes: [
+        { id: 'hall', name: 'Зал біля каси Івана 192.0.2.10', type: 'map_promo' },
+        { id: 'live', name: 'Secret stream name', type: 'stream', options: { streamUrl: 'https://www.twitch.tv/vade_club', muted: true } },
+        { id: 'evil', name: 'x', type: 'stream', options: { streamUrl: 'https://evil.example.test/embed/abc' } },
+        { id: 'http', name: 'x', type: 'stream', options: { streamUrl: 'http://www.youtube.com/watch?v=dQw4w9WgXcQ' } },
+        { id: 'js', name: 'x', type: 'stream', options: { streamUrl: 'javascript:alert(1)//twitch.tv/x' } },
+        {
+          id: 'note',
+          name: 'x',
+          type: 'announcement',
+          options: { title: `Tur​niej ${'T'.repeat(300)}`, body: 'B'.repeat(2000), severity: 'urgent', extra: '<script>' },
+        },
+        { id: 'future', name: 'x', type: 'future_unknown_scene' },
+      ],
+      screens: [
+        { id: 'lobby-1', name: 'Фойє', sceneId: 'live' },
+        { id: 'bar', name: 'Bar 192.0.2.11', sceneId: 'future' },
+        { id: 's-evil', name: 'E', sceneId: 'evil' },
+        { id: 's-http', name: 'H', sceneId: 'http' },
+        { id: 's-js', name: 'J', sceneId: 'js' },
+        { id: 's-note', name: 'N', sceneId: 'note' },
+      ],
+    };
+    const pub = toPublicTvConfig(local as unknown as Parameters<typeof toPublicTvConfig>[0]);
+    const json = JSON.stringify(pub);
+    for (const secret of ['Івана', '192.0.2.10', '192.0.2.11', 'Secret stream name', 'Фойє', 'evil.example', 'javascript', '<script>']) {
+      expect(json, secret).not.toContain(secret);
+    }
+    expect(json).not.toMatch(/"name"/);
+    expect(pub.scenes?.map((s) => s.id)).toEqual(['hall', 'live', 'evil', 'http', 'js', 'note']);
+    expect(pub.scenes?.[1].options).toEqual({ streamUrl: 'https://www.twitch.tv/vade_club', muted: true });
+    for (const i of [2, 3, 4]) expect(pub.scenes?.[i].options?.streamUrl, String(i)).toBeUndefined();
+    const note = pub.scenes?.[5].options;
+    expect(note?.title?.startsWith('Turniej ')).toBe(true);
+    expect(note?.title?.length).toBeLessThanOrEqual(120);
+    expect(note?.body?.length).toBeLessThanOrEqual(600);
+    expect(note?.severity).toBe('urgent');
+    // a screen on an unknown scene falls back to the first scene
+    expect(pub.screens).toEqual([
+      { id: 'lobby-1', sceneId: 'live' },
+      { id: 'bar', sceneId: 'hall' },
+      { id: 's-evil', sceneId: 'evil' },
+      { id: 's-http', sceneId: 'http' },
+      { id: 's-js', sceneId: 'js' },
+      { id: 's-note', sceneId: 'note' },
+    ]);
+    // The generated site sanitizer (same function) drops names from a raw v3 POST as well
+    const raw = { schemaVersion: 3, scenes: [{ id: 'a', name: 'Leak', type: 'night', options: { dimOpacity: 5 } }] };
+    const fromRaw = sanitizePublicTvConfig(raw);
+    expect(JSON.stringify(fromRaw)).not.toContain('Leak');
+    expect(fromRaw.scenes).toEqual([{ id: 'a', type: 'night', options: { dimOpacity: 0.9 } }]);
+  });
+
+  it('publishes schedules, seasonal theme, crop and ticker without names, Wi-Fi texts or unknown fields (tasks 14-15)', () => {
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+    const local = {
+      ...defaultTvConfig(),
+      seasonalTheme: 'snow',
+      ticker: {
+        enabled: true,
+        speed: 90,
+        text: { pl: 'Turniej w sobotę <b>', ua: 'WIFI:T:WPA;S:VADE;P:TEST-secret-pass;;', en: 'Wi-Fi: VADE / TEST-secret-pass' },
+        note: 'Ivan 192.0.2.10',
+      },
+      scenes: [
+        { id: 'hall', name: 'Зал біля каси Івана', type: 'map_promo', options: { largeCounters: true } },
+        { id: 'night', name: 'Night for Ivan', type: 'night' },
+      ],
+      screens: [
+        {
+          id: 'lobby-1',
+          name: 'Фойє біля каси Івана',
+          sceneId: 'hall',
+          seasonalTheme: 'halloween',
+          schedule: [{ days: [5, 6], from: '22:00', to: '06:00', sceneId: 'night', name: 'Ivan rule', ip: '192.0.2.11' }],
+          ip: '192.0.2.12',
+        },
+      ],
+      slides: [
+        {
+          id: 's1',
+          enabled: true,
+          imageDataUrl: png,
+          mode: 'image_only',
+          focusX: 30,
+          focusY: 70,
+          zoom: 1.5,
+          days: [1, 2],
+          timeFrom: '10:00',
+          timeTo: '18:00',
+          note: 'Ivan 02:00:00:00:00:01',
+        },
+        // a LAN-only video asset never reaches the website (only /media/ videos do)
+        { id: 's2', enabled: true, imageDataUrl: '/tv-assets/0123456789abcdef.mp4', mode: 'image_only' },
+      ],
+    };
+    const pub = toPublicTvConfig(local as unknown as Parameters<typeof toPublicTvConfig>[0]);
+    const json = JSON.stringify(pub);
+    for (const secret of ['Фойє', 'Івана', 'Ivan', '192.0.2.', '02:00:00:00:00:01', 'TEST-secret-pass', 'WIFI:', '/tv-assets/']) {
+      expect(json, secret).not.toContain(secret);
+    }
+    expect(json).not.toMatch(/"name"|"ip"|"note"|localServer/);
+    expect(pub.seasonalTheme).toBe('snow');
+    expect(pub.ticker).toEqual({ enabled: true, speed: 90, text: { pl: 'Turniej w sobotę <b>' } });
+    expect(pub.screens).toEqual([
+      {
+        id: 'lobby-1',
+        sceneId: 'hall',
+        seasonalTheme: 'halloween',
+        schedule: [{ days: [5, 6], from: '22:00', to: '06:00', sceneId: 'night' }],
+      },
+    ]);
+    expect(pub.slides[0]).toMatchObject({ focusX: 30, focusY: 70, zoom: 1.5, days: [1, 2], timeFrom: '10:00', timeTo: '18:00' });
+    expect(pub.slides[1].imageDataUrl).toBe('');
+    // The site-side sanitizer (same function, generated) gives the same result from a raw POST.
+    expect(sanitizePublicTvConfig(JSON.parse(JSON.stringify(local)), pub.updatedAt)).toEqual(pub);
+  });
+
   it('strips IPs, MACs, PC names, and service notes from public map layout', () => {
     const res = toPublicMapLayout({
       version: 1,
@@ -573,6 +694,14 @@ describe('generated site schema bundles', () => {
             { id: 'p', qrText: 'https://vade.pl', bgColor: '#ABCDEF', qrImageDataUrl: png },
           ],
         },
+        {
+          schemaVersion: 3,
+          seasonalTheme: 'halloween',
+          ticker: { enabled: true, speed: 999, text: { pl: ' Hej ', uk: 'WIFI:S:x;;', en: 'E'.repeat(900) } },
+          slides: [{ id: 's', imageDataUrl: png, focusX: -5, focusY: 'x', zoom: 9, days: [7, 0, 0], timeFrom: '9:00', timeTo: '24:00' }],
+          scenes: [{ id: 'n', name: 'Leak', type: 'night' }],
+          screens: [{ id: 'tv-1', name: 'Leak', sceneId: 'n', seasonalTheme: 'snow', schedule: [{ days: [1], from: '1:00', to: '2:00', sceneId: 'n' }, { from: 'x' }] }],
+        },
       ];
       for (const payload of tvPayloads) {
         expect(siteTv.validatePublicTvPayload(payload)).toEqual(validatePublicTvPayload(payload));
@@ -583,6 +712,44 @@ describe('generated site schema bundles', () => {
       expect(siteMap.LANDMARK_KINDS).toEqual(LANDMARK_KINDS);
       expect(siteMap.MAX_MAP_LAYOUT_BYTES).toBe(MAX_MAP_LAYOUT_BYTES);
       expect(siteMap.PUBLIC_MAP_LIMITS).toEqual(PUBLIC_MAP_LIMITS);
+
+      // Task 13 review: scene announcement drops WIFI:/password text on RAW fields, and unreferenced scenes are omitted
+      const scenePrivacyRaw = {
+        schemaVersion: 3,
+        updatedAt: 1700000900,
+        scenes: [
+          { id: 'main', name: 'Main Editor Label', type: 'map_promo' },
+          {
+            id: 'wifi-note',
+            name: 'Secret Room',
+            type: 'announcement',
+            options: {
+              title: 'Wi-Fi Guest',
+              body: `${'Welcome '.repeat(90)}WIFI:T:WPA;S:VADE;P:SecretPass;;`,
+              severity: 'warn',
+            },
+          },
+          { id: 'draft-only', name: 'Draft', type: 'announcement', options: { title: 'Internal Only' } },
+          { id: 'night-ref', name: 'Night', type: 'night' },
+        ],
+        screens: [
+          {
+            id: 'lobby-1',
+            name: 'Lobby Display',
+            sceneId: 'wifi-note',
+            schedule: [{ days: [5], from: '22:00', to: '06:00', sceneId: 'night-ref' }],
+          },
+        ],
+      };
+      const pubSceneLocal = toPublicTvConfig(scenePrivacyRaw as never);
+      expect(siteTv.sanitizePublicTvConfig(scenePrivacyRaw, 999)).toEqual(
+        sanitizePublicTvConfig(scenePrivacyRaw, 999),
+      );
+      expect(pubSceneLocal.scenes?.map((s) => s.id)).toEqual(['main', 'wifi-note', 'night-ref']);
+      const wifiNoteScene = pubSceneLocal.scenes?.find((s) => s.id === 'wifi-note');
+      expect(wifiNoteScene?.options?.title).toBeUndefined();
+      expect(wifiNoteScene?.options?.body).toBeUndefined();
+      expect(JSON.stringify(pubSceneLocal)).not.toMatch(/SecretPass|Internal Only|WIFI:|Main Editor Label|Lobby Display/i);
 
       const mapInputs: unknown[] = [
         null,
@@ -600,11 +767,135 @@ describe('generated site schema bundles', () => {
           zones: [{ name: '', x: 0, y: 0, w: 2, h: 2, color: '#ABCDEF' }],
         },
       ];
-      for (const mapInput of mapInputs) {
+  for (const mapInput of mapInputs) {
         expect(siteMap.sanitizePublicMapLayout(mapInput)).toEqual(sanitizePublicMapLayout(mapInput));
       }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('computes reserved PC status from manual reservation & active tournament without leaking private note', () => {
+    const now = new Date('2026-12-05T18:15:00.000Z');
+    const freeStatus: AgentStatus = {
+      state: 'idle',
+      job: null,
+      lastJob: null,
+      nextRunAt: null,
+      pendingPower: null,
+      configRev: null,
+      steamcmdInstalled: true,
+      dryRun: false,
+      occupancy: 'free',
+    };
+    const busyStatus: AgentStatus = { ...freeStatus, occupancy: 'occupied' };
+
+    const pcs = [
+      // Active manual reservation with private note (even offline reports reserved)
+      {
+        id: 1,
+        ip: '10.0.0.1',
+        mac: 'aa:bb:cc:dd:ee:01',
+        zone: 'Regular',
+        reservation: {
+          from: '2026-12-05T18:00:00.000Z',
+          to: '2026-12-05T20:00:00.000Z',
+          note: 'PRIVATE_PHONE_0501234567_ALEX',
+        },
+      },
+      // Manual reservation already expired -> free if online & idle
+      {
+        id: 2,
+        ip: '10.0.0.2',
+        mac: 'aa:bb:cc:dd:ee:02',
+        zone: 'Regular',
+        reservation: {
+          from: '2026-12-05T14:00:00.000Z',
+          to: '2026-12-05T17:00:00.000Z',
+          note: 'EXPIRED_NOTE',
+        },
+      },
+      // Reserved via active tournament, currently free agent -> reserved
+      { id: 3, ip: '10.0.0.3', mac: 'aa:bb:cc:dd:ee:03', zone: 'Stream' },
+      // Reserved via manual reservation, but player already seated (occupied) -> occupied
+      {
+        id: 4,
+        ip: '10.0.0.4',
+        mac: 'aa:bb:cc:dd:ee:04',
+        zone: 'Regular',
+        reservation: {
+          from: '2026-12-05T18:00:00.000Z',
+          to: '2026-12-05T20:00:00.000Z',
+          note: 'SHOULD_STAY_PRIVATE',
+        },
+      },
+    ];
+
+    const rts = new Map<number, PcRuntime>([
+      [1, { pcId: 1, link: 'offline', info: null, status: null, sleeping: false, lastSeen: null, lastError: null, wolSentAt: null }],
+      [2, { pcId: 2, link: 'online', info: null, status: freeStatus, sleeping: false, lastSeen: null, lastError: null, wolSentAt: null }],
+      [3, { pcId: 3, link: 'online', info: null, status: freeStatus, sleeping: false, lastSeen: null, lastError: null, wolSentAt: null }],
+      [4, { pcId: 4, link: 'online', info: null, status: busyStatus, sleeping: false, lastSeen: null, lastError: null, wolSentAt: null }],
+    ]);
+
+    const payload = buildSitePayload(pcs, (id) => rts.get(id), now, {
+      activeTournament: {
+        status: 'active',
+        pcIds: [3],
+        startAt: '2026-12-05T18:30:00.000Z',
+      },
+    });
+
+    expect(payload.pcs).toEqual([
+      { id: 1, zone: 'Regular', status: 'reserved', reservedFrom: '2026-12-05T18:00:00.000Z' },
+      { id: 2, zone: 'Regular', status: 'free' },
+      { id: 3, zone: 'Stream', status: 'reserved', reservedFrom: '2026-12-05T18:30:00.000Z' },
+      { id: 4, zone: 'Regular', status: 'occupied' },
+    ]);
+
+    const json = JSON.stringify(payload);
+    expect(json).not.toContain('PRIVATE_PHONE_0501234567_ALEX');
+    expect(json).not.toContain('EXPIRED_NOTE');
+    expect(json).not.toContain('SHOULD_STAY_PRIVATE');
+    expect(json).not.toContain('"note"');
+
+    // Reserved PCs are NOT counted as free
+    expect(payload.pcs.filter((p) => p.status === 'free')).toHaveLength(1);
+
+    // Signature detects reservedFrom change
+    const p2 = buildSitePayload(
+      [{ ...pcs[0], reservation: { from: '2026-12-05T18:10:00.000Z', to: '2026-12-05T20:00:00.000Z' } }],
+      (id) => rts.get(id),
+      now,
+    );
+    const p1 = buildSitePayload([pcs[0]], (id) => rts.get(id), now);
+    expect(sitePayloadSignature(p1)).not.toBe(sitePayloadSignature(p2));
+
+    // Legacy site allowlist (without reserved) skips reserved entries safely without crashing
+    const LEGACY_STATE = { free: 'free', occupied: 'busy', maintenance: 'maintenance', offline: 'offline' };
+    const filtered = payload.pcs.filter((p) => Object.hasOwn(LEGACY_STATE, p.status));
+    expect(filtered.map((p) => p.id)).toEqual([2, 4]);
+  });
+
+  it('excludes role=display PCs from SitePayload and disables schedule/detector/postSessionClean in buildAgentConfig', () => {
+    const s = defaultSettings('k');
+    const gamingPc = { id: 1, ip: '10.0.0.1', mac: 'aa:bb:cc:dd:ee:01', zone: 'Regular' };
+    const displayPc = {
+      id: 91,
+      ip: '10.0.0.91',
+      mac: 'aa:bb:cc:dd:ee:91',
+      zone: 'Display',
+      role: 'display' as const,
+      screenId: 'lobby-1',
+    };
+    const payload = buildSitePayload([gamingPc, displayPc], () => undefined, new Date('2026-12-05T18:15:00.000Z'));
+    expect(payload.pcs.map((p) => p.id)).toEqual([1]);
+
+    const dispCfg = buildAgentConfig(s, displayPc);
+    expect(dispCfg.role).toBe('display');
+    expect(dispCfg.screenId).toBe('lobby-1');
+    expect(dispCfg.schedule.enabled).toBe(false);
+    expect(dispCfg.detector.enabled).toBe(false);
+    expect(dispCfg.postSessionClean.enabled).toBe(false);
   });
 });

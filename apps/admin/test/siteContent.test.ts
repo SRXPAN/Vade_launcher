@@ -1059,3 +1059,50 @@ describe('"We are live" saves and publishes in one action (review 10)', () => {
     expect(clampLiveHours('x')).toBe(4);
   });
 });
+
+describe('Site content -> LAN TV screens (task 13)', () => {
+  it('notifies LAN TV screens after save, successful pull / rollback and the live switch, never after a failure', async () => {
+    let notified = 0;
+    let pullOk = true;
+    const saved: unknown[] = [];
+    const handlers = createSiteContentIpcHandlers({
+      requireOwner: () => undefined,
+      recordAudit: () => undefined,
+      onContentChanged: () => {
+        notified += 1;
+      },
+      store: {
+        get: () => defaultSiteContent(),
+        save: (c: unknown) => {
+          saved.push(c);
+          return c as ReturnType<typeof defaultSiteContent>;
+        },
+        hasLocalFile: () => true,
+      },
+      publisher: {
+        pull: async () => (pullOk ? { ok: true } : { ok: false, error: 'x' }),
+        publish: async () => ({ ok: true }),
+        listVersions: async () => ({ ok: true, versions: [] }),
+        rollback: async () => (pullOk ? { ok: true } : { ok: false, error: 'x' }),
+        status: () => ({}),
+        ensureBaseline: async () => undefined,
+        checkRemote: async () => ({}),
+        markLocalChanged: () => undefined,
+        baselinePulledAt: () => 1,
+      } as never,
+    });
+    handlers[IPC.siteContentSave](defaultSiteContent());
+    expect(notified).toBe(1);
+    await handlers[IPC.siteContentPull]();
+    await handlers[IPC.siteContentRollback](2);
+    expect(notified).toBe(3);
+    pullOk = false;
+    await handlers[IPC.siteContentPull]();
+    await handlers[IPC.siteContentRollback](2);
+    await handlers[IPC.siteContentPublish]('note');
+    expect(notified).toBe(3);
+    const live = { ...defaultSiteContent(), liveStream: { active: false, url: 'https://www.twitch.tv/vade_club' } };
+    await handlers[IPC.siteContentSetLive](live, { active: true, autoOffHours: 2 });
+    expect(notified).toBe(4);
+  });
+});

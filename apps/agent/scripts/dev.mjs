@@ -1,4 +1,5 @@
-// Runs the agent locally in DRY-RUN mode on 127.0.0.1:7420 and restarts it on every change.
+// Runs the agent locally in DRY-RUN mode on 127.0.0.1:<port> (default 7420) and restarts it on every change.
+// Supports optional --port <n>, --data <dir>, --role <gaming|display>, --screen <id> so multiple fake PCs run side-by-side.
 // Nothing on this PC is deleted, killed or switched off. The club key is taken from the
 // admin app's settings so "npm run dev" + "npm run agent:dev" work together out of the box.
 import { spawn } from 'node:child_process';
@@ -6,8 +7,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { agentRoot, bundleWatch } from './bundle.mjs';
 
-const dataDir = path.join(agentRoot, 'dev-data');
-const outfile = path.join(agentRoot, 'dist-dev', 'agent.cjs');
+const argv = process.argv.slice(2);
+let port = 7420;
+let dataSubdir = 'dev-data';
+let role = 'gaming';
+let screenId = '';
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i];
+  if (a === '--port' && argv[i + 1]) port = Number(argv[++i]) || 7420;
+  else if (a === '--data' && argv[i + 1]) dataSubdir = argv[++i];
+  else if (a === '--role' && (argv[i + 1] === 'display' || argv[i + 1] === 'gaming')) role = argv[++i];
+  else if (a === '--screen' && argv[i + 1]) screenId = argv[++i];
+}
+
+const dataDir = path.isAbsolute(dataSubdir) ? dataSubdir : path.join(agentRoot, dataSubdir);
+const outfile = path.join(agentRoot, `dist-dev-${port}`, 'agent.cjs');
 fs.mkdirSync(dataDir, { recursive: true });
 
 const adminSettings = path.join(process.env.APPDATA ?? '', 'Vade Launcher', 'data', 'settings.json');
@@ -18,12 +32,28 @@ try {
 } catch {
   console.log('[agent:dev] admin settings not found yet — using "dev-club-key" (start the admin app first, then restart this)');
 }
-fs.writeFileSync(path.join(dataDir, 'agent.json'), JSON.stringify({ clubKey, port: 7420, bind: '127.0.0.1' }, null, 2));
+fs.writeFileSync(
+  path.join(dataDir, 'agent.json'),
+  JSON.stringify(
+    {
+      clubKey,
+      port,
+      bind: '127.0.0.1',
+      ...(role === 'display' ? { role: 'display' } : {}),
+      ...(screenId ? { screenId } : {}),
+    },
+    null,
+    2,
+  ),
+);
 
 let child = null;
 const restart = () => {
   if (child) child.kill();
-  child = spawn(process.execPath, [outfile, 'run', '--dry-run', '--data', dataDir], { stdio: 'inherit' });
+  const args = [outfile, 'run', '--dry-run', '--data', dataDir, '--port', String(port)];
+  if (role === 'display') args.push('--role', 'display');
+  if (screenId) args.push('--screen', screenId);
+  child = spawn(process.execPath, args, { stdio: 'inherit' });
 };
 const ctx = await bundleWatch(outfile, () => {
   console.log('[agent:dev] (re)start');

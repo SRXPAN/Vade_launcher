@@ -256,16 +256,23 @@ export interface SiteSettings {
   heartbeatSec: number;
   /** Status changes are collected for this long before one request is sent */
   debounceSec: number;
-  /** Max successful requests per UTC day (Cloudflare KV Free: 1000 writes/day). 0 = unlimited */
+  /** Max successful requests per UTC day (guards Cloudflare D1 writes / site quota). 0 = unlimited */
   dailyLimit: number;
 }
 
 /** What the public booking map gets. No IPs, MACs, names, keys or logs. */
-export type PublicPcStatus = 'free' | 'occupied' | 'maintenance' | 'offline';
+export type PublicPcStatus = 'free' | 'occupied' | 'reserved' | 'maintenance' | 'offline';
+
+export interface PcReservation {
+  from: string;
+  to: string;
+  /** Internal staff note; never published to the public website or kiosk. */
+  note?: string;
+}
 
 export interface SitePayload {
   updatedAt: string;
-  pcs: Array<{ id: number; zone: string; status: PublicPcStatus }>;
+  pcs: Array<{ id: number; zone: string; status: PublicPcStatus; reservedFrom?: string }>;
 }
 
 export type ThemeMode = 'light' | 'dark' | 'system';
@@ -318,12 +325,23 @@ export type AuditAction =
   | 'tv.publish'
   | 'tv.server_toggle'
   | 'tv.server_restart'
+  | 'tv.video_import'
   | 'site.content_save'
   | 'tv.screen_command'
+  | 'tv.announce'
+  | 'tournament.start'
+  | 'tournament.finish'
   | 'site.content_publish'
   | 'site.content_rollback'
   | 'media.upload'
   | 'media.delete'
+  | 'display.open'
+  | 'display.reload'
+  | 'display.power'
+  | 'rules.save'
+  | 'rules.trigger'
+  | 'rules.kill_switch'
+  | 'rules.dry_run_toggle'
   | (string & {});
 
 export interface AuditEntry {
@@ -397,6 +415,8 @@ export interface PcOverrides {
   updateAppIds?: number[];
 }
 
+export type AgentRole = 'gaming' | 'display';
+
 export interface PcRecord {
   /** Table number, unique. Also defines the schedule slot. */
   id: number;
@@ -405,8 +425,13 @@ export interface PcRecord {
   mac: string;
   zone: Zone;
   name?: string;
+  /** Default 'gaming'; 'display' marks a TV stick / mini-PC managed under TV Screens. */
+  role?: AgentRole;
+  /** Kiosk screen ID opened by this display agent (?screen=<id>). */
+  screenId?: string;
   overrides?: PcOverrides;
   serviceNote?: PcServiceNote;
+  reservation?: PcReservation | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -426,6 +451,8 @@ export interface AgentConfigPayload {
   /** Hash of the payload, lets both sides see whether the agent is up to date */
   rev: string;
   pcId: number;
+  role?: AgentRole;
+  screenId?: string;
   maintenance: MaintenanceConfig;
   schedule: AgentSchedule;
   detector: DetectorSettings;
@@ -556,6 +583,9 @@ export interface AgentStatus {
   health?: HardwareHealth | null;
   /** Agent's local Date.now() epoch ms when this status was built (for NTP drift detection) */
   agentTimeMs?: number;
+  role?: AgentRole;
+  screenId?: string;
+  display?: DisplayStatusResult | null;
 }
 
 export interface AgentNic {
@@ -571,6 +601,8 @@ export interface AgentInfo {
   nics: AgentNic[];
   os: string;
   startedAt: string;
+  role?: AgentRole;
+  screenId?: string;
 }
 
 export type LogLevel = 'info' | 'warn' | 'error' | 'steam';
@@ -715,15 +747,137 @@ export interface DeployFileResult {
 }
 
 /* ------------------------------------------------------------------ */
+/* Display Agent & TV Power Control (Task 18)                          */
+/* ------------------------------------------------------------------ */
+
+export type DisplayPowerState = 'on' | 'off';
+export type DisplayPowerMethod = 'cec' | 'monitor' | 'dry-run' | 'none';
+
+export interface DisplayOpenArgs {
+  url: string;
+}
+
+export interface DisplayPowerArgs {
+  state: DisplayPowerState;
+}
+
+export interface DisplayActionResult {
+  ok: boolean;
+  method?: DisplayPowerMethod;
+  message: string;
+}
+
+export interface DisplayStatusResult {
+  running: boolean;
+  browser: 'edge' | 'chrome' | null;
+  pid: number | null;
+  url: string | null;
+  screenId?: string;
+  power: 'on' | 'off' | 'unknown';
+  cecAvailable: boolean;
+  watchdogActive: boolean;
+  restartCount: number;
+  lastLaunchAt: string | null;
+}
+
+/* ------------------------------------------------------------------ */
 /* TV Kiosk Display Config                                            */
 /* ------------------------------------------------------------------ */
 
-export type TvSchemaVersion = 1 | 2;
+export type TvSchemaVersion = 1 | 2 | 3;
 export type TvLang = 'pl' | 'ua' | 'en';
 export type TvSlideMode = 'image_only' | 'with_text';
 export type TvQrSource = 'upload' | 'generate';
 export type TvQrBgType = 'color' | 'image';
 export type TvQrScope = 'lan' | 'public' | 'both';
+export type TvSceneType =
+  | 'map_promo'
+  | 'map_only'
+  | 'promo_full'
+  | 'prices'
+  | 'stream'
+  | 'announcement'
+  | 'night'
+  | 'tournament';
+export type TvAnnouncementSeverity = 'info' | 'warn' | 'urgent';
+export type TvSeasonalTheme = 'none' | 'snow' | 'halloween';
+
+export type TvAnnouncementText = string | { pl?: string; ua?: string; en?: string };
+
+export interface TvAnnouncementOverlay {
+  text: TvAnnouncementText;
+  until: string;
+  screens?: string[];
+  severity?: TvAnnouncementSeverity;
+}
+
+export type TournamentFormat = 'single_elimination' | 'table';
+export type TournamentStatus = 'draft' | 'active' | 'finished';
+export type TournamentMatchStatus = 'pending' | 'live' | 'done';
+
+export interface TournamentMatch {
+  id: string;
+  round: number;
+  slot: number;
+  teamA: string;
+  teamB: string;
+  scoreA?: number;
+  scoreB?: number;
+  winner?: string;
+  pcIds?: number[];
+  status: TournamentMatchStatus;
+}
+
+export interface TournamentStanding {
+  participant: string;
+  played: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  scoreFor: number;
+  scoreAgainst: number;
+  points: number;
+}
+
+export interface Tournament {
+  id: string;
+  name: string;
+  game: string;
+  startAt: string;
+  pcIds: number[];
+  participants: string[];
+  format: TournamentFormat;
+  matches: TournamentMatch[];
+  status: TournamentStatus;
+  screenIds: string[];
+  previousScreenScenes?: Record<string, string>;
+  notifiedT10?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type PublicTournament = Omit<Tournament, 'previousScreenScenes' | 'notifiedT10'>;
+
+export interface TvSceneOptions {
+  streamUrl?: string;
+  muted?: boolean;
+  title?: string;
+  body?: string;
+  severity?: TvAnnouncementSeverity;
+  dimOpacity?: number;
+  slideTag?: string;
+  showPackages?: boolean;
+  showClock?: boolean;
+  largeCounters?: boolean;
+  tournamentId?: string;
+}
+
+export interface TvScene {
+  id: string;
+  name: string;
+  type: TvSceneType;
+  options?: TvSceneOptions;
+}
 
 export interface TvSlide {
   id: string;
@@ -735,6 +889,13 @@ export interface TvSlide {
   durationSec?: number;
   startAt?: string | null;
   endAt?: string | null;
+  days?: number[];
+  timeFrom?: string;
+  timeTo?: string;
+  tags?: string[];
+  focusX?: number;
+  focusY?: number;
+  zoom?: number;
 }
 
 export interface TvQrCard {
@@ -751,10 +912,31 @@ export interface TvQrCard {
   scope?: TvQrScope;
 }
 
+export interface TvScreenScheduleRule {
+  days: number[];
+  from: string;
+  to: string;
+  sceneId: string;
+}
+
 export interface TvScreenConfig {
   id: string;
   name: string;
   sceneId: string;
+  schedule?: TvScreenScheduleRule[];
+  seasonalTheme?: TvSeasonalTheme;
+}
+
+export interface TvTickerText {
+  pl?: string;
+  ua?: string;
+  en?: string;
+}
+
+export interface TvTickerConfig {
+  enabled: boolean;
+  speed: number;
+  text: TvTickerText;
 }
 
 export interface TvDisplayConfig {
@@ -765,17 +947,36 @@ export interface TvDisplayConfig {
   localServerEnabled: boolean;
   localServerPort: number;
   autoPublish?: boolean;
+  seasonalTheme?: TvSeasonalTheme;
+  ticker?: TvTickerConfig;
+  announcement?: TvAnnouncementOverlay | null;
+  announcementTemplates?: string[];
+  activeTournament?: PublicTournament | null;
   slides: TvSlide[];
   qrCards: TvQrCard[];
+  scenes: TvScene[];
   screens: TvScreenConfig[];
 }
 
-/** A screen as published to the website: only the id (heartbeat allow-list) and its scene — never the name. */
+/**
+ * A screen as published to the website: the id (heartbeat allow-list), its scene, scene schedule and seasonal theme —
+ * never the name.
+ */
 export interface PublicTvScreenConfig {
   id: string;
   sceneId: string;
+  schedule?: TvScreenScheduleRule[];
+  seasonalTheme?: TvSeasonalTheme;
 }
 
-export type PublicTvDisplayConfig = Omit<TvDisplayConfig, 'localServerEnabled' | 'localServerPort' | 'autoPublish' | 'screens'> & {
+/** A scene as published to the website: no name (an editor label that stays in the LAN). */
+export type PublicTvScene = Omit<TvScene, 'name'>;
+
+export type PublicTvDisplayConfig = Omit<
+  TvDisplayConfig,
+  'localServerEnabled' | 'localServerPort' | 'autoPublish' | 'announcementTemplates' | 'screens' | 'scenes'
+> & {
+  /** Missing in configs stored by schemaVersion 1/2 launchers: readers treat it as one map_promo scene. */
+  scenes?: PublicTvScene[];
   screens?: PublicTvScreenConfig[];
 };

@@ -26,31 +26,31 @@
 | 03 | Одна карта залу | `готово` | `feat/02-wifi-lan-only`: launcher #4, site #7 (03 + правки рецензії) | `MapLayout` і санітайзер у `@vade/protocol` (локально до `80×64`, на сайт — `64×64`, `500` ПК; ширша карта стискається або публікація відмовляє з `map_too_large`), `MapPublisher` (debounce 5 с, автоповтор, аудит кожної спроби), `/api/map-layout` (D1 `map_layout`, `max-age=60`, ліміт 256 КБ, лише геометрія й номери столів) і `vade/club-map.js` із fallback на `SLOTS` |
 | 04 | Автопублікація TV | `готово` | `feat/04-tv-autopublish` (launcher) | `autoPublish` (`true` за замовч., debounce 3 с, backoff 30 с → 2 хв → 10 хв), `TvPublisher.checkRemote()` (кожні 5 хв + при відкритті `TvView`/`SiteView`) та аудит `tv.publish` для кожної публікації (Р9 закрито) |
 | 05 | Надійний TV-сервер | `готово` | `feat/05-tv-server-reliable` (launcher) | Автоповтор 5 с → 30 с → 2 хв (далі що 2 хв) зі скиданням при старті, `tv:server-restart` (кнопка + аудит `tv.server_restart`), кільцевий лог на 200 подій у `TvView` (Р8 закрито) |
-| 06 | Один кіоск і одна схема | `в роботі` | `feat/06-unified-kiosk-schema` (launcher + site) | Р2, Р3. Обмеження `security/hardening`: CSP без `'unsafe-inline'` у `style-src`; `tests/web-security.test.mjs` забороняє inline `style=` у `tv.js` і посилання на cdnjs |
-| 07 | `/api/site-content` | `не почато` | — | Залежить від рішення щодо `security/hardening` (Р1) |
-| 08 | Нові блоки сайту | `не почато` | — | Р10 |
-| 09 | Модель контенту в лаунчері | `не почато` | — | — |
-| 10 | Вкладка «Контент» | `не почато` | — | — |
-| 11 | Медіатека R2 | `не почато` | — | Потрібен R2-бакет (власник) |
-| 12 | Реєстр екранів | `не почато` | — | — |
-| 13 | Сцени | `не почато` | — | Сцена `stream` потребує `frame-src` для Twitch/YouTube у `vade/_headers` |
-| 14 | Розклад і дати банерів | `не почато` | — | — |
-| 15 | Візуальні доповнення TV | `не почато` | — | — |
-| 16 | Екстрене оголошення | `не почато` | — | — |
-| 17 | Стан reserved і турніри | `не почато` | — | SENET API — від власника, якщо є |
-| 18 | Дисплей-агент | `не почато` | — | Моделі TV, міні-ПК, USB-CEC — від власника |
-| 19 | Сповіщення | `не почато` | — | Telegram-бот або Discord-вебхук — від власника; Р6 |
-| 20 | Ранковий звіт | `не почато` | — | — |
-| 21 | Розклад по зонах | `не почато` | — | Можна відкласти |
-| 22 | Підпис коду | `не почато` | — | Сертифікат — від власника; Р7 |
-| 23 | Панель власника | `не почато` | — | Секрет `OWNER_TOKEN` — від власника |
-| 24 | Шина подій і реєстр дій | `не почато` | — | — |
-| 25 | Рушій правил | `не почато` | — | — |
-| 26 | Черга пропозицій | `не почато` | — | — |
-| 27 | LLM-рядок команд | `не почато` | — | Ключ Anthropic API і модель — від власника |
-| 28 | Помічник контенту | `не почато` | — | Той самий ключ, що для 27 |
-| 29 | Динамічне промо й аналітика | `не почато` | — | Список схвалених акцій; опційно доступ до GA4 |
-| 30 | Фінал і реліз | `не почато` | — | Р5, Р7 |
+| 06 | Один кіоск і одна схема | `готово` | `feat/06-unified-kiosk-schema` (launcher #5), `feat/06-site-generated-kiosk` (site #21) | Спільний `@vade/kiosk` (`vade/tv.{html,js,css}` через `kiosk:export`), згенеровані схеми `functions/_lib/*-schema.js` (Р2, Р3 закрито) |
+| 07 | `/api/site-content` | `готово` | `release/0.7.0` (site `feat/06-unified-kiosk-schema-v2`) | D1 `site_content` (ліміт 64 КБ, 30 версій), `GET/POST /api/site-content`, `versions`, `rollback`, `content.default.json` |
+| 08 | Нові блоки сайту | `готово` | `release/0.7.0` (site `feat/08-site-new-blocks-v2`) | `promoBar` (таймзона Warsaw, UTM, `promo_click`), винятки годин роботи, ціни, `liveStream.autoOffAt` |
+| 09 | Модель контенту в лаунчері | `готово` | `release/0.7.0` (launcher `feat/09-site-content-model-v2`) | `SiteContent` модель і санітайзер у `@vade/protocol`, `SiteContentStore`, `SiteContentPublisher`, бекап, вимога первинного pull |
+| 10 | Вкладка «Контент» | `готово` | `release/0.7.0` (launcher `feat/10-site-content-ui-v2`) | Вкладка «Сайт → Контент» лише «Власник», 4 мови, `SaveBar`, відкат, перегляд, вирівняно з `SiteContentPreview` |
+| 11 | Медіатека R2 | `готово` | `release/0.7.0` (launcher + site `feat/11-media-r2-v2`) | R2 `MEDIA`: `/api/media`, `/media/<key>` (`immutable`), WebP/JPG/PNG ≤ 2 МБ, MP4/WebM ≤ 30 МБ, пагінація > 1000, захист використовуваних файлів |
+| 12 | Реєстр екранів | `готово` | `release/0.7.0` (launcher + site `feat/12-screens-registry-v2`) | `?screen=<id>`, LAN SSE `hello`/`reload`/`identify`, `POST/GET /api/tv-heartbeat`, публічно лише `{id, sceneId}` без назв екранів |
+| 13 | Сцени | `готово` | `release/0.7.0` (з правками рецензії 13) | 7 модульних сцен (`schemaVersion: 3`), Twitch на LAN показує заглушку (YouTube працює), приватна фільтрація сцен |
+| 14 | Розклад і дати банерів | `готово` | `release/0.7.0` | `startAt`/`endAt`/`days`/`timeFrom`/`timeTo`, `resolveScreenState` (Warsaw DST, північ), редактор розкладу, фільтр прострочених |
+| 15 | Візуальні доповнення TV | `готово` | `release/0.7.0` | `seasonalTheme` (сніг/гелловін, prefers-reduced-motion), фокус/зум, великі лічильники, бігучий рядок, відео-банери, UTM на QR |
+| 16 | Екстрене оголошення | `готово` | `release/0.7.0` | «Оголошення» 1/3 мови 1–30 хв, шаблони, `diag.notify` (з підтвердженням на зайнятих), LAN SSE + `/api/tv-config` |
+| 17 | Стан reserved і турніри | `готово` | `release/0.7.0` | `reserved` («заброньовано з HH:MM», `ERR_RESERVED`, без витоку нотаток), `TournamentManager`, сітки 4/8/16 + таблиця, сцена `tournament` |
+| 18 | Дисплей-агент | `готово` | `release/0.7.0` | `role: 'display'`, `display.{open,reload,power,status}`, вочдог `--kiosk` у сесії користувача, `cec-client` / fallback монітора |
+| 19 | Сповіщення | `не почато` | — | Відкладено після 0.7.0; Telegram-бот або Discord-вебхук — від власника; Р6 |
+| 20 | Ранковий звіт | `не почато` | — | Відкладено після 0.7.0 |
+| 21 | Розклад по зонах | `не почато` | — | Відкладено після 0.7.0 |
+| 22 | Підпис коду | `готово` | `feat/22-code-signing` / `release/0.7.0` | Підтримка `.pfx` і Azure Trusted Signing, перевірка підпису в CI, Node 26 + `draft` у `release.yml` (Р7 закрито); без секретів збірка непідписана |
+| 23 | Панель власника | `не почато` | — | Відкладено після 0.7.0; секрет `OWNER_TOKEN` — від власника |
+| 24 | Шина подій і реєстр дій | `не почато` | — | Відкладено як окреме завдання (мінімальна шина й реєстр реалізовані у 25) |
+| 25 | Рушій правил | `готово` | `release/0.7.0` | `ClubEventBus`, `ActionRegistry` (15 дій), `RulesStore`, `RulesEngine` (`dryRun`, `cooldownMin`, ≤ 20 дій/хв, вимикач «Зупинити агента») |
+| 26 | Черга пропозицій | `не почато` | — | Відкладено після 0.7.0 |
+| 27 | LLM-рядок команд | `не почато` | — | Відкладено після 0.7.0; ключ Anthropic API і модель — від власника |
+| 28 | Помічник контенту | `не почато` | — | Відкладено після 0.7.0; той самий ключ, що для 27 |
+| 29 | Динамічне промо й аналітика | `не почато` | — | Відкладено після 0.7.0; список акцій і GA4 |
+| 30 | Фінал і реліз | `готово` | `release/0.7.0` (`v0.7.0-rc1`) | Dev-стенд E2E, оновлена документація та `DEPLOY_CHECKLIST.md`, `CHANGELOG.md`, `TEST-0.7.0.md`, версія `0.7.0` (Р5, Р7 закрито) |
 
 ## Звірка тверджень аудиту
 
@@ -121,15 +121,9 @@
   - 500 ПК — більше за `MAX_PCS = 100` у `club-status.js` на `security/hardening`.
 
   У 03 спершу перенести `MAP_LIMITS` у `packages/protocol`, а ліміти сайту брати звідти.
-- **Р5. Застарілі згадки KV замість D1.** Зустрічаються в:
-  - `apps/admin/src/main/sitePublisher.ts:38`;
-  - `packages/protocol/src/defaults.ts:177`, `types.ts:259`;
-  - `apps/admin/src/renderer/SiteView.tsx:126`, `:257`;
-  - `docs/ARCHITECTURE.md:149`, `docs/SITE_INTEGRATION.md` (приклад Worker + KV).
-
-  Сайт працює на D1 (`vade-pcs`).
-- **Р6. Наявні секрети не шифруються.** `safeStorage` ніде не використовується. `site.token` і `security.clubKey` лежать у `settings.json` відкритим текстом. ZIP-бекап містить увесь `settings.json` без змін: `clubKey`, `pinHash`, `site.token` (`backup.ts:124-134`). Кожен ігровий ПК теж тримає `clubKey` відкритим текстом в `agent.json`. Правило «секрети — через safeStorage» поки порушене. Окремого завдання на це немає: пропоную додати в 19 (там safeStorage уже потрібен для токенів Telegram/Discord) або виділити окреме завдання.
-- **Р7. CI не збере агента.** `.github/workflows/release.yml` ставить Node 22, а `apps/agent/scripts/build.mjs` викликає `node --build-sea` — цього прапорця в Node 22 немає (локально Node 26). Реліз через GitHub Actions, найімовірніше, впаде на `npm run dist`. Виправити в 22 або 30.
+- **Р5. Застарілі згадки KV замість D1 (виправлено у 30).** Оновлено `types.ts`, `defaults.ts`, `sitePublisher.ts`, `SiteView.tsx`, `docs/ARCHITECTURE.md`, `docs/SITE_INTEGRATION.md` під D1/R2.
+- **Р6. Наявні секрети не шифруються.** `safeStorage` ніде не використовується. `site.token` і `security.clubKey` лежать у `settings.json` відкритим текстом. ZIP-бекап містить увесь `settings.json` без змін: `clubKey`, `pinHash`, `site.token` (`backup.ts:124-134`). Кожен ігровий ПК теж тримає `clubKey` відкритим текстом в `agent.json`. Правило «секрети — через safeStorage» поки порушене. Залишено для завдання 19.
+- **Р7. CI не збере агента (виправлено у 22/30).** У `.github/workflows/release.yml` встановлено Node 26 (`node --build-sea`), `draft: true`, `prerelease`, збірку `VadeAgent-*.zip` і `SHA256SUMS.txt`.
 - **Р8. TV-сервер** не «назавжди з помилкою»: автоповтору немає, але `reconfigure()` (збереження TV-конфігу, перемикач сервера) пробує запуститись знову.
 - **Р9. `AuditAction 'tv.publish'`** уже існує і пишеться лише при успішній публікації (для 04).
 - **Р10. TikTok Pixel і Microsoft Clarity блокуватиме CSP.** `vade/app.js` уміє їх завантажувати, але CSP у `vade/_headers` (на обох гілках) не дозволяє `analytics.tiktok.com` і `clarity.ms`. Поки їхні ID у `config.js` порожні, це не проявляється (для 08: подія `promo_click` у TikTok).
@@ -241,3 +235,9 @@
 - **Файли (site)**: `functions/_lib/{tv-schema,map-schema}.js` (згенеровані), `functions/api/{tv-config,map-layout}.js`, `vade/{tv.html,tv.js,tv.css}` (експортовані з `packages/kiosk`), `tests/api.test.mjs`.
 - **Зміни**: єдиний кіоск `packages/kiosk` (HTML/CSS/TS без фреймворку, збирається esbuild у `dist/`) для LAN (SSE `/api/events` + Wi-Fi/LAN QR) і сайту (опитування 30 с + без `'unsafe-inline'`/`style=`), заміна `renderKioskHtml()` у `tvServer.ts`, `npm run kiosk:export -- <шлях до vade/>`, генератор `functions/_lib/{tv,map}-schema.js` із `packages/protocol`, `schemaVersion: 2` у `TvDisplayConfig` (сайт приймає 1 і 2), скріншоти «до»/«після» 1920×1080 у Playwright.
 - **Гілки**: `feat/06-unified-kiosk-schema` (від `feat/05-tv-server-reliable` у launcher; від `feat/03-map-publish` у site).
+
+### R (07–18, 22, 25, 30) — Release Candidate `0.7.0` (`v0.7.0-rc1`)
+
+- **Гілка**: `release/0.7.0` від актуального `main` в обох репозиторіях (з перенесенням 13 + правки рецензії 13, 14–15, 16–17, 18, 25, 22, 30; `main` не змінено).
+- **Тег і pre-release**: `v0.7.0-rc1` (`draft: true`, `prerelease: true`) із `VadeLauncher-Setup-0.7.0.exe`, `VadeAgent-0.7.0.zip`, `SHA256SUMS.txt`, `latest.yml`, `*.blockmap`.
+- **Документи**: `CHANGELOG.md`, `docs/DEPLOY_CHECKLIST.md`, `TEST-0.7.0.md` (чекліст тестування 01–18, 22, 25, 30 для власника, сценарії відмов, «Не перевірено» та шаблон баг-репорту).

@@ -1,33 +1,71 @@
 import { isSafeMediaImageUrl, isSafeMediaUrl } from './media';
+import { formatHHMM, parseHHMM } from './schedule';
 import { deriveSiteEndpointUrl } from './siteUrl';
-import { sanitizeTimestampIso } from './warsawTime';
+import { toPublicTournament } from './tournament';
+import { sanitizeTimestampIso, WARSAW_TIMEZONE } from './warsawTime';
 import type {
   PublicTvDisplayConfig,
+  PublicTvScene,
   PublicTvScreenConfig,
+  TvAnnouncementOverlay,
+  TvAnnouncementSeverity,
+  TvAnnouncementText,
   TvDisplayConfig,
   TvLang,
   TvQrBgType,
   TvQrCard,
   TvQrScope,
   TvQrSource,
+  TvScene,
+  TvSceneOptions,
+  TvSceneType,
   TvScreenConfig,
+  TvScreenScheduleRule,
+  TvSeasonalTheme,
   TvSlide,
   TvSlideMode,
+  TvTickerConfig,
+  TvTickerText,
 } from './types';
 
-export const TV_SCHEMA_VERSION = 2 as const;
-export const SUPPORTED_TV_SCHEMA_VERSIONS = [1, 2] as const;
+export const TV_SCHEMA_VERSION = 3 as const;
+export const SUPPORTED_TV_SCHEMA_VERSIONS = [1, 2, 3] as const;
 export const DEFAULT_TV_SCREEN_ID = 'default' as const;
 export const DEFAULT_TV_SCENE_ID = 'map_promo' as const;
 export const TV_SCREEN_ID_RE = /^[a-zA-Z0-9-]{1,32}$/;
+export const TV_SCENE_TYPES: readonly TvSceneType[] = [
+  'map_promo',
+  'map_only',
+  'promo_full',
+  'prices',
+  'stream',
+  'announcement',
+  'night',
+  'tournament',
+] as const;
+export const TV_SEASONAL_THEMES: readonly TvSeasonalTheme[] = ['none', 'snow', 'halloween'] as const;
+export const TV_DEFAULT_ANNOUNCEMENT_TEMPLATES = [
+  'Зал закривається о 00:00',
+  'Турнір починається через 10 хв',
+] as const;
 
 export const TV_LIMITS = {
   maxSlides: 8,
   maxQrCards: 4,
   maxScreens: 64,
+  maxScenes: 24,
+  maxScheduleRules: 24,
   minDurationSec: 5,
   maxDurationSec: 30,
   defaultDurationSec: 8,
+  minFocus: 0,
+  maxFocus: 100,
+  minZoom: 1,
+  maxZoom: 2,
+  minTickerSpeed: 20,
+  maxTickerSpeed: 200,
+  defaultTickerSpeed: 70,
+  maxTickerTextLen: 400,
   minPort: 1024,
   maxPort: 65535,
   maxDataUrlBytes: 1_500_000,
@@ -42,7 +80,8 @@ export interface TvPayloadValidationError {
 }
 
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:webp|jpeg|jpg|png|svg\+xml);base64,[A-Za-z0-9+/=]+$/i;
-const SAFE_LOCAL_ASSET_RE = /^\/tv-assets\/[a-f0-9]{16}\.(?:webp|jpg|jpeg|png|svg)$/i;
+const SAFE_LOCAL_ASSET_RE = /^\/tv-assets\/[a-f0-9]{16}\.(?:webp|jpg|jpeg|png|svg|mp4|webm)$/i;
+const SAFE_LOCAL_CARD_ASSET_RE = /^\/tv-assets\/[a-f0-9]{16}\.(?:webp|jpg|jpeg|png|svg)$/i;
 const SAFE_PUBLIC_DATA_IMAGE_RE = /^data:image\/(?:webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/i;
 const SAFE_PUBLIC_LOCAL_ASSET_RE = /^\/tv-assets\/[a-f0-9]{16}\.(?:webp|jpg|jpeg|png)$/i;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -99,7 +138,7 @@ export function isSafePublicTvImageRef(v: unknown): v is string {
 }
 
 function isSafeTvCardImageRef(v: unknown): v is string {
-  return matchesSafeImageRef(v, SAFE_DATA_IMAGE_RE, SAFE_LOCAL_ASSET_RE) || isSafeMediaImageUrl(v);
+  return matchesSafeImageRef(v, SAFE_DATA_IMAGE_RE, SAFE_LOCAL_CARD_ASSET_RE) || isSafeMediaImageUrl(v);
 }
 
 function isSafePublicTvCardImageRef(v: unknown): v is string {
@@ -142,15 +181,290 @@ function clampInt(v: unknown, min: number, max: number, fallback: number): numbe
   return Math.min(max, Math.max(min, Math.round(n)));
 }
 
-function cleanUniqueId(raw: unknown, used: Set<string>, prefix: string): string {
-  let id = typeof raw === 'string' ? raw.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) : '';
+function cleanUniqueId(raw: unknown, used: Set<string>, prefix: string, maxLen = 48): string {
+  let id = typeof raw === 'string' ? raw.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, maxLen) : '';
   if (!id || used.has(id)) {
     let n = used.size + 1;
-    while (used.has(`${prefix}-${n}`)) n++;
-    id = `${prefix}-${n}`;
+    while (used.has(`${prefix}-${n}`.slice(0, maxLen))) n++;
+    id = `${prefix}-${n}`.slice(0, maxLen);
   }
   used.add(id);
   return id;
+}
+
+const SLIDE_TAG_RE = /^[a-z0-9_-]{1,24}$/;
+const TWITCH_HOSTS = new Set(['twitch.tv', 'www.twitch.tv', 'm.twitch.tv', 'player.twitch.tv']);
+const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'www.youtube-nocookie.com']);
+const TWITCH_CHANNEL_RE = /^[a-zA-Z0-9_]{1,32}$/;
+const YOUTUBE_VIDEO_RE = /^[a-zA-Z0-9_-]{11}$/;
+
+function cleanSlideTag(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const clean = raw.replace(INVISIBLE_FORMAT_RE, '').trim().toLowerCase();
+  return SLIDE_TAG_RE.test(clean) ? clean : '';
+}
+
+function sanitizeSlideTags(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (out.length >= 8) break;
+    const tag = cleanSlideTag(item);
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+/**
+ * Resolves a safe Twitch or YouTube stream link into an embeddable player URL.
+ * Returns null for unsupported hosts, unsafe schemes, or missing channel/video IDs.
+ */
+export function resolveStreamEmbedUrl(
+  rawUrl: unknown,
+  parentHost = 'localhost',
+  muted = true,
+): { provider: 'twitch' | 'youtube'; embedUrl: string; label: string; canonicalUrl: string } | null {
+  if (typeof rawUrl !== 'string') return null;
+  const cleaned = rawUrl.replace(INVISIBLE_FORMAT_RE, '').trim();
+  if (!cleaned || cleaned.length > 300) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+  const host = parsed.hostname.toLowerCase();
+
+  if (TWITCH_HOSTS.has(host)) {
+    let channel = '';
+    if (host === 'player.twitch.tv') {
+      channel = (parsed.searchParams.get('channel') ?? '').trim();
+    } else {
+      const segs = parsed.pathname.split('/').filter(Boolean);
+      if (segs.length === 1) channel = segs[0] ?? '';
+    }
+    if (!TWITCH_CHANNEL_RE.test(channel)) return null;
+    const safeParent = /^[a-zA-Z0-9.-]{1,128}$/.test(parentHost) ? parentHost : 'localhost';
+    const embedUrl = `https://player.twitch.tv/?channel=${encodeURIComponent(channel)}&parent=${encodeURIComponent(safeParent)}&muted=${muted ? 'true' : 'false'}&autoplay=true`;
+    return {
+      provider: 'twitch',
+      embedUrl,
+      label: `twitch.tv/${channel}`,
+      canonicalUrl: `https://www.twitch.tv/${channel}`,
+    };
+  }
+
+  if (YOUTUBE_HOSTS.has(host)) {
+    let videoId = '';
+    if (host === 'youtu.be') {
+      videoId = parsed.pathname.split('/').filter(Boolean)[0] ?? '';
+    } else {
+      const segs = parsed.pathname.split('/').filter(Boolean);
+      if (parsed.pathname === '/watch') {
+        videoId = parsed.searchParams.get('v') ?? '';
+      } else if ((segs[0] === 'embed' || segs[0] === 'live') && segs[1]) {
+        videoId = segs[1];
+      }
+    }
+    if (!YOUTUBE_VIDEO_RE.test(videoId)) return null;
+    const embedUrl = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?autoplay=1&mute=${muted ? '1' : '0'}&rel=0&modestbranding=1`;
+    return {
+      provider: 'youtube',
+      embedUrl,
+      label: `youtube.com/watch?v=${videoId}`,
+      canonicalUrl: `https://www.youtube.com/watch?v=${videoId}`,
+    };
+  }
+
+  return null;
+}
+
+/** Validates and normalizes an HTTPS Twitch/YouTube stream URL to canonical form (drops query/hash; `''` if invalid). */
+export function sanitizeTvStreamUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.replace(INVISIBLE_FORMAT_RE, '').trim();
+  if (!cleaned || cleaned.length > 300) return '';
+  const resolved = resolveStreamEmbedUrl(cleaned);
+  return resolved ? resolved.canonicalUrl : '';
+}
+
+function sanitizeTimeHHMM(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const m = parseHHMM(raw);
+  return m === null ? undefined : formatHHMM(m);
+}
+
+function sanitizeDays(raw: unknown): number[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const set = new Set<number>();
+  for (const item of raw) {
+    const n = Number(item);
+    if (Number.isInteger(n) && n >= 0 && n <= 6) {
+      set.add(n);
+    }
+  }
+  return set.size > 0 ? [...set].sort((a, b) => a - b) : undefined;
+}
+
+function sanitizeFocus(raw: unknown): number | undefined {
+  if (raw === null || raw === undefined || raw === '') return undefined;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return undefined;
+  return Math.min(TV_LIMITS.maxFocus, Math.max(TV_LIMITS.minFocus, Math.round(n)));
+}
+
+function sanitizeZoom(raw: unknown): number | undefined {
+  if (raw === null || raw === undefined || raw === '') return undefined;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return undefined;
+  const clamped = Math.min(TV_LIMITS.maxZoom, Math.max(TV_LIMITS.minZoom, n));
+  return Math.round(clamped * 100) / 100;
+}
+
+function sanitizeSeasonalTheme(raw: unknown): TvSeasonalTheme | undefined {
+  return raw === 'none' || raw === 'snow' || raw === 'halloween' ? raw : undefined;
+}
+
+function sanitizeTicker(raw: unknown): TvTickerConfig | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const rec = raw as Record<string, unknown>;
+  const enabled = rec.enabled === true;
+  const speed = clampInt(rec.speed, TV_LIMITS.minTickerSpeed, TV_LIMITS.maxTickerSpeed, TV_LIMITS.defaultTickerSpeed);
+  const rawText = rec.text && typeof rec.text === 'object' && !Array.isArray(rec.text) ? (rec.text as Record<string, unknown>) : {};
+  const text: TvTickerText = {};
+  const cleanText = (v: unknown): string =>
+    typeof v === 'string' ? v.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, TV_LIMITS.maxTickerTextLen) : '';
+  const pl = cleanText(rawText.pl);
+  const ua = cleanText(rawText.ua ?? rawText.uk);
+  const en = cleanText(rawText.en);
+  if (pl) text.pl = pl;
+  if (ua) text.ua = ua;
+  if (en) text.en = en;
+  return { enabled, speed, text };
+}
+
+/**
+ * Public ticker: a text with a Wi-Fi payload (`WIFI:`) or that mentions Wi-Fi / a password never leaves the LAN
+ * (the hall screens still show it); the website /tv page is public.
+ */
+function toPublicTicker(ticker: TvTickerConfig | undefined): TvTickerConfig | undefined {
+  if (!ticker) return undefined;
+  const text: TvTickerText = {};
+  for (const key of ['pl', 'ua', 'en'] as const) {
+    const v = ticker.text[key];
+    if (v && !isWifiQrText(v) && !looksLikeWifiLabel(v)) text[key] = v;
+  }
+  return { enabled: ticker.enabled, speed: ticker.speed, text };
+}
+
+/** Sanitizes an emergency announcement overlay; returns `null` when missing valid text or expiry timestamp. */
+export function sanitizeAnnouncementOverlay(raw: unknown, publicOnly = false): TvAnnouncementOverlay | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const until = sanitizeTimestampIso(rec.until);
+  if (!until) return null;
+
+  const cleanAnnText = (v: unknown): string => {
+    if (typeof v !== 'string') return '';
+    if (publicOnly && isPublicWifiFreeText(v)) return '';
+    return v.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 500);
+  };
+
+  let text: TvAnnouncementText | null = null;
+  if (typeof rec.text === 'string') {
+    const s = cleanAnnText(rec.text);
+    if (s) text = s;
+  } else if (rec.text && typeof rec.text === 'object' && !Array.isArray(rec.text)) {
+    const obj = rec.text as Record<string, unknown>;
+    const pl = cleanAnnText(obj.pl);
+    const ua = cleanAnnText(obj.ua ?? obj.uk);
+    const en = cleanAnnText(obj.en);
+    if (pl || ua || en) {
+      text = {
+        ...(pl ? { pl } : {}),
+        ...(ua ? { ua } : {}),
+        ...(en ? { en } : {}),
+      };
+    }
+  }
+  if (!text) return null;
+
+  const screens: string[] = [];
+  if (Array.isArray(rec.screens)) {
+    const seen = new Set<string>();
+    for (const item of rec.screens) {
+      if (screens.length >= TV_LIMITS.maxScreens) break;
+      if (typeof item !== 'string') continue;
+      const cleanId = item.trim();
+      if (!TV_SCREEN_ID_RE.test(cleanId) || seen.has(cleanId)) continue;
+      seen.add(cleanId);
+      screens.push(cleanId);
+    }
+  }
+
+  const severity: TvAnnouncementSeverity =
+    rec.severity === 'info' || rec.severity === 'warn' || rec.severity === 'urgent' ? rec.severity : 'urgent';
+
+  return {
+    text,
+    until,
+    ...(screens.length > 0 ? { screens } : {}),
+    severity,
+  };
+}
+
+/** Returns the active announcement overlay for `screenId` at `now`, or `null` if expired or targeting other screens. */
+export function resolveActiveAnnouncement(
+  announcement: TvAnnouncementOverlay | null | undefined,
+  screenId: string,
+  now: Date | number | string = new Date(),
+): TvAnnouncementOverlay | null {
+  const clean = sanitizeAnnouncementOverlay(announcement);
+  if (!clean) return null;
+  const nowMs = now instanceof Date ? now.getTime() : typeof now === 'number' ? now : Date.parse(String(now));
+  const untilMs = Date.parse(clean.until);
+  if (!Number.isFinite(nowMs) || !Number.isFinite(untilMs) || untilMs <= nowMs) return null;
+  const cleanScreen = sanitizeTvScreenId(screenId);
+  if (clean.screens && clean.screens.length > 0 && !clean.screens.includes(cleanScreen)) return null;
+  return clean;
+}
+
+/** Sanitizes saved announcement quick-insert templates (admin LAN only). */
+export function sanitizeAnnouncementTemplates(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [...TV_DEFAULT_ANNOUNCEMENT_TEMPLATES];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (out.length >= 20) break;
+    if (typeof item !== 'string') continue;
+    const clean = item.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 200);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
+function sanitizeScreenSchedule(raw: unknown, validSceneIds: Set<string>): TvScreenScheduleRule[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const rules: TvScreenScheduleRule[] = [];
+  for (const item of raw) {
+    if (rules.length >= TV_LIMITS.maxScheduleRules) break;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const from = sanitizeTimeHHMM(rec.from);
+    const to = sanitizeTimeHHMM(rec.to);
+    const sceneId = typeof rec.sceneId === 'string' ? rec.sceneId.trim() : '';
+    if (!from || !to || !validSceneIds.has(sceneId)) continue;
+    const days = sanitizeDays(rec.days) ?? [];
+    rules.push({ days, from, to, sceneId });
+  }
+  return rules.length > 0 ? rules : undefined;
 }
 
 function sanitizeSlides(
@@ -174,6 +488,13 @@ function sanitizeSlides(
         : undefined;
     const startAt = sanitizeTimestampIso(s.startAt);
     const endAt = sanitizeTimestampIso(s.endAt);
+    const days = sanitizeDays(s.days);
+    const timeFrom = sanitizeTimeHHMM(s.timeFrom);
+    const timeTo = sanitizeTimeHHMM(s.timeTo);
+    const tags = sanitizeSlideTags(s.tags);
+    const focusX = sanitizeFocus(s.focusX);
+    const focusY = sanitizeFocus(s.focusY);
+    const zoom = sanitizeZoom(s.zoom);
     slides.push({
       id: cleanUniqueId(s.id, slideIds, 'slide'),
       enabled: s.enabled !== false,
@@ -184,6 +505,13 @@ function sanitizeSlides(
       ...(durationSec !== undefined ? { durationSec } : {}),
       ...(startAt !== null ? { startAt } : {}),
       ...(endAt !== null ? { endAt } : {}),
+      ...(days ? { days } : {}),
+      ...(timeFrom ? { timeFrom } : {}),
+      ...(timeTo ? { timeTo } : {}),
+      ...(tags ? { tags } : {}),
+      ...(focusX !== undefined ? { focusX } : {}),
+      ...(focusY !== undefined ? { focusY } : {}),
+      ...(zoom !== undefined ? { zoom } : {}),
     });
   }
   return slides;
@@ -247,7 +575,85 @@ export function sanitizeTvScreenId(raw: unknown, fallback = DEFAULT_TV_SCREEN_ID
   return TV_SCREEN_ID_RE.test(trimmed) ? trimmed : fallback;
 }
 
-function sanitizeScreens(rawScreens: unknown): TvScreenConfig[] {
+/** Returns the default scene list (legacy migration target: single `map_promo` scene). */
+export function defaultTvScenes(): TvScene[] {
+  return [{ id: DEFAULT_TV_SCENE_ID, name: 'Map + Promo', type: 'map_promo' }];
+}
+
+function isPublicWifiFreeText(raw: unknown): boolean {
+  return isWifiQrText(raw) || looksLikeWifiLabel(raw);
+}
+
+function sanitizeSceneOptions(type: TvSceneType, rawOpts: unknown, publicOnly = false): TvSceneOptions | undefined {
+  if (!rawOpts || typeof rawOpts !== 'object' || Array.isArray(rawOpts)) return undefined;
+  const src = rawOpts as Record<string, unknown>;
+  const out: TvSceneOptions = {};
+
+  if (type === 'stream') {
+    const streamUrl = sanitizeTvStreamUrl(src.streamUrl);
+    if (streamUrl) out.streamUrl = streamUrl;
+    if (typeof src.muted === 'boolean') out.muted = src.muted;
+  } else if (type === 'announcement') {
+    const rawTitle = typeof src.title === 'string' ? src.title : '';
+    const rawBody = typeof src.body === 'string' ? src.body : '';
+    const title = publicOnly && isPublicWifiFreeText(rawTitle) ? '' : rawTitle.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 120);
+    const body = publicOnly && isPublicWifiFreeText(rawBody) ? '' : rawBody.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 600);
+    const severity: TvAnnouncementSeverity | undefined =
+      src.severity === 'info' || src.severity === 'warn' || src.severity === 'urgent' ? src.severity : undefined;
+    if (title) out.title = title;
+    if (body) out.body = body;
+    if (severity) out.severity = severity;
+  } else if (type === 'night') {
+    if (src.dimOpacity != null && src.dimOpacity !== '') {
+      const dim = Number(src.dimOpacity);
+      if (Number.isFinite(dim)) {
+        out.dimOpacity = Math.round(Math.min(0.9, Math.max(0, dim)) * 100) / 100;
+      }
+    }
+    const slideTag = cleanSlideTag(src.slideTag);
+    if (slideTag) out.slideTag = slideTag;
+  } else if (type === 'prices') {
+    if (typeof src.showPackages === 'boolean') out.showPackages = src.showPackages;
+  } else if (type === 'promo_full') {
+    if (typeof src.showClock === 'boolean') out.showClock = src.showClock;
+  } else if (type === 'map_promo' || type === 'map_only') {
+    if (typeof src.largeCounters === 'boolean') out.largeCounters = src.largeCounters;
+  } else if (type === 'tournament') {
+    const tid = typeof src.tournamentId === 'string' ? src.tournamentId.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 48) : '';
+    if (tid) out.tournamentId = tid;
+  }
+
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** Normalizes `scenes[]` and migrates missing/empty arrays to a single default `map_promo` scene. */
+export function sanitizeScenes(rawScenes: unknown, publicOnly = false): TvScene[] {
+  if (!Array.isArray(rawScenes) || rawScenes.length === 0) return defaultTvScenes();
+  const usedIds = new Set<string>();
+  const scenes: TvScene[] = [];
+  for (const item of rawScenes) {
+    if (scenes.length >= TV_LIMITS.maxScenes) break;
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const rawType = rec.type;
+    if (typeof rawType !== 'string' || !TV_SCENE_TYPES.includes(rawType as TvSceneType)) continue;
+    const type = rawType as TvSceneType;
+    const id = cleanUniqueId(rec.id, usedIds, type, 32);
+    const nameRaw =
+      typeof rec.name === 'string' ? rec.name.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 60) : '';
+    const name = nameRaw || id;
+    const options = sanitizeSceneOptions(type, rec.options, publicOnly);
+    scenes.push({
+      id,
+      name,
+      type,
+      ...(options ? { options } : {}),
+    });
+  }
+  return scenes.length > 0 ? scenes : defaultTvScenes();
+}
+
+function sanitizeScreens(rawScreens: unknown, validSceneIds: Set<string>, fallbackSceneId: string): TvScreenConfig[] {
   if (!Array.isArray(rawScreens)) return [];
   const used = new Set<string>();
   const screens: TvScreenConfig[] = [];
@@ -263,10 +669,16 @@ function sanitizeScreens(rawScreens: unknown): TvScreenConfig[] {
       typeof rec.name === 'string'
         ? rec.name.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 60)
         : '';
+    const rawSceneId = typeof rec.sceneId === 'string' ? rec.sceneId.trim() : '';
+    const sceneId = validSceneIds.has(rawSceneId) ? rawSceneId : fallbackSceneId;
+    const schedule = sanitizeScreenSchedule(rec.schedule, validSceneIds);
+    const seasonalTheme = sanitizeSeasonalTheme(rec.seasonalTheme);
     screens.push({
       id,
       name,
-      sceneId: DEFAULT_TV_SCENE_ID,
+      sceneId,
+      ...(schedule ? { schedule } : {}),
+      ...(seasonalTheme ? { seasonalTheme } : {}),
     });
   }
   return screens;
@@ -281,6 +693,7 @@ export function defaultPublicTvConfig(): PublicTvDisplayConfig {
     defaultSlideDurationSec: TV_LIMITS.defaultDurationSec,
     slides: [],
     qrCards: [],
+    scenes: defaultTvScenes().map(({ name: _name, ...rest }) => rest),
     screens: [],
   };
 }
@@ -293,7 +706,7 @@ export function validatePublicTvPayload(raw: unknown): TvPayloadValidationError 
   const src = raw as Record<string, unknown>;
   if (
     src.schemaVersion !== undefined &&
-    (typeof src.schemaVersion !== 'number' || !SUPPORTED_TV_SCHEMA_VERSIONS.includes(src.schemaVersion as 1 | 2))
+    (typeof src.schemaVersion !== 'number' || !SUPPORTED_TV_SCHEMA_VERSIONS.includes(src.schemaVersion as 1 | 2 | 3))
   ) {
     return { code: 'bad_schema_version', message: 'Unsupported TV schema version', status: 400 };
   }
@@ -334,6 +747,7 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
     autoPublish: true,
     slides: [],
     qrCards: [],
+    scenes: defaultTvScenes(),
     screens: [],
   };
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
@@ -360,7 +774,20 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
     Array.isArray(src.qrCards) ? src.qrCards : base.qrCards,
     { isValidImage: isSafeTvCardImageRef, publicOnly: false },
   );
-  const screens = sanitizeScreens(Array.isArray(src.screens) ? src.screens : (base.screens ?? []));
+  const scenes = sanitizeScenes(Array.isArray(src.scenes) ? src.scenes : (base.scenes ?? []));
+  const validSceneIds = new Set(scenes.map((s) => s.id));
+  const fallbackSceneId = scenes[0]?.id ?? DEFAULT_TV_SCENE_ID;
+  const screens = sanitizeScreens(Array.isArray(src.screens) ? src.screens : (base.screens ?? []), validSceneIds, fallbackSceneId);
+  const seasonalThemeRaw = sanitizeSeasonalTheme(src.seasonalTheme !== undefined ? src.seasonalTheme : base.seasonalTheme);
+  const seasonalTheme = seasonalThemeRaw === 'snow' || seasonalThemeRaw === 'halloween' ? seasonalThemeRaw : undefined;
+  const ticker = sanitizeTicker(src.ticker !== undefined ? src.ticker : base.ticker);
+  const rawAnn = src.announcement !== undefined ? src.announcement : base.announcement;
+  const announcement = rawAnn === null ? null : sanitizeAnnouncementOverlay(rawAnn);
+  const announcementTemplates = sanitizeAnnouncementTemplates(
+    src.announcementTemplates !== undefined ? src.announcementTemplates : base.announcementTemplates,
+  );
+  const rawTourney = src.activeTournament !== undefined ? src.activeTournament : base.activeTournament;
+  const activeTournament = rawTourney === null ? null : toPublicTournament(rawTourney);
 
   return {
     schemaVersion: TV_SCHEMA_VERSION,
@@ -370,8 +797,14 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
     localServerEnabled,
     localServerPort,
     autoPublish,
+    ...(seasonalTheme ? { seasonalTheme } : {}),
+    ...(ticker ? { ticker } : {}),
+    ...(announcement ? { announcement } : {}),
+    announcementTemplates,
+    ...(activeTournament ? { activeTournament } : {}),
     slides,
     qrCards,
+    scenes,
     screens,
   };
 }
@@ -408,16 +841,48 @@ export function sanitizePublicTvConfig(raw: unknown, fallbackUpdatedAt?: number)
     Array.isArray(src.qrCards) ? src.qrCards : [],
     { isValidImage: isSafePublicTvCardImageRef, publicOnly: true },
   );
-  // Public payload: screen ids (the site's heartbeat allow-list) and scenes only — names stay in the LAN.
-  const screens: PublicTvScreenConfig[] = sanitizeScreens(src.screens).map(({ id, sceneId }) => ({ id, sceneId }));
+  const scenes = sanitizeScenes(src.scenes, true);
+  const validSceneIds = new Set(scenes.map((s) => s.id));
+  const fallbackSceneId = scenes[0]?.id ?? DEFAULT_TV_SCENE_ID;
+  // Public payload: screen ids (the site's heartbeat allow-list), scene, schedule and theme only — names stay in the LAN.
+  const screens: PublicTvScreenConfig[] = sanitizeScreens(src.screens, validSceneIds, fallbackSceneId).map(
+    ({ id, sceneId, schedule, seasonalTheme: screenTheme }) => ({
+      id,
+      sceneId,
+      ...(schedule ? { schedule } : {}),
+      ...(screenTheme ? { seasonalTheme: screenTheme } : {}),
+    }),
+  );
+  // Publish only the default/fallback scene and scenes referenced by at least one screen or its schedule.
+  const referencedSceneIds = new Set<string>([fallbackSceneId]);
+  for (const scr of screens) {
+    referencedSceneIds.add(scr.sceneId);
+    for (const rule of scr.schedule ?? []) {
+      referencedSceneIds.add(rule.sceneId);
+    }
+  }
+  // Scene names are editor labels: they stay in the LAN like screen names.
+  const publicScenes: PublicTvScene[] = scenes
+    .filter((s) => referencedSceneIds.has(s.id))
+    .map(({ name: _name, ...rest }) => rest);
+  const seasonalThemeRaw = sanitizeSeasonalTheme(src.seasonalTheme);
+  const seasonalTheme = seasonalThemeRaw === 'snow' || seasonalThemeRaw === 'halloween' ? seasonalThemeRaw : undefined;
+  const ticker = toPublicTicker(sanitizeTicker(src.ticker));
+  const announcement = sanitizeAnnouncementOverlay(src.announcement, true);
+  const activeTournament = toPublicTournament(src.activeTournament);
 
   return {
     schemaVersion: TV_SCHEMA_VERSION,
     updatedAt,
     lang,
     defaultSlideDurationSec,
+    ...(seasonalTheme ? { seasonalTheme } : {}),
+    ...(ticker ? { ticker } : {}),
+    ...(announcement ? { announcement } : {}),
+    ...(activeTournament ? { activeTournament } : {}),
     slides,
     qrCards,
+    scenes: publicScenes,
     screens,
   };
 }
@@ -429,7 +894,31 @@ export function sanitizePublicTvConfig(raw: unknown, fallbackUpdatedAt?: number)
  */
 export function toPublicTvConfig(cfg: TvDisplayConfig): PublicTvDisplayConfig {
   const clean = sanitizeTvConfig(cfg);
-  return sanitizePublicTvConfig(clean, clean.updatedAt);
+  // Decide announcement text Wi-Fi drops on the RAW fields (before clipping) just like QR cards/slides.
+  const rawSceneOptsById = new Map<string, Record<string, unknown>>();
+  if (Array.isArray(cfg?.scenes)) {
+    for (const sc of cfg.scenes) {
+      if (sc && typeof sc === 'object' && typeof sc.id === 'string' && sc.options && typeof sc.options === 'object') {
+        rawSceneOptsById.set(sc.id.trim().slice(0, 32), sc.options as Record<string, unknown>);
+      }
+    }
+  }
+  const scenesWithRawOpts = clean.scenes.map((s) => {
+    const rawOpts = rawSceneOptsById.get(s.id);
+    if (s.type !== 'announcement' || !rawOpts || !s.options) return s;
+    const titleOk = !isPublicWifiFreeText(rawOpts.title);
+    const bodyOk = !isPublicWifiFreeText(rawOpts.body);
+    if (titleOk && bodyOk) return s;
+    return {
+      ...s,
+      options: {
+        ...s.options,
+        ...(titleOk ? {} : { title: rawOpts.title as string }),
+        ...(bodyOk ? {} : { body: rawOpts.body as string }),
+      },
+    };
+  });
+  return sanitizePublicTvConfig({ ...clean, scenes: scenesWithRawOpts }, clean.updatedAt);
 }
 
 /** Derives the club website TV config endpoint (/api/tv-config) from the configured site webhook URL. */
@@ -440,4 +929,252 @@ export function deriveTvConfigUrl(siteStatusUrl: string): string | null {
 /** Derives the club website TV screen heartbeat endpoint (/api/tv-heartbeat) from `site.url`. */
 export function deriveTvHeartbeatUrl(siteStatusUrl: string): string | null {
   return deriveSiteEndpointUrl(siteStatusUrl, '/api/tv-heartbeat');
+}
+
+const WEEKDAY_MAP: Record<string, number> = {
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
+};
+
+/** Club wall clock at `nowMs` in `tz`: weekday (0 = Sunday), the previous weekday, and minute of day. DST via Intl. */
+function getWallClockInTz(nowMs: number, tz: string): { day: number; prevDay: number; minute: number } {
+  const d = new Date(nowMs);
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(d);
+    const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? '';
+    const day = WEEKDAY_MAP[get('weekday')] ?? d.getUTCDay();
+    let hour = Number(get('hour'));
+    if (hour === 24) hour = 0;
+    const min = Number(get('minute'));
+    const minute = (Number.isFinite(hour) ? hour : 0) * 60 + (Number.isFinite(min) ? min : 0);
+    return { day, prevDay: (day + 6) % 7, minute };
+  } catch {
+    // Unknown zone: fall back to Europe/Warsaw rather than the host's zone.
+    return tz === WARSAW_TIMEZONE
+      ? { day: d.getUTCDay(), prevDay: (d.getUTCDay() + 6) % 7, minute: d.getUTCHours() * 60 + d.getUTCMinutes() }
+      : getWallClockInTz(nowMs, WARSAW_TIMEZONE);
+  }
+}
+
+/**
+ * Day/time window check. `from < to`: same day; `from === to`: the whole day; `from > to`: crosses midnight and
+ * the part after midnight belongs to the previous day's rule (Fri 22:00–06:00 is still on at Sat 03:00).
+ */
+function matchesDayTimeWindow(
+  days: number[] | undefined,
+  fromStr: string,
+  toStr: string,
+  day: number,
+  prevDay: number,
+  minute: number,
+): boolean {
+  const fromMin = parseHHMM(fromStr);
+  const toMin = parseHHMM(toStr);
+  if (fromMin === null || toMin === null) return false;
+  const onDay = (d: number) => !days || days.length === 0 || days.includes(d);
+  if (fromMin < toMin) return onDay(day) && minute >= fromMin && minute < toMin;
+  if (fromMin === toMin) return onDay(day);
+  return (onDay(day) && minute >= fromMin) || (onDay(prevDay) && minute < toMin);
+}
+
+function parseSlideBoundMs(raw: unknown): number | null {
+  const iso = sanitizeTimestampIso(raw);
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function toNowMs(now: Date | number | string): number {
+  const ms = now instanceof Date ? now.getTime() : typeof now === 'number' ? now : Date.parse(String(now));
+  return Number.isFinite(ms) ? ms : Date.now();
+}
+
+/** Slide timing fields as they may arrive from a stored config, the LAN server or the website (all optional). */
+export interface TvSlideTiming {
+  startAt?: unknown;
+  endAt?: unknown;
+  days?: unknown;
+  timeFrom?: unknown;
+  timeTo?: unknown;
+}
+
+/**
+ * Date window of a TV slide: no dates = always; shown from `startAt` (inclusive) until `endAt` (exclusive).
+ * Date-times without a zone are Europe/Warsaw wall time; an unreadable date is ignored (the sanitizers drop it).
+ */
+export function isSlideInDateWindow(slide: Pick<TvSlideTiming, 'startAt' | 'endAt'>, nowMs: number): boolean {
+  const start = parseSlideBoundMs(slide?.startAt);
+  const end = parseSlideBoundMs(slide?.endAt);
+  if (start !== null && nowMs < start) return false;
+  if (end !== null && nowMs >= end) return false;
+  return true;
+}
+
+/**
+ * The one slide timing rule (launcher preview, LAN kiosk, website kiosk): the `startAt`/`endAt` date window,
+ * then weekdays (`days`, 0 = Sunday) and the daily `timeFrom`–`timeTo` window in `tz` (default Europe/Warsaw).
+ * Only `timeFrom`: until midnight; only `timeTo`: from midnight; `timeFrom > timeTo` crosses midnight.
+ */
+export function isSlideActiveAt(slide: TvSlideTiming, now: Date | number | string = Date.now(), tz = WARSAW_TIMEZONE): boolean {
+  if (!slide || typeof slide !== 'object') return false;
+  const nowMs = toNowMs(now);
+  if (!isSlideInDateWindow(slide, nowMs)) return false;
+  const days = sanitizeDays(slide.days);
+  const timeFrom = sanitizeTimeHHMM(slide.timeFrom);
+  const timeTo = sanitizeTimeHHMM(slide.timeTo);
+  if (!days && !timeFrom && !timeTo) return true;
+  const { day, prevDay, minute } = getWallClockInTz(nowMs, tz || WARSAW_TIMEZONE);
+  if (timeFrom && timeTo) return matchesDayTimeWindow(days, timeFrom, timeTo, day, prevDay, minute);
+  if (days && !days.includes(day)) return false;
+  if (timeFrom) return minute >= (parseHHMM(timeFrom) ?? 0);
+  if (timeTo) return minute < (parseHHMM(timeTo) ?? 0);
+  return true;
+}
+
+/** Returns `true` when `slide.endAt` is a valid timestamp that is already reached (the slide is no longer shown). */
+export function isSlideExpired(slide: Pick<TvSlideTiming, 'endAt'>, now: Date | number | string = new Date()): boolean {
+  const endMs = parseSlideBoundMs(slide?.endAt);
+  if (endMs === null) return false;
+  return endMs <= toNowMs(now);
+}
+
+const UTM_PARAMS = [
+  ['utm_source', 'tv'],
+  ['utm_medium', 'screen'],
+] as const;
+
+/**
+ * Appends `utm_source=tv&utm_medium=screen&utm_campaign=<screenId>` to club website QR URLs without duplicating or
+ * overwriting existing UTM params (any case); non-URL texts and links to other hosts are left untouched.
+ */
+export function appendTvQrUtm(qrText: string, screenId: string, siteUrl?: string): string {
+  if (typeof qrText !== 'string') return '';
+  const trimmed = qrText.trim();
+  if (!trimmed || !HTTP_URL_RE.test(trimmed) || isWifiQrText(trimmed)) return trimmed;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return trimmed;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return trimmed;
+  if (!siteUrl || !siteUrl.trim()) return trimmed;
+
+  try {
+    const site = siteUrl.trim();
+    const siteOrigin = new URL(site.includes('://') ? site : `https://${site}`);
+    const normHost = (h: string) => h.replace(/^www\./i, '').toLowerCase();
+    if (normHost(parsed.hostname) !== normHost(siteOrigin.hostname)) return trimmed;
+  } catch {
+    return trimmed;
+  }
+
+  const existing = new Set([...parsed.searchParams.keys()].map((k) => k.toLowerCase()));
+  for (const [key, value] of UTM_PARAMS) {
+    if (!existing.has(key)) parsed.searchParams.append(key, value);
+  }
+  if (!existing.has('utm_campaign')) parsed.searchParams.append('utm_campaign', sanitizeTvScreenId(screenId));
+  return parsed.toString();
+}
+
+/** Config fields `resolveScreenState` reads: the full launcher config or the public (website) one. */
+export interface TvScreenStateInput {
+  scenes?: ReadonlyArray<PublicTvScene | TvScene> | null;
+  screens?: ReadonlyArray<PublicTvScreenConfig | TvScreenConfig> | null;
+  slides?: ReadonlyArray<TvSlide> | null;
+  seasonalTheme?: TvSeasonalTheme;
+}
+
+export interface ResolvedScreenState {
+  screenId: string;
+  /** The active scene (no name: public configs have none; look it up by id in the editor). */
+  scene: PublicTvScene;
+  matchedRule: TvScreenScheduleRule | null;
+  slides: TvSlide[];
+  seasonalTheme: TvSeasonalTheme;
+}
+
+/**
+ * Slides shown by `scene` at `now`: enabled, with media, inside their timing window (`isSlideActiveAt`), and for
+ * a `night` scene only the ones tagged with its `slideTag` (default `night`).
+ */
+export function selectSceneSlides(
+  slides: ReadonlyArray<TvSlide> | null | undefined,
+  scene: Pick<PublicTvScene, 'type' | 'options'>,
+  now: Date | number | string = new Date(),
+  tz = WARSAW_TIMEZONE,
+): TvSlide[] {
+  const nowMs = toNowMs(now);
+  const nightTag = scene.type === 'night' ? scene.options?.slideTag?.trim().toLowerCase() || 'night' : '';
+  const list: ReadonlyArray<TvSlide> = Array.isArray(slides) ? slides : [];
+  return list.filter((s): s is TvSlide => {
+    if (!s || s.enabled === false || !s.imageDataUrl) return false;
+    if (!isSlideActiveAt(s, nowMs, tz)) return false;
+    if (!nightTag) return true;
+    const tags = Array.isArray(s.tags) ? s.tags.map((t) => String(t).trim().toLowerCase()) : [];
+    return tags.includes(nightTag);
+  });
+}
+
+/**
+ * Pure schedule and banner resolver: which scene (first matching `screens[].schedule` rule wins, else the screen's
+ * `sceneId`, else the first scene), which banners and which seasonal theme are active for `screenId` at `now` in
+ * `tz` (default Europe/Warsaw). Used by the kiosk (LAN and website) and by the launcher preview.
+ */
+export function resolveScreenState(
+  config: TvScreenStateInput,
+  screenId: string,
+  now: Date | number | string = new Date(),
+  tz = WARSAW_TIMEZONE,
+): ResolvedScreenState {
+  const cleanId = sanitizeTvScreenId(screenId);
+  const nowMs = toNowMs(now);
+  const { day, prevDay, minute } = getWallClockInTz(nowMs, tz || WARSAW_TIMEZONE);
+
+  const rawScenes = Array.isArray(config?.scenes) ? config.scenes : [];
+  const validScenes: PublicTvScene[] = rawScenes.filter((sc): sc is PublicTvScene =>
+    Boolean(sc && typeof sc.id === 'string' && TV_SCENE_TYPES.includes(sc.type)),
+  );
+  const scenes: PublicTvScene[] = validScenes.length > 0 ? validScenes : defaultTvScenes();
+  const sceneById = new Map(scenes.map((sc) => [sc.id, sc]));
+
+  const screens = Array.isArray(config?.screens) ? config.screens : [];
+  const screenRec = screens.find((s) => s && s.id === cleanId);
+
+  let matchedRule: TvScreenScheduleRule | null = null;
+  let activeScene: PublicTvScene | undefined;
+  for (const rule of Array.isArray(screenRec?.schedule) ? screenRec.schedule : []) {
+    if (!rule || typeof rule !== 'object') continue;
+    const candidate = sceneById.get(rule.sceneId);
+    if (!candidate) continue;
+    if (matchesDayTimeWindow(sanitizeDays(rule.days), rule.from, rule.to, day, prevDay, minute)) {
+      matchedRule = rule;
+      activeScene = candidate;
+      break;
+    }
+  }
+  if (!activeScene && screenRec?.sceneId) activeScene = sceneById.get(screenRec.sceneId);
+  if (!activeScene) activeScene = scenes[0];
+
+  const theme = sanitizeSeasonalTheme(screenRec?.seasonalTheme) ?? sanitizeSeasonalTheme(config?.seasonalTheme) ?? 'none';
+
+  return {
+    screenId: cleanId,
+    scene: activeScene,
+    matchedRule,
+    slides: selectSceneSlides(config?.slides, activeScene, nowMs, tz),
+    seasonalTheme: theme,
+  };
 }

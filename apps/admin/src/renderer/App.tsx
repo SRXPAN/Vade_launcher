@@ -7,32 +7,53 @@ import {
   HardDrive,
   History,
   Images,
+  Megaphone,
   Monitor,
   Moon,
   Settings,
+  ShieldAlert,
+  ShieldOff,
   Sun,
+  Trophy,
   Tv,
   User,
+  Zap,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { deriveDisplayStatus, worstDiskLevel, type AppSettings, type PcRecord, type PcRuntime, type ThemeMode } from '@vade/protocol';
-import type { AppInfo, AppUpdateState } from '../shared/api';
-import { api } from './api';
+import {
+  defaultRulesConfig,
+  defaultTvConfig,
+  deriveDisplayStatus,
+  isDisplayPc,
+  resolveActiveAnnouncement,
+  worstDiskLevel,
+  type AppSettings,
+  type PcRecord,
+  type PcRuntime,
+  type RulesConfig,
+  type ThemeMode,
+  type TvDisplayConfig,
+} from '@vade/protocol';
+import type { AppInfo, AppUpdateState, TvScreenStatus } from '../shared/api';
+import { AnnounceModal } from './AnnounceModal';
+import { api, errorText } from './api';
 import { occupancyOf, STATUS_ORDER } from './format';
 import { GamesView } from './GamesView';
 import { HistoryView } from './HistoryView';
 import { I18nProvider, useI18n } from './i18n';
 import { MediaView } from './MediaView';
 import { PcsView } from './PcsView';
-import { RoleControls, RoleProvider } from './role';
+import { RoleControls, RoleProvider, useRole } from './role';
+import { RulesView } from './RulesView';
 import { ScheduleView } from './ScheduleView';
 import { SettingsView } from './SettingsView';
 import { SiteContentView } from './SiteContentView';
 import { SiteView } from './SiteView';
+import { TournamentsView } from './TournamentsView';
 import { TvView } from './TvView';
 import { ToastProvider, useNow, useToast } from './ui';
 
-type Tab = 'pcs' | 'games' | 'schedule' | 'history' | 'site' | 'site-content' | 'media' | 'tv' | 'settings';
+type Tab = 'pcs' | 'games' | 'schedule' | 'history' | 'site' | 'site-content' | 'media' | 'tv' | 'tournaments' | 'rules' | 'settings';
 
 function useSystemDark(): boolean {
   const [dark, setDark] = useState(() => (typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)').matches : true));
@@ -59,18 +80,73 @@ function AppShell(props: {
   const { settings, setSettings, pcs, setPcs, runtimes, info, resolvedTheme, toggleTheme } = props;
   const { t, locale } = useI18n();
   const toast = useToast();
+  const { requireOwner } = useRole();
   const [tab, setTab] = useState<Tab>('pcs');
   const [updateState, setUpdateState] = useState<AppUpdateState | null>(null);
+  const [announceOpen, setAnnounceOpen] = useState(false);
+  const [tvConfig, setTvConfig] = useState<TvDisplayConfig>(() => defaultTvConfig());
+  const [tvScreens, setTvScreens] = useState<TvScreenStatus[]>([]);
+  const [rulesConfig, setRulesConfig] = useState<RulesConfig>(() => defaultRulesConfig());
   const now = useNow(1000);
 
   useEffect(() => {
     void api.getAppUpdateStatus().then(setUpdateState);
-    return api.onAppUpdateStatus(setUpdateState);
-  }, []);
+    void api.getTvConfig().then(setTvConfig).catch(() => undefined);
+    void api.listTvScreens(false).then((res) => setTvScreens(res.screens)).catch(() => undefined);
+    void api.getRulesConfig().then(setRulesConfig).catch(() => undefined);
+    const offUpd = api.onAppUpdateStatus(setUpdateState);
+    const offTvCfg = api.onTvConfigChanged(setTvConfig);
+    const offScreens = api.onTvScreens(setTvScreens);
+    const offRules = api.onRulesConfigChanged(setRulesConfig);
+    const offAlert = api.onRulesAlert((al) => {
+      toast(al.level === 'crit' ? 'error' : al.level === 'warn' ? 'warn' : 'ok', `${al.title}: ${al.message}`);
+    });
+    return () => {
+      offUpd();
+      offTvCfg();
+      offScreens();
+      offRules();
+      offAlert();
+    };
+  }, [toast]);
+
+  const toggleKillSwitch = () => {
+    if (!rulesConfig.stopped) {
+      void api
+        .setRulesStopped(true)
+        .then((saved) => {
+          setRulesConfig(saved);
+          toast('warn', t('rules.stoppedToast'));
+        })
+        .catch((e) => toast('error', errorText(e)));
+      return;
+    }
+    requireOwner(t('rules.unlockHint'), () => {
+      void api
+        .setRulesStopped(false)
+        .then((saved) => {
+          setRulesConfig(saved);
+          toast('ok', t('rules.resumedToast'));
+        })
+        .catch((e) => toast('error', errorText(e)));
+    });
+  };
+
+  const hasActiveAnnouncement = useMemo(() => {
+    const ann = tvConfig.announcement;
+    if (!ann) return false;
+    const ms = Date.parse(ann.until);
+    return Number.isFinite(ms) && ms > now.getTime() && Boolean(resolveActiveAnnouncement(ann, ann.screens?.[0] ?? 'default', now) || ann);
+  }, [tvConfig.announcement, now]);
+
+  const gamingPcs = useMemo(
+    () => pcs.filter((p) => !isDisplayPc(p, runtimes[p.id])),
+    [pcs, runtimes],
+  );
 
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
-    for (const p of pcs) {
+    for (const p of gamingPcs) {
       const s = deriveDisplayStatus(runtimes[p.id]);
       c[s] = (c[s] ?? 0) + 1;
       if (occupancyOf(runtimes[p.id]) === 'occupied') c.occupied = (c.occupied ?? 0) + 1;
@@ -78,7 +154,7 @@ function AppShell(props: {
       if (rt?.link === 'online' && worstDiskLevel(rt.status?.disks, settings.alerts) === 'crit') c.diskCrit = (c.diskCrit ?? 0) + 1;
     }
     return c;
-  }, [pcs, runtimes, settings]);
+  }, [gamingPcs, runtimes, settings]);
 
   const showUpdateBanner = updateState?.phase === 'downloaded' && !!updateState.availableVersion;
 
@@ -119,11 +195,39 @@ function AppShell(props: {
           <button className={`tab ${tab === 'tv' ? 'active' : ''}`} onClick={() => setTab('tv')}>
             <Tv size={16} /> {t('nav.tv')}
           </button>
+          <button className={`tab ${tab === 'tournaments' ? 'active' : ''}`} onClick={() => setTab('tournaments')}>
+            <Trophy size={16} /> {t('nav.tournaments')}
+          </button>
+          <button className={`tab ${tab === 'rules' ? 'active' : ''}`} onClick={() => setTab('rules')}>
+            <Zap size={16} /> {t('nav.rules')}
+          </button>
           <button className={`tab ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
             <Settings size={16} /> {t('nav.settings')}
           </button>
         </nav>
         <span className="spacer" />
+        <button
+          type="button"
+          className={`btn small ${rulesConfig.stopped ? 'danger solid' : 'danger'}`}
+          onClick={toggleKillSwitch}
+          title={rulesConfig.stopped ? t('rules.agentStoppedBtn') : t('rules.stopAgentBtn')}
+        >
+          {rulesConfig.stopped ? <ShieldAlert size={14} /> : <ShieldOff size={14} />}
+          {rulesConfig.stopped ? t('rules.agentStoppedBtn') : t('rules.stopAgentBtn')}
+        </button>
+        <button
+          type="button"
+          className={`btn small announce-top-btn ${hasActiveAnnouncement ? 'is-live' : ''}`}
+          onClick={() => {
+            void api.getTvConfig().then(setTvConfig).catch(() => undefined);
+            void api.listTvScreens(false).then((res) => setTvScreens(res.screens)).catch(() => undefined);
+            setAnnounceOpen(true);
+          }}
+          title={hasActiveAnnouncement ? t('announce.headerBtnActive') : t('announce.headerBtn')}
+        >
+          <Megaphone size={14} />
+          {hasActiveAnnouncement ? t('announce.headerBtnActive') : t('announce.headerBtn')}
+        </button>
         <div className="summary">
           {counts.diskCrit ? (
             <span className="badge st-error" title={t('badge.lowDiskTitle', { gb: settings.alerts.diskCritGb })}>
@@ -165,21 +269,23 @@ function AppShell(props: {
       )}
       <main className="content">
         {tab === 'pcs' && <PcsView pcs={pcs} setPcs={setPcs} runtimes={runtimes} settings={settings} onSettingsSaved={setSettings} />}
-        {tab === 'games' && <GamesView pcs={pcs} runtimes={runtimes} settings={settings} onSettingsSaved={setSettings} />}
-        {tab === 'schedule' && <ScheduleView settings={settings} onSaved={setSettings} pcs={pcs} setPcs={setPcs} />}
+        {tab === 'games' && <GamesView pcs={gamingPcs} runtimes={runtimes} settings={settings} onSettingsSaved={setSettings} />}
+        {tab === 'schedule' && <ScheduleView settings={settings} onSaved={setSettings} pcs={gamingPcs} setPcs={setPcs} />}
         {tab === 'history' && <HistoryView pcs={pcs} />}
-        {tab === 'site' && <SiteView settings={settings} onSaved={setSettings} pcs={pcs} runtimes={runtimes} />}
+        {tab === 'site' && <SiteView settings={settings} onSaved={setSettings} pcs={gamingPcs} runtimes={runtimes} />}
         {tab === 'site-content' && (
           <SiteContentView
             settings={settings}
-            pcs={pcs}
+            pcs={gamingPcs}
             runtimes={runtimes}
             onOpenSiteTab={() => setTab('site')}
             onOpenTvTab={() => setTab('tv')}
           />
         )}
         {tab === 'media' && <MediaView settings={settings} onOpenSiteTab={() => setTab('site')} />}
-        {tab === 'tv' && <TvView settings={settings} onOpenSiteTab={() => setTab('site')} />}
+        {tab === 'tv' && <TvView settings={settings} pcs={pcs} setPcs={setPcs} runtimes={runtimes} onOpenSiteTab={() => setTab('site')} />}
+        {tab === 'tournaments' && <TournamentsView pcs={gamingPcs} settings={settings} />}
+        {tab === 'rules' && <RulesView pcs={pcs} settings={settings} />}
         {tab === 'settings' && (
           <SettingsView
             settings={settings}
@@ -192,6 +298,16 @@ function AppShell(props: {
           />
         )}
       </main>
+      {announceOpen && (
+        <AnnounceModal
+          pcs={gamingPcs}
+          runtimes={runtimes}
+          tvConfig={tvConfig}
+          screens={tvScreens}
+          onConfigUpdated={setTvConfig}
+          onClose={() => setAnnounceOpen(false)}
+        />
+      )}
     </div>
   );
 }

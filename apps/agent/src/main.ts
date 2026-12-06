@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { sanitizeTvScreenId, type AgentRole } from '@vade/protocol';
 import { Agent } from './agent';
 import { AgentBeaconSender } from './discovery';
 import { installedServicePaths, takeUpdateResult, writeStartedMarker } from './update/selfUpdate';
@@ -16,6 +17,9 @@ interface Options {
   dataDir: string;
   port?: number;
   clubKey?: string;
+  role?: AgentRole;
+  screenId?: string;
+  kioskUrl?: string;
 }
 
 function parseOptions(argv: string[]): Options {
@@ -35,12 +39,17 @@ function parseOptions(argv: string[]): Options {
     else if (a === '--data') o.dataDir = path.resolve(argv[++i] ?? o.dataDir);
     else if (a === '--port') o.port = Number(argv[++i]);
     else if (a === '--club-key') o.clubKey = argv[++i];
+    else if (a === '--role') {
+      const r = argv[++i];
+      if (r === 'display' || r === 'gaming') o.role = r;
+    } else if (a === '--screen') o.screenId = argv[++i];
+    else if (a === '--kiosk-url') o.kioskUrl = argv[++i];
   }
   return o;
 }
 
 const HELP = `Vade Agent ${AGENT_VERSION}
-  VadeAgent.exe run [--dry-run] [--data <dir>] [--port <n>] [--club-key <key>]
+  VadeAgent.exe run [--dry-run] [--data <dir>] [--port <n>] [--club-key <key>] [--role gaming|display] [--screen <id>] [--kiosk-url <url>]
   VadeAgent.exe version
 Normally started by the "VadeAgent" Windows service (see install.cmd).
 --dry-run  nothing is deleted, killed or switched off — safe on any PC.`;
@@ -57,6 +66,9 @@ async function main(): Promise<void> {
   }
 
   const store = new AgentStore(opts.dataDir);
+  if (opts.role) store.file.role = opts.role;
+  if (opts.screenId) store.file.screenId = sanitizeTvScreenId(opts.screenId);
+  if (opts.kioskUrl) store.file.kioskUrl = opts.kioskUrl;
   const log = new Logger(path.join(opts.dataDir, 'logs'), !opts.service);
   const sys = new Sys(opts.dryRun, log);
   const clubKey = opts.clubKey ?? store.file.clubKey;

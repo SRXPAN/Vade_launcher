@@ -11,10 +11,13 @@ import type {
   HealthThresholds,
   MaintenanceConfig,
   PcRecord,
+  PcReservation,
   PcRuntime,
   PublicPcStatus,
   SitePayload,
+  Tournament,
 } from './types';
+import { sanitizeTimestampIso } from './warsawTime';
 
 /** Global maintenance settings with the PC's individual overrides applied. */
 export function resolveMaintenance(settings: AppSettings, pc: PcRecord): MaintenanceConfig {
@@ -28,25 +31,42 @@ export function resolveMaintenance(settings: AppSettings, pc: PcRecord): Mainten
   return m;
 }
 
+/** Returns true if a PC or its connected agent runs in display (TV kiosk) role. */
+export function isDisplayPc(
+  pc?: Pick<PcRecord, 'role'> | null,
+  rt?: Pick<PcRuntime, 'info' | 'status'> | null,
+): boolean {
+  return pc?.role === 'display' || rt?.info?.role === 'display' || rt?.status?.role === 'display';
+}
+
 export function isPcScheduled(settings: AppSettings, pc: PcRecord): boolean {
+  if (pc.role === 'display') return false;
   return settings.schedule.enabled && pc.overrides?.scheduleEnabled !== false;
 }
 
 /** What the admin app pushes to the agent of `pc` with `config.apply`. */
 export function buildAgentConfig(settings: AppSettings, pc: PcRecord): AgentConfigPayload {
+  const isDisplay = pc.role === 'display';
   const runMinute = pcRunMinute(settings.schedule, pc.id);
+  const detector = structuredClone(settings.detector);
+  const postSessionClean = structuredClone(settings.postSessionClean);
+  if (isDisplay) {
+    detector.enabled = false;
+    postSessionClean.enabled = false;
+  }
   const body = {
     pcId: pc.id,
+    ...(isDisplay ? { role: 'display' as const, ...(pc.screenId ? { screenId: pc.screenId } : {}) } : {}),
     maintenance: resolveMaintenance(settings, pc),
     schedule: {
       // In queue mode the admin PC starts the jobs; the agent's own timer would run them a second time.
-      enabled: isPcScheduled(settings, pc) && runMinute != null && settings.schedule.mode !== 'queue',
+      enabled: !isDisplay && isPcScheduled(settings, pc) && runMinute != null && settings.schedule.mode !== 'queue',
       runTime: formatHHMM(runMinute ?? 0),
       wakeLeadMin: settings.schedule.wolLeadMin,
       catchUpMin: settings.schedule.catchUpMin,
     },
-    detector: structuredClone(settings.detector),
-    postSessionClean: structuredClone(settings.postSessionClean),
+    detector,
+    postSessionClean,
     health: structuredClone(settings.health ?? DEFAULT_HEALTH_TELEMETRY),
   };
   return { rev: hashString(stableStringify(body)), ...body };
@@ -89,33 +109,100 @@ export function deriveDisplayStatus(rt: PcRuntime | undefined): DisplayStatus {
   return rt.sleeping ? 'sleeping' : 'offline';
 }
 
-/**
- * Status for the public booking map.
- *  - offline:     the agent is not connected (PC off, asleep, or not reachable)
- *  - maintenance: a job / SteamCMD login / power action is running
- *  - occupied:    a player is there — and also when the agent cannot tell ("unknown"),
- *                 so the site never offers a seat that may be taken
- *  - free:        the detector says nobody is there
- */
-export function publicPcStatus(rt: PcRuntime | undefined, pc?: Pick<PcRecord, 'serviceNote'>): PublicPcStatus {
-  if (pc?.serviceNote?.outOfService) return 'maintenance';
-  if (!rt || rt.link !== 'online' || !rt.status) return 'offline';
-  const s = rt.status;
-  if (s.job || s.state !== 'idle') return 'maintenance';
-  return s.occupancy === 'free' ? 'free' : 'occupied';
+/** Returns true when a manual PC reservation window `[from, to)` covers `nowMs`. */
+export function isReservationWindowActive(res: PcReservation | null | undefined, nowMs = Date.now()): boolean {
+  if (!res || typeof res.from !== 'string' || typeof res.to !== 'string') return false;
+  const fromMs = Date.parse(res.from);
+  const toMs = Date.parse(res.to);
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || fromMs >= toMs) return false;
+  return nowMs >= fromMs && nowMs < toMs;
 }
 
-/** Payload for the club website. Deliberately contains only id, zone and public status. */
-export function buildSitePayload(pcs: PcRecord[], runtimes: (id: number) => PcRuntime | undefined, now = new Date()): SitePayload {
+export interface PcStatusResolveOptions {
+  nowMs?: number;
+  activeTournament?: Pick<Tournament, 'status' | 'pcIds' | 'startAt'> | null;
+}
+
+/** Resolves whether `pc` is currently reserved (by active tournament or `pc.reservation`), returning public `from` ISO only. */
+export function resolvePcReservation(
+  pc: Pick<PcRecord, 'id' | 'reservation'> | undefined,
+  opts?: PcStatusResolveOptions,
+): { active: boolean; from?: string } {
+  if (!pc) return { active: false };
+  const nowMs = opts?.nowMs ?? Date.now();
+  const activeT = opts?.activeTournament;
+  if (activeT && activeT.status === 'active' && Array.isArray(activeT.pcIds) && activeT.pcIds.includes(pc.id)) {
+    const cleanFrom = sanitizeTimestampIso(activeT.startAt);
+    return { active: true, ...(cleanFrom ? { from: cleanFrom } : {}) };
+  }
+  if (isReservationWindowActive(pc.reservation, nowMs)) {
+    const cleanFrom = sanitizeTimestampIso(pc.reservation?.from);
+    return { active: true, ...(cleanFrom ? { from: cleanFrom } : {}) };
+  }
+  return { active: false };
+}
+
+/**
+ * Status for the public booking map.
+ *  - maintenance: out-of-service note or an agent job / SteamCMD login / power action is running
+ *  - occupied:    a player is actively at the PC (or unknown occupancy on non-reserved PCs)
+ *  - reserved:    an active reservation or active tournament holds the PC (never reported as free)
+ *  - offline:     the agent is not connected (PC off, asleep, or not reachable)
+ *  - free:        the detector says nobody is there
+ */
+export function publicPcStatus(
+  rt: PcRuntime | undefined,
+  pc?: Pick<PcRecord, 'id' | 'serviceNote' | 'reservation'> | Pick<PcRecord, 'serviceNote'>,
+  opts?: PcStatusResolveOptions,
+): PublicPcStatus {
+  if (pc?.serviceNote?.outOfService) return 'maintenance';
+  const onlineStatus = rt && rt.link === 'online' ? rt.status : undefined;
+  if (onlineStatus && (onlineStatus.job || onlineStatus.state !== 'idle')) return 'maintenance';
+  if (onlineStatus && onlineStatus.occupancy === 'occupied') return 'occupied';
+
+  if (pc && 'id' in pc && resolvePcReservation(pc, opts).active) {
+    return 'reserved';
+  }
+
+  if (!rt || rt.link !== 'online' || !rt.status) return 'offline';
+  return rt.status.occupancy === 'free' ? 'free' : 'occupied';
+}
+
+/** Payload for the club website. Deliberately contains only id, zone, public status, and optional reservation start timestamp. */
+export function buildSitePayload(
+  pcs: PcRecord[],
+  runtimes: (id: number) => PcRuntime | undefined,
+  now = new Date(),
+  opts?: PcStatusResolveOptions,
+): SitePayload {
+  const resolveOpts: PcStatusResolveOptions = {
+    nowMs: opts?.nowMs ?? now.getTime(),
+    activeTournament: opts?.activeTournament ?? null,
+  };
   return {
     updatedAt: now.toISOString(),
-    pcs: [...pcs].sort((a, b) => a.id - b.id).map((pc) => ({ id: pc.id, zone: pc.zone, status: publicPcStatus(runtimes(pc.id), pc) })),
+    pcs: [...pcs]
+      .filter((pc) => !isDisplayPc(pc, runtimes(pc.id)))
+      .sort((a, b) => a.id - b.id)
+      .map((pc) => {
+        const status = publicPcStatus(runtimes(pc.id), pc, resolveOpts);
+        if (status === 'reserved') {
+          const resInfo = resolvePcReservation(pc, resolveOpts);
+          return {
+            id: pc.id,
+            zone: pc.zone,
+            status,
+            ...(resInfo.from ? { reservedFrom: resInfo.from } : {}),
+          };
+        }
+        return { id: pc.id, zone: pc.zone, status };
+      }),
   };
 }
 
 /** Identity of a payload without the timestamp: equal signatures = nothing changed for the site. */
 export function sitePayloadSignature(p: SitePayload): string {
-  return p.pcs.map((x) => `${x.id}:${x.zone}:${x.status}`).join('|');
+  return p.pcs.map((x) => `${x.id}:${x.zone}:${x.status}${x.reservedFrom ? `:${x.reservedFrom}` : ''}`).join('|');
 }
 
 /** "cs2.exe, dota2.exe\nTslGame.exe" -> ["cs2.exe", "dota2.exe", "TslGame.exe"] (deduplicated, case-insensitive). */

@@ -22,8 +22,17 @@ const DEFAULT_UI: Record<string, unknown> = {
     state: {
       free: { pl: 'Wolny', uk: 'Вільний', en: 'Free', ru: 'Свободен' },
       busy: { pl: 'Zajęty', uk: 'Зайнятий', en: 'Busy', ru: 'Занят' },
+      reserved: { pl: 'Zarezerwowane', uk: 'Заброньовано', en: 'Reserved', ru: 'Забронировано' },
       maintenance: { pl: 'Serwis', uk: 'Сервіс', en: 'Maintenance', ru: 'Сервис' },
       offline: { pl: 'Wyłączony', uk: 'Вимкнено', en: 'Off', ru: 'Выключен' },
+    },
+    since: {
+      reserved: {
+        pl: 'zarezerwowane od {time}',
+        uk: 'заброньовано з {time}',
+        en: 'reserved from {time}',
+        ru: 'забронировано с {time}',
+      },
     },
     updated: {
       pl: 'Stan na {time}',
@@ -74,6 +83,188 @@ const DEFAULT_UI: Record<string, unknown> = {
         ru: 'Подключение…',
       },
     },
+    scenes: {
+      pricesTitle: {
+        pl: 'Strefy i pakiety',
+        uk: 'Ціни зон і пакети',
+        en: 'Zones & Packages',
+        ru: 'Цены зон и пакеты',
+      },
+      activeNow: {
+        pl: 'Teraz obowiązuje: {tariff}',
+        uk: 'Зараз діє: {tariff}',
+        en: 'Active tariff: {tariff}',
+        ru: 'Сейчас действует: {tariff}',
+      },
+      weekdayTariff: {
+        pl: 'Pn – Czw (dni robocze)',
+        uk: 'Пн – Чт (будні)',
+        en: 'Mon – Thu (weekday)',
+        ru: 'Пн – Чт (будни)',
+      },
+      weekendTariff: {
+        pl: 'Pt – Nd (weekend)',
+        uk: 'Пт – Нд (вихідні)',
+        en: 'Fri – Sun (weekend)',
+        ru: 'Пт – Вс (выходные)',
+      },
+      packagesTitle: {
+        pl: 'Pakiety',
+        uk: 'Пакети',
+        en: 'Packages',
+        ru: 'Пакеты',
+      },
+      perHour: {
+        pl: 'zł/godz.',
+        uk: 'zł/год',
+        en: 'zł/h',
+        ru: 'zł/ч',
+      },
+      liveStreamTitle: {
+        pl: 'Transmisja na żywo',
+        uk: 'Пряма трансляція',
+        en: 'Live Stream',
+        ru: 'Прямая трансляция',
+      },
+      noActiveStream: {
+        pl: 'Brak aktywnej transmisji. Podaj adres Twitch lub YouTube w opcjach sceny.',
+        uk: 'Зараз немає активної трансляції. Вкажіть Twitch або YouTube URL у налаштуваннях сцени.',
+        en: 'No active stream right now. Configure a Twitch or YouTube URL in scene options.',
+        ru: 'Сейчас нет активной трансляции. Укажите Twitch или YouTube URL в настройках сцены.',
+      },
+      twitchSiteOnly: {
+        pl: 'Transmisja Twitch jest dostępna tylko na stronie klubu.',
+        uk: 'Трансляція Twitch доступна лише на сайті клубу.',
+        en: 'Twitch stream is available on the club website.',
+        ru: 'Трансляция Twitch доступна только на сайте клуба.',
+      },
+      announcementTitle: {
+        pl: 'Ogłoszenie klubu',
+        uk: 'Оголошення клубу',
+        en: 'Club Announcement',
+        ru: 'Объявление клуба',
+      },
+      nightMode: {
+        pl: 'Tryb nocny',
+        uk: 'Нічний режим',
+        en: 'Night Mode',
+        ru: 'Ночной режим',
+      },
+      freePcsLabel: {
+        pl: 'Wolne PC',
+        uk: 'Вільні ПК',
+        en: 'Free PCs',
+        ru: 'Свободные ПК',
+      },
+      noPromoSlides: {
+        pl: 'Brak aktywnych slajdów promocyjnych',
+        uk: 'Немає активних промо-слайдів',
+        en: 'No active promo slides',
+        ru: 'Нет активных промо-слайдов',
+      },
+      live: { pl: 'NA ŻYWO', uk: 'НАЖИВО', en: 'LIVE', ru: 'В ЭФИРЕ' },
+      severity: {
+        info: { pl: 'Info', uk: 'Інфо', en: 'Info', ru: 'Инфо' },
+        warn: { pl: 'Uwaga', uk: 'Увага', en: 'Warning', ru: 'Внимание' },
+        urgent: { pl: 'Pilne', uk: 'Терміново', en: 'Urgent', ru: 'Срочно' },
+      },
+      emergencyBadge: {
+        pl: 'PILNE OGŁOSZENIE',
+        uk: 'ТЕРМІНОВЕ ОГОЛОШЕННЯ',
+        en: 'URGENT NOTICE',
+        ru: 'СРОЧНОЕ ОБЪЯВЛЕНИЕ',
+      },
+      untilTime: {
+        pl: 'do {time}',
+        uk: 'до {time}',
+        en: 'until {time}',
+        ru: 'до {time}',
+      },
+      tournamentTitle: {
+        pl: 'Turniej',
+        uk: 'Турнір',
+        en: 'Tournament',
+        ru: 'Турнир',
+      },
+      tournamentNextMatch: {
+        pl: 'Następny mecz',
+        uk: 'Наступний матч',
+        en: 'Next match',
+        ru: 'Следующий матч',
+      },
+      tournamentLiveBadge: {
+        pl: 'NA ŻYWO',
+        uk: 'В ЕФІРІ',
+        en: 'LIVE',
+        ru: 'В ЭФИРЕ',
+      },
+      tournamentStandings: {
+        pl: 'Tabela wyników',
+        uk: 'Турнірна таблиця',
+        en: 'Standings',
+        ru: 'Турнирная таблица',
+      },
+      tournamentBracket: {
+        pl: 'Drabinka turniejowa',
+        uk: 'Турнірна сітка',
+        en: 'Tournament Bracket',
+        ru: 'Турнирная сетка',
+      },
+      tournamentRound: {
+        pl: 'Runda {n}',
+        uk: 'Раунд {n}',
+        en: 'Round {n}',
+        ru: 'Раунд {n}',
+      },
+      tournamentFinal: {
+        pl: 'Finał',
+        uk: 'Фінал',
+        en: 'Final',
+        ru: 'Финал',
+      },
+      tournamentSemifinal: {
+        pl: '1/2 finału',
+        uk: '1/2 фіналу',
+        en: 'Semifinals',
+        ru: '1/2 финала',
+      },
+      tournamentQuarterfinal: {
+        pl: '1/4 finału',
+        uk: '1/4 фіналу',
+        en: 'Quarterfinals',
+        ru: '1/4 финала',
+      },
+      tournamentRoundOf16: {
+        pl: '1/8 finału',
+        uk: '1/8 фіналу',
+        en: 'Round of 16',
+        ru: '1/8 финала',
+      },
+      tournamentPcs: {
+        pl: 'Stanowiska',
+        uk: 'Ігрові ПК',
+        en: 'PCs',
+        ru: 'Игровые ПК',
+      },
+      tournamentTbd: {
+        pl: 'TBD',
+        uk: 'Очікується',
+        en: 'TBD',
+        ru: 'Ожидается',
+      },
+      tournamentPts: {
+        pl: 'Pkt',
+        uk: 'Очки',
+        en: 'Pts',
+        ru: 'Очки',
+      },
+      tournamentNoActive: {
+        pl: 'Brak aktywnego turnieju',
+        uk: 'Наразі немає активного турніру',
+        en: 'No active tournament right now',
+        ru: 'Сейчас нет активного турнира',
+      },
+    },
   },
 };
 
@@ -102,6 +293,7 @@ export interface KioskI18n {
   zoneTitle: (zone: string) => string;
   formatClubTime: (date: Date) => string;
   clubHourMinute: () => { hour: number; minute: number };
+  clubDayAndMinute: () => { day: number; hour: number; minute: number };
 }
 
 /** Creates localization helpers supporting both `window.VADE_CONFIG` overrides and standalone LAN defaults. */
@@ -179,6 +371,29 @@ export function createI18n(siteCfg: VadeSiteConfig, search: string): KioskI18n {
     }
   };
 
+  const clubDayAndMinute = (): { day: number; hour: number; minute: number } => {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        weekday: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+        timeZone,
+      }).formatToParts(new Date());
+      const wk = parts.find((p) => p.type === 'weekday')?.value ?? '';
+      const dayMap: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+      const hm = clubHourMinute();
+      return {
+        day: dayMap[wk] ?? new Date().getDay(),
+        hour: hm.hour,
+        minute: hm.minute,
+      };
+    } catch {
+      const d = new Date();
+      return { day: d.getDay(), hour: d.getHours(), minute: d.getMinutes() };
+    }
+  };
+
   const setLangFromConfig = (raw: unknown): boolean => {
     if (urlForcedLang || !raw) return false;
     const nextLang = normalizeLangCode(raw);
@@ -195,5 +410,6 @@ export function createI18n(siteCfg: VadeSiteConfig, search: string): KioskI18n {
     zoneTitle,
     formatClubTime,
     clubHourMinute,
+    clubDayAndMinute,
   };
 }

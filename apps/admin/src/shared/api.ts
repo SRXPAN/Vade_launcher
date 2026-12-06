@@ -11,6 +11,9 @@ import type {
   DiagNotifyArgs,
   DiagProcess,
   DiagScreenshotResult,
+  DisplayActionResult,
+  DisplayPowerState,
+  DisplayStatusResult,
   GamesInstallResult,
   GamesUninstallResult,
   InstalledSteamGame,
@@ -20,11 +23,19 @@ import type {
   MapLayout,
   MediaItem,
   PcRecord,
+  PcReservation,
   PcRuntime,
   RestartLauncherApp,
+  RuleRunLogEntry,
+  RulesConfig,
+  RulesEngineStatus,
   SiteContent,
   SteamLoginResult,
   ThemeMode,
+  Tournament,
+  TvAnnouncementOverlay,
+  TvAnnouncementSeverity,
+  TvAnnouncementText,
   TvDisplayConfig,
 } from '@vade/protocol';
 
@@ -263,6 +274,25 @@ export interface PcServiceNoteInput {
   author?: string;
 }
 
+export interface TvAnnounceRequest {
+  text: TvAnnouncementText;
+  durationMin: number;
+  screens?: string[];
+  severity?: TvAnnouncementSeverity;
+  notifyPcs?: boolean;
+  confirmOccupied?: boolean;
+}
+
+export interface TvAnnounceResult {
+  ok: boolean;
+  needsConfirmOccupied?: boolean;
+  occupiedPcIds?: number[];
+  announcement?: TvAnnouncementOverlay | null;
+  notifiedCount?: number;
+  config?: TvDisplayConfig;
+  error?: string;
+}
+
 export interface BackupImportResult {
   ok: boolean;
   path?: string;
@@ -407,6 +437,21 @@ export type MapPublishErrorCode = 'no_url' | 'insecure_url' | 'map_too_large' | 
 /** Non-blocking notes about a successful publish. */
 export type MapPublishWarning = 'site_status_cap';
 export type MapPublishTrigger = 'auto' | 'manual';
+
+export interface TvPreviewOptions {
+  sceneId?: string;
+  screenId?: string;
+  at?: string;
+}
+
+/** Video banner import failure codes; the renderer translates them (tv.videoErr.*). */
+export type TvVideoImportErrorCode = 'unsupported_format' | 'too_large' | 'read_failed';
+
+export interface TvPickVideoResult {
+  canceled: boolean;
+  ref?: string;
+  errorCode?: TvVideoImportErrorCode;
+}
 
 export interface MapPublishResult {
   ok: boolean;
@@ -566,6 +611,15 @@ export interface MediaPickUploadSummary {
   results: MediaUploadResult[];
 }
 
+export interface RuleAlertUi {
+  id: string;
+  ts: string;
+  level: 'info' | 'warn' | 'crit';
+  title: string;
+  message: string;
+  ruleId?: string;
+}
+
 export interface VadeApi {
   getAppInfo(): Promise<AppInfo>;
   getSettings(): Promise<AppSettings>;
@@ -586,6 +640,7 @@ export interface VadeApi {
   savePc(pc: PcRecord, originalId: number | null): Promise<SavePcResult>;
   deletePcs(ids: number[]): Promise<PcRecord[]>;
   setPcServiceNote(pcId: number, note: PcServiceNoteInput | null): Promise<PcRecord[]>;
+  setPcReservation(pcId: number, reservation: PcReservation | null): Promise<PcRecord[]>;
   /** Club floor map (map_layout.json) */
   getMapLayout(): Promise<MapLayout>;
   /** Normalises and saves the map; returns what was written */
@@ -661,7 +716,34 @@ export interface VadeApi {
   getTvPublishStatus(): Promise<TvPublishStatus>;
   onTvPublishStatus(cb: (s: TvPublishStatus) => void): () => void;
   checkTvRemote(): Promise<TvRemoteStatus>;
-  openTvPreview(): Promise<{ ok: boolean; url?: string; error?: string }>;
+  openTvPreview(opts?: string | TvPreviewOptions): Promise<{ ok: boolean; url?: string; error?: string }>;
+  pickTvVideoSlide(): Promise<TvPickVideoResult>;
+  tvAnnounce(req: TvAnnounceRequest): Promise<TvAnnounceResult>;
+  tvAnnounceClear(): Promise<{ ok: boolean; config?: TvDisplayConfig }>;
+  tvSaveAnnouncementTemplates(templates: string[]): Promise<TvDisplayConfig>;
+  onTvConfigChanged(cb: (cfg: TvDisplayConfig) => void): () => void;
+  displayOpen(pcId: number, url: string): Promise<DisplayActionResult>;
+  displayReload(pcId: number): Promise<DisplayActionResult>;
+  displayPower(pcId: number, state: DisplayPowerState): Promise<DisplayActionResult>;
+  displayStatus(pcId: number): Promise<DisplayStatusResult>;
+  getRulesConfig(): Promise<RulesConfig>;
+  saveRulesConfig(cfg: RulesConfig): Promise<RulesConfig>;
+  setRulesStopped(stopped: boolean): Promise<RulesConfig>;
+  setRulesDryRun(dryRun: boolean): Promise<RulesConfig>;
+  runRuleNow(ruleId: string, dryRun?: boolean): Promise<RuleRunLogEntry>;
+  getRulesLogs(): Promise<RuleRunLogEntry[]>;
+  clearRulesLogs(): Promise<RuleRunLogEntry[]>;
+  getRulesStatus(): Promise<RulesEngineStatus>;
+  onRulesConfigChanged(cb: (cfg: RulesConfig) => void): () => void;
+  onRulesStatusChanged(cb: (st: RulesEngineStatus) => void): () => void;
+  onRulesLogsChanged(cb: (logs: RuleRunLogEntry[]) => void): () => void;
+  onRulesAlert(cb: (alert: RuleAlertUi) => void): () => void;
+  listTournaments(): Promise<Tournament[]>;
+  saveTournament(t: Tournament): Promise<{ ok: boolean; tournaments: Tournament[]; tournament?: Tournament; error?: string }>;
+  deleteTournament(id: string): Promise<Tournament[]>;
+  startTournament(id: string): Promise<{ ok: boolean; tournaments: Tournament[]; error?: string }>;
+  finishTournament(id: string): Promise<{ ok: boolean; tournaments: Tournament[]; error?: string }>;
+  onTournamentsChanged(cb: (tournaments: Tournament[]) => void): () => void;
   pickDeployFile(): Promise<PickedDeployFile | null>;
   startDeployExec(req: DeployExecRequest): Promise<{ ok: boolean; error?: string }>;
   startDeployFile(req: DeployFileRequest): Promise<{ ok: boolean; error?: string }>;
@@ -698,6 +780,7 @@ export const IPC = {
   pcsSave: 'pcs:save',
   pcsDelete: 'pcs:delete',
   pcSetServiceNote: 'pcs:set-service-note',
+  pcSetReservation: 'pcs:set-reservation',
   mapGet: 'map:get',
   mapSave: 'map:save',
   mapExport: 'map:export',
@@ -762,6 +845,29 @@ export const IPC = {
   tvPublishStatus: 'tv:publish-status',
   tvCheckRemote: 'tv:check-remote',
   tvOpenPreview: 'tv:open-preview',
+  tvPickVideo: 'tv:pick-video',
+  tvAnnounce: 'tv:announce',
+  tvAnnounceClear: 'tv:announce-clear',
+  tvSaveAnnounceTemplates: 'tv:announce-templates-save',
+  tvConfigChanged: 'tv:config-changed',
+  displayOpen: 'display:open',
+  displayReload: 'display:reload',
+  displayPower: 'display:power',
+  displayStatus: 'display:status',
+  rulesGet: 'rules:get',
+  rulesSave: 'rules:save',
+  rulesSetStopped: 'rules:set-stopped',
+  rulesSetDryRun: 'rules:set-dry-run',
+  rulesRunNow: 'rules:run-now',
+  rulesLogs: 'rules:logs',
+  rulesClearLogs: 'rules:clear-logs',
+  rulesStatus: 'rules:status',
+  tournamentsList: 'tournaments:list',
+  tournamentsSave: 'tournaments:save',
+  tournamentsDelete: 'tournaments:delete',
+  tournamentsStart: 'tournaments:start',
+  tournamentsFinish: 'tournaments:finish',
+  tournamentsChanged: 'tournaments:changed',
   deployPickFile: 'deploy:pick-file',
   deployExecStart: 'deploy:exec-start',
   deployFileStart: 'deploy:file-start',
@@ -790,4 +896,8 @@ export const IPC = {
   tvPublishUpdate: 'tv:publish-update',
   mapPublishUpdate: 'map:publish-update',
   siteContentStatusUpdate: 'site:content-status-update',
+  rulesConfigUpdate: 'rules:config-update',
+  rulesStatusUpdate: 'rules:status-update',
+  rulesLogsUpdate: 'rules:logs-update',
+  rulesAlert: 'rules:alert',
 } as const;

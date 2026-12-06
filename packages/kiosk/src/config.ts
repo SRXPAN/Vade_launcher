@@ -1,3 +1,9 @@
+import type {
+  PublicTournament,
+  TvAnnouncementOverlay,
+  TvSceneType as ProtocolTvSceneType,
+} from '../../protocol/src/types';
+
 export type KioskMode = 'lan' | 'site';
 
 export const KIOSK_VERSION = '0.1.0' as const;
@@ -41,9 +47,13 @@ export function explicitScreenId(search: string): string | null {
 
 export interface VadeKioskConfig {
   mode?: KioskMode;
+  siteUrl?: string;
   statusUrl?: string;
   configUrl?: string;
   layoutUrl?: string;
+  contentUrl?: string;
+  contentDefaultUrl?: string;
+  tournamentUrl?: string;
   eventsUrl?: string;
   helloUrl?: string;
   heartbeatUrl?: string;
@@ -55,9 +65,13 @@ export interface VadeKioskConfig {
 
 export interface ResolvedKioskConfig {
   mode: KioskMode;
+  siteUrl: string;
   statusUrl: string;
   configUrl: string;
   layoutUrl: string;
+  contentUrl: string;
+  contentDefaultUrl: string;
+  tournamentUrl: string;
   eventsUrl: string;
   helloUrl: string;
   heartbeatUrl: string;
@@ -65,6 +79,32 @@ export interface ResolvedKioskConfig {
   pollIntervalMs: number;
   configPollIntervalMs: number;
   heartbeatIntervalMs: number;
+}
+
+/** Extracts optional `?scene=<id>` preview override from `location.search`. */
+export function resolvePreviewSceneId(search: string): string | null {
+  if (!search) return null;
+  try {
+    const raw = new URLSearchParams(search).get('scene');
+    if (!raw) return null;
+    const trimmed = raw.trim();
+    return /^[a-zA-Z0-9_-]{1,32}$/.test(trimmed) ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Extracts optional `?at=<ISO timestamp>` preview override from `location.search`. */
+export function resolvePreviewAt(search: string): Date | null {
+  if (!search) return null;
+  try {
+    const raw = new URLSearchParams(search).get('at');
+    if (!raw) return null;
+    const ms = Date.parse(raw.trim());
+    return Number.isFinite(ms) ? new Date(ms) : null;
+  } catch {
+    return null;
+  }
 }
 
 export type LocalizedValue = string | Record<string, string | undefined>;
@@ -93,6 +133,7 @@ export interface VadeSiteConfig {
     tagline?: LocalizedValue;
     logo?: string;
     timeZone?: string;
+    url?: string;
   };
   availability?: {
     endpoint?: string;
@@ -107,6 +148,31 @@ export interface VadeSiteConfig {
   ui?: Record<string, unknown>;
 }
 
+export type TvSceneType = ProtocolTvSceneType;
+
+export type TvSeasonalTheme = 'none' | 'snow' | 'halloween';
+
+export interface TvSceneOptionsPayload {
+  streamUrl?: string;
+  muted?: boolean;
+  title?: string;
+  body?: string;
+  severity?: 'info' | 'warn' | 'urgent';
+  dimOpacity?: number;
+  slideTag?: string;
+  showPackages?: boolean;
+  showClock?: boolean;
+  largeCounters?: boolean;
+  tournamentId?: string;
+}
+
+export interface TvScenePayload {
+  id: string;
+  name?: string;
+  type: TvSceneType;
+  options?: TvSceneOptionsPayload;
+}
+
 export interface TvSlidePayload {
   id?: string;
   enabled?: boolean;
@@ -118,6 +184,15 @@ export interface TvSlidePayload {
   /** Shown only from startAt until endAt (ISO; zone-less = Europe/Warsaw); no dates = always. */
   startAt?: string | number | null;
   endAt?: string | number | null;
+  /** Weekdays 0–6 (0 = Sunday, Europe/Warsaw); empty = every day. */
+  days?: number[];
+  /** Daily HH:MM window (Europe/Warsaw); from > to crosses midnight. */
+  timeFrom?: string;
+  timeTo?: string;
+  tags?: string[];
+  focusX?: number;
+  focusY?: number;
+  zoom?: number;
 }
 
 export interface TvQrCardPayload {
@@ -135,10 +210,29 @@ export interface TvQrCardPayload {
   scope?: 'lan' | 'public' | 'both';
 }
 
+export interface TvScreenScheduleRulePayload {
+  days: number[];
+  from: string;
+  to: string;
+  sceneId: string;
+}
+
 export interface TvScreenPayload {
   id?: string;
   name?: string;
   sceneId?: string;
+  schedule?: TvScreenScheduleRulePayload[];
+  seasonalTheme?: TvSeasonalTheme;
+}
+
+export interface TvTickerPayload {
+  enabled?: boolean;
+  speed?: number;
+  text?: {
+    pl?: string;
+    ua?: string;
+    en?: string;
+  };
 }
 
 export interface TvConfigPayload {
@@ -146,9 +240,52 @@ export interface TvConfigPayload {
   updatedAt?: number;
   lang?: string;
   defaultSlideDurationSec?: number;
+  seasonalTheme?: TvSeasonalTheme;
+  ticker?: TvTickerPayload;
+  announcement?: TvAnnouncementOverlay | null;
+  activeTournament?: PublicTournament | null;
   slides?: TvSlidePayload[];
   qrCards?: TvQrCardPayload[];
+  scenes?: TvScenePayload[];
   screens?: TvScreenPayload[];
+}
+
+export interface SiteContentZoneRatePayload {
+  days?: LocalizedValue;
+  hours?: LocalizedValue;
+  price?: number;
+}
+
+export interface SiteContentZonePayload {
+  name?: LocalizedValue;
+  price?: number | '';
+  rates?: SiteContentZoneRatePayload[];
+  unit?: LocalizedValue;
+  featured?: boolean;
+  badge?: LocalizedValue;
+  specs?: LocalizedValue[];
+}
+
+export interface SiteContentPackagePayload {
+  name?: LocalizedValue;
+  price?: number | '';
+  unit?: LocalizedValue;
+  details?: LocalizedValue;
+  hours?: LocalizedValue;
+  bonus?: LocalizedValue;
+}
+
+export interface SiteContentPayload {
+  schemaVersion?: number;
+  zones?: SiteContentZonePayload[];
+  packages?: SiteContentPackagePayload[];
+  liveStream?: {
+    active?: boolean;
+    url?: string;
+    autoOffAt?: number | string | null;
+    text?: LocalizedValue;
+    subtitle?: LocalizedValue;
+  };
 }
 
 export interface StatusPcItem {
@@ -157,10 +294,13 @@ export interface StatusPcItem {
   zone?: string;
   pos?: number | { x: number; y: number } | null;
   state?: string;
+  since?: number | string | null;
+  reservedFrom?: string;
 }
 
 export interface StatusPayload {
   updated?: number | string;
+  reserved?: number;
   pcs: StatusPcItem[];
 }
 
@@ -209,10 +349,18 @@ export function resolveKioskConfig(win: KioskWindow = window as KioskWindow): Re
   const raw = win.VADE_KIOSK_CONFIG ?? {};
   const siteCfg = win.VADE_CONFIG ?? {};
   const mode: KioskMode = raw.mode === 'lan' ? 'lan' : 'site';
+  const locOrigin =
+    mode === 'site' && typeof location !== 'undefined' && typeof location.origin === 'string' && location.origin !== 'null'
+      ? location.origin
+      : '';
+  const siteUrl = nonEmptyUrl(raw.siteUrl, nonEmptyUrl(siteCfg.site?.url, locOrigin));
 
   const statusUrl = nonEmptyUrl(raw.statusUrl, nonEmptyUrl(siteCfg.availability?.endpoint, '/api/status'));
   const configUrl = nonEmptyUrl(raw.configUrl, '/api/tv-config');
   const layoutUrl = nonEmptyUrl(raw.layoutUrl, '/api/map-layout');
+  const contentUrl = nonEmptyUrl(raw.contentUrl, '/api/site-content');
+  const contentDefaultUrl = nonEmptyUrl(raw.contentDefaultUrl, 'content.default.json');
+  const tournamentUrl = nonEmptyUrl(raw.tournamentUrl, '/api/tournament');
   const eventsUrl = nonEmptyUrl(raw.eventsUrl, '/api/events');
   const helloUrl = nonEmptyUrl(raw.helloUrl, '/api/tv-hello');
   const heartbeatUrl = nonEmptyUrl(raw.heartbeatUrl, '/api/tv-heartbeat');
@@ -224,9 +372,13 @@ export function resolveKioskConfig(win: KioskWindow = window as KioskWindow): Re
 
   return {
     mode,
+    siteUrl,
     statusUrl,
     configUrl,
     layoutUrl,
+    contentUrl,
+    contentDefaultUrl,
+    tournamentUrl,
     eventsUrl,
     helloUrl,
     heartbeatUrl,

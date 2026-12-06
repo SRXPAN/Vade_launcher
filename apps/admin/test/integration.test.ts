@@ -183,6 +183,70 @@ describe('admin <-> agent', () => {
     expect((await link.request('power.cancel', {})).cancelled).toBe(true);
     link.stop();
   });
+
+  it('runs display.* commands over WebSocket on a dry-run display agent and refuses maintenance jobs', async () => {
+    const dispDir = path.join(tmp, 'display-agent-e2e');
+    fs.mkdirSync(dispDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dispDir, 'agent.json'),
+      JSON.stringify({ clubKey: key, role: 'display', screenId: 'entrance' }),
+    );
+    const dispStore = new AgentStore(dispDir);
+    const dispLog = new Logger(path.join(dispDir, 'logs'), false);
+    const dispSys = new Sys(true, dispLog);
+    const dispAgent = new Agent({
+      sys: dispSys,
+      log: dispLog,
+      store: dispStore,
+      dataDir: dispDir,
+      presenceMode: 'off',
+      displayDeps: {
+        detectBrowser: () => ({ kind: 'edge', exePath: 'C:\\Edge\\msedge.exe' }),
+        detectCecClient: async () => null,
+      },
+    });
+    const dispServer = new AgentServer(dispAgent, { port: 0, bind: '127.0.0.1', clubKey: key, allowFrom: [] });
+    await dispServer.start();
+    await dispAgent.init();
+
+    const { link } = linkTo(key, dispServer.port);
+    try {
+      await waitFor(() => link.state === 'online');
+
+      const openRes = await link.request('display.open', { url: 'http://10.70.4.10:7425/?screen=entrance' });
+      expect(openRes.ok).toBe(true);
+      expect(openRes.method).toBe('dry-run');
+
+      const reloadRes = await link.request('display.reload', {});
+      expect(reloadRes.ok).toBe(true);
+
+      const offRes = await link.request('display.power', { state: 'off' });
+      expect(offRes.ok).toBe(true);
+      expect(offRes.method).toBe('dry-run');
+
+      const onRes = await link.request('display.power', { state: 'on' });
+      expect(onRes.ok).toBe(true);
+      expect(onRes.method).toBe('dry-run');
+
+      const ds = await link.request('display.status', {});
+      expect(ds).toMatchObject({
+        running: true,
+        browser: 'edge',
+        url: 'http://10.70.4.10:7425/?screen=entrance',
+        screenId: 'entrance',
+        power: 'on',
+        watchdogActive: true,
+      });
+
+      const jobErr = await link.request('job.start', { mode: 'test' }).catch((e: Error & { code?: string }) => e);
+      expect(jobErr).toBeInstanceOf(Error);
+      expect((jobErr as Error & { code?: string }).code).toBe('display_role');
+    } finally {
+      link.stop();
+      await dispAgent.shutdown();
+      await dispServer.close();
+    }
+  });
 });
 
 describe('wake-on-lan', () => {

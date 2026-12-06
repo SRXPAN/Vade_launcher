@@ -11,6 +11,8 @@ import {
   parseCidr,
   parseHHMM,
   sanitizeMapLayout,
+  sanitizeTimestampIso,
+  sanitizeTvScreenId,
   SEED_PCS,
   validatePc,
   type AppSettings,
@@ -20,6 +22,7 @@ import {
   type JobState,
   type MapLayout,
   type PcRecord,
+  type PcReservation,
   type PcServiceNote,
   type ThemeMode,
 } from '@vade/protocol';
@@ -72,6 +75,23 @@ export function sanitizeServiceNote(raw: unknown): PcServiceNote | undefined {
     text,
     updatedAt,
     ...(author ? { author } : {}),
+  };
+}
+
+export function sanitizePcReservation(raw: unknown): PcReservation | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Partial<PcReservation>;
+  const from = sanitizeTimestampIso(obj.from);
+  const to = sanitizeTimestampIso(obj.to);
+  if (!from || !to) return undefined;
+  const fromMs = Date.parse(from);
+  const toMs = Date.parse(to);
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || fromMs >= toMs) return undefined;
+  const note = typeof obj.note === 'string' ? obj.note.trim().slice(0, 200) : '';
+  return {
+    from,
+    to,
+    ...(note ? { note } : {}),
   };
 }
 
@@ -285,13 +305,19 @@ export class AdminStore {
           .filter((p): p is PcRecord => !!p && typeof p === 'object' && Number.isInteger(Number((p as PcRecord).id)) && Number((p as PcRecord).id) > 0)
           .map((p) => {
             const note = sanitizeServiceNote(p.serviceNote);
+            const reservation = sanitizePcReservation(p.reservation);
+            const role = p.role === 'display' ? 'display' : undefined;
+            const screenId = role === 'display' ? sanitizeTvScreenId(p.screenId) : undefined;
             return {
               ...p,
               id: Number(p.id),
               ip: String(p.ip ?? '').trim(),
               mac: normalizeMac(String(p.mac ?? '')) ?? String(p.mac ?? '').trim().toLowerCase(),
               zone: String(p.zone ?? '').trim() || 'Regular',
+              ...(role ? { role } : {}),
+              ...(screenId ? { screenId } : {}),
               ...(note ? { serviceNote: note } : {}),
+              ...(reservation ? { reservation } : {}),
             };
           })
       : structuredClone(SEED_PCS);
@@ -370,21 +396,34 @@ export class AdminStore {
   savePc(input: PcRecord, originalId: number | null): { ok: true } | { ok: false; errors: string[] } {
     const existing = originalId == null ? undefined : this.pcs.find((p) => p.id === originalId);
     const note = input.serviceNote !== undefined ? sanitizeServiceNote(input.serviceNote) : existing?.serviceNote;
+    const reservation =
+      input.reservation !== undefined
+        ? sanitizePcReservation(input.reservation)
+        : existing?.reservation
+          ? sanitizePcReservation(existing.reservation)
+          : undefined;
+    const role = input.role === 'display' ? 'display' : undefined;
+    const screenId = role === 'display' ? sanitizeTvScreenId(input.screenId) : undefined;
     const pc: PcRecord = {
       id: Number(input.id),
       ip: String(input.ip ?? '').trim(),
       mac: String(input.mac ?? '').trim(),
-      zone: String(input.zone ?? '').trim() || 'Regular',
+      zone: String(input.zone ?? '').trim() || (role === 'display' ? 'Display' : 'Regular'),
+      ...(role ? { role } : {}),
+      ...(screenId ? { screenId } : {}),
       ...(note ? { serviceNote: note } : {}),
+      ...(reservation ? { reservation } : {}),
     };
     if (input.name?.trim()) pc.name = input.name.trim();
-    const o = input.overrides ?? {};
-    const overrides: PcRecord['overrides'] = {};
-    if (o.scheduleEnabled === false) overrides.scheduleEnabled = false;
-    if (o.afterAction) overrides.afterAction = o.afterAction;
-    const ids = cleanIds(o.updateAppIds);
-    if (ids.length) overrides.updateAppIds = ids;
-    if (Object.keys(overrides).length) pc.overrides = overrides;
+    if (role !== 'display') {
+      const o = input.overrides ?? {};
+      const overrides: PcRecord['overrides'] = {};
+      if (o.scheduleEnabled === false) overrides.scheduleEnabled = false;
+      if (o.afterAction) overrides.afterAction = o.afterAction;
+      const ids = cleanIds(o.updateAppIds);
+      if (ids.length) overrides.updateAppIds = ids;
+      if (Object.keys(overrides).length) pc.overrides = overrides;
+    }
 
     const errors = validatePc(pc, this.pcs, originalId);
     if (errors.length) return { ok: false, errors };
@@ -406,6 +445,20 @@ export class AdminStore {
       const next = sanitizeServiceNote({ ...note, updatedAt: Date.now() });
       if (next) pc.serviceNote = next;
       else delete pc.serviceNote;
+    }
+    writeJson(this.pcsFile, this.pcs);
+    return pc;
+  }
+
+  setReservation(id: number, reservation: PcReservation | null): PcRecord | null {
+    const pc = this.pcs.find((p) => p.id === id);
+    if (!pc) return null;
+    if (reservation == null) {
+      delete pc.reservation;
+    } else {
+      const next = sanitizePcReservation(reservation);
+      if (next) pc.reservation = next;
+      else delete pc.reservation;
     }
     writeJson(this.pcsFile, this.pcs);
     return pc;

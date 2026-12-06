@@ -27,6 +27,10 @@ import type {
   DiagRestartLauncherArgs,
   DiagRestoreRefreshRateArgs,
   DiagScreenshotResult,
+  DisplayActionResult,
+  DisplayOpenArgs,
+  DisplayPowerArgs,
+  DisplayStatusResult,
   GamesInstallResult,
   GamesUninstallResult,
   InstalledSteamGame,
@@ -132,6 +136,10 @@ export interface Commands {
   'diag.restartLauncher': { args: DiagRestartLauncherArgs; result: DiagActionResult };
   'deploy.exec': { args: DeployExecArgs; result: DeployExecResult };
   'deploy.file': { args: DeployFileArgs; result: DeployFileResult };
+  'display.open': { args: DisplayOpenArgs; result: DisplayActionResult };
+  'display.reload': { args: Record<string, never>; result: DisplayActionResult };
+  'display.power': { args: DisplayPowerArgs; result: DisplayActionResult };
+  'display.status': { args: Record<string, never>; result: DisplayStatusResult };
 }
 
 export type CommandName = keyof Commands;
@@ -185,12 +193,16 @@ export interface MsgResponse {
 
 /** job.start / session.clean refused: a player is on the PC (repeat with force: true to override) */
 export const ERR_OCCUPIED = 'occupied';
+/** Maintenance refused: the PC is currently reserved or part of an active tournament (repeat with force: true to override) */
+export const ERR_RESERVED = 'reserved';
 /** Another job / clean / update is running */
 export const ERR_BUSY = 'busy';
 /** Downloaded agent does not match the expected sha256 */
 export const ERR_HASH = 'hash_mismatch';
 /** Self-update is only possible for the installed service (not dev / dry-run) */
 export const ERR_NOT_SERVICE = 'not_service';
+/** Gaming maintenance commands are disabled on display-role agents */
+export const ERR_DISPLAY_ROLE = 'display_role';
 
 export interface MsgEvent<E extends EventName = EventName> {
   t: 'evt';

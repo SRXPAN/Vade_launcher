@@ -169,7 +169,7 @@ describe('TvStore', () => {
       ],
     });
 
-    expect(saved.schemaVersion).toBe(2);
+    expect(saved.schemaVersion).toBe(3);
     expect(saved.updatedAt).toBeGreaterThan(0);
     expect(saved.slides[0].imageDataUrl).toBe(PNG_DATA_URL);
     expect(saved.qrCards[0].qrImageDataUrl).toBe(SVG_DATA_URL);
@@ -177,7 +177,7 @@ describe('TvStore', () => {
 
     // On disk, tv-config.json stores @asset:<sha256_16>.<ext> and preserves schemaVersion
     const diskJson = JSON.parse(fs.readFileSync(store.configFile, 'utf8')) as TvDisplayConfig;
-    expect(diskJson.schemaVersion).toBe(2);
+    expect(diskJson.schemaVersion).toBe(3);
     expect(diskJson.slides[0].imageDataUrl).toMatch(/^@asset:[a-f0-9]{16}\.png$/);
     expect(diskJson.qrCards[0].qrImageDataUrl).toMatch(/^@asset:[a-f0-9]{16}\.svg$/);
     expect(diskJson.qrCards[0].bgImageDataUrl).toMatch(/^@asset:[a-f0-9]{16}\.svg$/);
@@ -186,7 +186,7 @@ describe('TvStore', () => {
     expect(assetsBefore).toHaveLength(3);
 
     const localServed = store.getLocalServedConfig();
-    expect(localServed.schemaVersion).toBe(2);
+    expect(localServed.schemaVersion).toBe(3);
     expect(localServed.slides[0].imageDataUrl).toMatch(/^\/tv-assets\/[a-f0-9]{16}\.png$/);
     const slideAssetName = localServed.slides[0].imageDataUrl.slice('/tv-assets/'.length);
     const resolved = store.resolveAsset(slideAssetName);
@@ -453,10 +453,10 @@ describe('TvServer', () => {
 
       // /api/tv-config and ?inline=1
       const cfgLocal = (await (await fetch(`${baseUrl}/api/tv-config`)).json()) as TvDisplayConfig;
-      expect(cfgLocal.schemaVersion).toBe(2);
+      expect(cfgLocal.schemaVersion).toBe(3);
       expect(cfgLocal.slides[0].imageDataUrl).toMatch(/^\/tv-assets\/[a-f0-9]{16}\.png$/);
       const cfgInline = (await (await fetch(`${baseUrl}/api/tv-config?inline=1`)).json()) as TvDisplayConfig;
-      expect(cfgInline.schemaVersion).toBe(2);
+      expect(cfgInline.schemaVersion).toBe(3);
       expect(cfgInline.slides[0].imageDataUrl).toBe(PNG_DATA_URL);
 
       // /api/map-layout
@@ -2481,5 +2481,275 @@ describe('TvServer screen registry & remote merge (Task 12)', () => {
     });
     expect(merged[1]).toMatchObject({ id: 'cfg-only', name: 'Запланований', source: 'config', online: false });
     expect(merged[2]).toMatchObject({ id: 'site-only', source: 'site', online: false, width: 1280, height: 720 });
+  });
+
+  it('preserves scenes and slide tags in TvStore and serves/pushes /api/site-content via TvServer (Task 13)', async () => {
+    const store = new TvStore(tmp);
+    const saved = store.save({
+      ...defaultTvConfig(),
+      slides: [{ id: 's-night', enabled: true, imageDataUrl: PNG_DATA_URL, mode: 'image_only', tags: ['night'] }],
+      scenes: [
+        { id: 'main', name: 'Main', type: 'map_promo' },
+        { id: 'live', name: 'Stream', type: 'stream', options: { streamUrl: 'https://www.twitch.tv/vade_club', muted: false } },
+        { id: 'night', name: 'Night', type: 'night', options: { dimOpacity: 0.65, slideTag: 'night' } },
+      ],
+      screens: [{ id: 'lobby-1', name: 'Lobby', sceneId: 'live' }],
+    });
+    expect(saved.schemaVersion).toBe(3);
+    expect(saved.slides[0].tags).toEqual(['night']);
+    expect(saved.scenes.map((s) => s.id)).toEqual(['main', 'live', 'night']);
+    expect(saved.screens[0].sceneId).toBe('live');
+
+    const reloaded = new TvStore(tmp).getHydratedConfig();
+    expect(reloaded.scenes).toEqual(saved.scenes);
+    expect(reloaded.slides[0].tags).toEqual(['night']);
+
+    let siteContent: Record<string, unknown> = { schemaVersion: 1, zones: [{ name: 'Standard', price: 7 }], packages: [] };
+    const server = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getSiteContent: () => siteContent as never,
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: 0,
+    });
+
+    await server.start();
+    const st = server.status();
+    const base = `http://127.0.0.1:${st.port}`;
+    try {
+      const res = await fetch(`${base}/api/site-content`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual(siteContent);
+
+      await new Promise<void>((resolve, reject) => {
+        const req = http.get(`${base}/api/events?screen=lobby-1`, async (sseRes) => {
+          try {
+            const initContent = await readSseEvent(sseRes, (e) => e === 'content');
+            expect(initContent.data).toEqual(siteContent);
+
+            siteContent = { schemaVersion: 1, zones: [{ name: 'Streamer', price: 10 }], packages: [] };
+            server.notifyContent();
+            const pushed = await readSseEvent(sseRes, (e) => e === 'content');
+            expect(pushed.data).toEqual(siteContent);
+
+            req.destroy();
+            resolve();
+          } catch (err) {
+            req.destroy();
+            reject(err);
+          }
+        });
+        req.on('error', reject);
+      });
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('persists Task 14/15 schedules, crop, seasonalTheme, ticker, imports local MP4, and serves Range 206 + siteUrl', async () => {
+    // Valid minimal ISO BMFF / ftyp isom MP4 header (>= 12 bytes)
+    const mp4Path = path.join(tmp, 'sample.mp4');
+    const mp4Bytes = Buffer.concat([
+      Buffer.from([0x00, 0x00, 0x00, 0x18]),
+      Buffer.from('ftypisom', 'ascii'),
+      Buffer.from([0x00, 0x00, 0x02, 0x00]),
+      Buffer.from('isomiso2', 'ascii'),
+      Buffer.from('0123456789abcdef', 'ascii'),
+    ]);
+    fs.writeFileSync(mp4Path, mp4Bytes);
+
+    const store = new TvStore(tmp);
+    const imported = store.importLocalVideoFile(mp4Path);
+    expect(imported.ref).toMatch(/^\/tv-assets\/[a-f0-9]{16}\.mp4$/);
+    expect(imported.contentType).toBe('video/mp4');
+
+    const saved = store.save({
+      ...defaultTvConfig(),
+      seasonalTheme: 'snow',
+      ticker: { enabled: true, speed: 95, text: { pl: 'Promocja', ua: 'Акція', en: 'Sale' } },
+      slides: [
+        {
+          id: 'vid-1',
+          enabled: true,
+          imageDataUrl: imported.ref,
+          mode: 'image_only',
+          focusX: 70,
+          focusY: 30,
+          zoom: 1.4,
+          days: [5, 6],
+          timeFrom: '18:00',
+          timeTo: '04:00',
+          startAt: '2026-12-01T00:00:00Z',
+          endAt: '2027-01-01T00:00:00Z',
+        },
+      ],
+      scenes: [
+        { id: 'main', name: 'Main', type: 'map_promo', options: { largeCounters: true } },
+        { id: 'night', name: 'Night', type: 'night' },
+      ],
+      screens: [
+        {
+          id: 'lobby-1',
+          name: 'Lobby',
+          sceneId: 'main',
+          seasonalTheme: 'halloween',
+          schedule: [{ days: [5, 6], from: '22:00', to: '06:00', sceneId: 'night' }],
+        },
+      ],
+    });
+
+    // Videos stay as /tv-assets/<hash>.mp4 in hydrated config (not base64-encoded)
+    expect(saved.slides[0].imageDataUrl).toBe(imported.ref);
+    expect(saved.slides[0].focusX).toBe(70);
+    expect(saved.slides[0].zoom).toBe(1.4);
+    expect(saved.seasonalTheme).toBe('snow');
+    expect(saved.ticker).toEqual({ enabled: true, speed: 95, text: { pl: 'Promocja', ua: 'Акція', en: 'Sale' } });
+    expect(saved.screens[0].seasonalTheme).toBe('halloween');
+    expect(saved.screens[0].schedule).toEqual([{ days: [5, 6], from: '22:00', to: '06:00', sceneId: 'night' }]);
+
+    const server = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getSiteUrl: () => 'https://vade.pl/api/club-status',
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: 0,
+    });
+
+    await server.start();
+    const base = `http://127.0.0.1:${server.status().port}`;
+    try {
+      const cfgJs = await (await fetch(`${base}/config.js`)).text();
+      expect(cfgJs).toContain('"mode":"lan"');
+      expect(cfgJs).toContain('"siteUrl":"https://vade.pl"');
+
+      const fullRes = await fetch(`${base}${imported.ref}`);
+      expect(fullRes.status).toBe(200);
+      expect(fullRes.headers.get('accept-ranges')).toBe('bytes');
+
+      const rangeRes = await fetch(`${base}${imported.ref}`, { headers: { Range: 'bytes=0-11' } });
+      expect(rangeRes.status).toBe(206);
+      expect(rangeRes.headers.get('content-range')).toBe(`bytes 0-11/${mp4Bytes.length}`);
+      const partBuf = Buffer.from(await rangeRes.arrayBuffer());
+      expect(partBuf).toEqual(mp4Bytes.subarray(0, 12));
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('serves reserved PCs with reservedFrom, GET /api/tournament, and SSE announce/tournament pushes', async () => {
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), lang: 'ua' });
+    const now = Date.now();
+    const fromIso = new Date(now - 10 * 60_000).toISOString();
+    const toIso = new Date(now + 50 * 60_000).toISOString();
+    const activeT = {
+      id: 'trn-1',
+      name: 'CS2 Weekend',
+      game: 'CS2',
+      startAt: fromIso,
+      pcIds: [2],
+      participants: ['NaVi', 'FaZe'],
+      format: 'single_elimination' as const,
+      matches: [{ id: 'r1-m1', round: 1, slot: 0, teamA: 'NaVi', teamB: 'FaZe', pcIds: [2], status: 'live' as const }],
+      status: 'active' as const,
+      screenIds: ['default'],
+      createdAt: fromIso,
+      updatedAt: fromIso,
+    };
+
+    const server = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [
+        { id: 1, ip: '10.0.0.1', mac: 'aa:bb:cc:dd:ee:01', zone: 'Regular', reservation: { from: fromIso, to: toIso, note: 'SECRET_NOTE' } },
+        { id: 2, ip: '10.0.0.2', mac: 'aa:bb:cc:dd:ee:02', zone: 'Stream' },
+      ],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getActiveTournament: () => activeT,
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: 0,
+    });
+
+    await server.start();
+    const base = `http://127.0.0.1:${server.status().port}`;
+    try {
+      const statusRes = await (await fetch(`${base}/api/status`)).json() as {
+        reserved: number;
+        pcs: Array<{ id: number; state: string; reservedFrom?: string }>;
+      };
+      expect(statusRes.reserved).toBe(2);
+      expect(statusRes.pcs[0]).toMatchObject({ id: 1, state: 'reserved', reservedFrom: fromIso });
+      expect(statusRes.pcs[1]).toMatchObject({ id: 2, state: 'reserved', reservedFrom: fromIso });
+      expect(JSON.stringify(statusRes)).not.toContain('SECRET_NOTE');
+
+      const trnRes = await (await fetch(`${base}/api/tournament`)).json() as { id: string; name: string };
+      expect(trnRes).toMatchObject({ id: 'trn-1', name: 'CS2 Weekend' });
+
+      await new Promise<void>((resolve, reject) => {
+        const req = http.get(`${base}/api/events?screen=default`, async (sseRes) => {
+          try {
+            const initTrn = await readSseEvent(sseRes, (e) => e === 'tournament');
+            expect((initTrn.data as { id: string }).id).toBe('trn-1');
+
+            const ann = { text: 'Closing soon', until: toIso, severity: 'urgent' as const };
+            server.notifyAnnouncement(ann);
+            const pushedAnn = await readSseEvent(sseRes, (e) => e === 'announce');
+            expect(pushedAnn.data).toEqual(ann);
+
+            req.destroy();
+            resolve();
+          } catch (err) {
+            req.destroy();
+            reject(err);
+          }
+        });
+        req.on('error', reject);
+      });
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('excludes role=display PCs from GET /api/status hall counts and map array', async () => {
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), lang: 'ua' });
+    const server = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [
+        { id: 1, ip: '10.0.0.1', mac: 'aa:bb:cc:dd:ee:01', zone: 'Regular' },
+        { id: 91, ip: '10.0.0.91', mac: 'aa:bb:cc:dd:ee:91', zone: 'Display', role: 'display', screenId: 'lobby' },
+      ],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: 0,
+    });
+
+    await server.start();
+    const base = `http://127.0.0.1:${server.status().port}`;
+    try {
+      const res = (await (await fetch(`${base}/api/status`)).json()) as {
+        total: number;
+        offline: number;
+        pcs: Array<{ id: number }>;
+      };
+      expect(res.total).toBe(1);
+      expect(res.offline).toBe(1);
+      expect(res.pcs.map((p) => p.id)).toEqual([1]);
+    } finally {
+      await server.stop();
+    }
   });
 });

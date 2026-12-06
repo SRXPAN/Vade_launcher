@@ -19,7 +19,7 @@ import type {
   TvDisplayConfig,
 } from './types';
 import { DEFAULT_AGENT_PORT, DEFAULT_DISCOVERY_PORT, DEFAULT_TV_PORT } from './types';
-import { SUPPORTED_TV_SCHEMA_VERSIONS, TV_LIMITS, TV_SCHEMA_VERSION } from './tv';
+import { defaultTvScenes, SUPPORTED_TV_SCHEMA_VERSIONS, TV_LIMITS, TV_SCHEMA_VERSION } from './tv';
 
 export { SUPPORTED_TV_SCHEMA_VERSIONS, TV_LIMITS, TV_SCHEMA_VERSION };
 
@@ -177,7 +177,7 @@ export const DEFAULT_BACKUP: BackupSettings = {
   keepCount: 7,
 };
 
-/** Changes only + heartbeat every 10 min: fits Cloudflare KV Free (1000 writes/day). */
+/** Changes only + heartbeat every 10 min: saves Cloudflare D1 writes and site traffic. */
 export const DEFAULT_SITE: SiteSettings = {
   enabled: false,
   url: '',
@@ -245,9 +245,15 @@ export const OCCUPANCY_REASON_TITLES: Record<OccupancyReason, string> = {
 export const PUBLIC_STATUS_TITLES: Record<PublicPcStatus, string> = {
   free: 'вільний',
   occupied: 'зайнятий',
+  reserved: 'заброньовано',
   maintenance: 'обслуговування',
   offline: 'вимкнений',
 };
+
+export const DEFAULT_ANNOUNCEMENT_TEMPLATES = [
+  'Зал закривається о 00:00',
+  'Турнір починається через 10 хв',
+] as const;
 
 /** Initial pcs.json written on the first start */
 export const SEED_PCS: PcRecord[] = [
@@ -303,8 +309,10 @@ export function defaultTvConfig(): TvDisplayConfig {
     localServerEnabled: true,
     localServerPort: DEFAULT_TV_PORT,
     autoPublish: true,
+    announcementTemplates: [...DEFAULT_ANNOUNCEMENT_TEMPLATES],
     slides: [],
     qrCards: [],
+    scenes: defaultTvScenes(),
     screens: [],
   };
 }

@@ -3,9 +3,24 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildKiosk, kioskDistDir } from '../scripts/build.mjs';
-import { DEFAULT_SCREEN_ID, explicitScreenId, resolveKioskConfig, resolveScreenId, sanitizeScreenId, type KioskWindow } from '../src/config';
+import {
+  DEFAULT_SCREEN_ID,
+  explicitScreenId,
+  resolveKioskConfig,
+  resolvePreviewAt,
+  resolveScreenId,
+  sanitizeScreenId,
+  type KioskWindow,
+} from '../src/config';
+import { createSeasonalEffect } from '../src/effects/seasonalCanvas';
+import { createSlideCarousel } from '../src/scenes/carousel';
 import { createMapRenderer, extractNum, normState, pickLayout } from '../src/mapRenderer';
 import { isSlideInWindow } from '../src/slideWindow';
+import { createI18n } from '../src/i18n';
+import { resolveActiveScene } from '../src/scenes';
+import { filterActiveSlides, isCardForScreen, resolveClubStreamEmbedUrl } from '../src/scenes/mediaHelpers';
+import { createPricesScene } from '../src/scenes/prices';
+import { activeSiteStreamUrl } from '../src/scenes/stream';
 
 const PNG_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -885,5 +900,897 @@ describe('@vade/kiosk TV slide date windows (startAt / endAt, Europe/Warsaw)', (
     fakeNow = Date.parse('2026-12-24T19:30:00Z'); // 20:30 Warsaw: "inside" ended at 20:00
     tick!.fn();
     expect(shown()).toEqual(['Slide-before', 'Slide-always']);
+  });
+});
+
+describe('@vade/kiosk TV scenes (task 13)', () => {
+  it('renders all 7 modular scenes without inline style= and switches scenes live without page reload', async () => {
+    const nightSceneNode = makeMockElement('night-scene');
+    const stageEl = {
+      ...makeMockElement('tvSceneStage'),
+      querySelector(sel: string) {
+        if (sel === '.tv-scene--night' && this.innerHTML.includes('tv-scene--night')) return nightSceneNode;
+        if (sel === 'iframe.tv-stream__frame' && this.innerHTML.includes('tv-stream__frame')) return makeMockElement('iframe');
+        return null;
+      },
+    };
+    const rootEl = makeMockElement('tvRoot');
+    const elements: Record<string, unknown> = {
+      tvRoot: rootEl,
+      tvSceneStage: stageEl,
+      tvLogo: makeMockElement('tvLogo'),
+      tvBrand: makeMockElement('tvBrand'),
+      tvTitle: makeMockElement('tvTitle'),
+      tvZones: makeMockElement('tvZones'),
+      tvMap: makeMockElement('tvMap'),
+      tvLegend: makeMockElement('tvLegend'),
+      tvClock: makeMockElement('tvClock'),
+      tvReconnect: makeMockElement('tvReconnect'),
+      tvReconnectText: makeMockElement('tvReconnectText'),
+      tvUpdated: makeMockElement('tvUpdated'),
+      tvRight: makeMockElement('tvRight'),
+      tvBanners: makeMockElement('tvBanners'),
+      tvQrRow: makeMockElement('tvQrRow'),
+    };
+
+    const sseHandlers = new Map<string, Array<(ev: { data: string }) => void>>();
+    let reloaded = false;
+    class SceneEventSource {
+      static CLOSED = 2;
+      readyState = 1;
+      addEventListener(name: string, fn: (ev: { data: string }) => void) {
+        const list = sseHandlers.get(name) ?? [];
+        list.push(fn);
+        sseHandlers.set(name, list);
+      }
+      close() {}
+    }
+
+    const cfgBase = {
+      schemaVersion: 3,
+      updatedAt: 100,
+      lang: 'uk',
+      defaultSlideDurationSec: 8,
+      slides: [
+        { id: 's-day', enabled: true, imageDataUrl: PNG_DATA_URL, mode: 'with_text', title: 'Day Banner' },
+        { id: 's-night', enabled: true, imageDataUrl: '/media/0123456789abcdef01234567.mp4', mode: 'image_only', tags: ['night'] },
+      ],
+      qrCards: [],
+      scenes: [
+        { id: 'main', name: 'Main', type: 'map_promo' },
+        { id: 'map', name: 'Full Map', type: 'map_only' },
+        { id: 'promo', name: 'Full Promo', type: 'promo_full', options: { showClock: true } },
+        { id: 'price', name: 'Prices', type: 'prices', options: { showPackages: true } },
+        { id: 'live', name: 'Stream', type: 'stream', options: { streamUrl: 'https://www.twitch.tv/vade_club', muted: true } },
+        { id: 'live-yt', name: 'YT Stream', type: 'stream', options: { streamUrl: 'https://youtu.be/dQw4w9WgXcQ?si=abc', muted: true } },
+        { id: 'notice', name: 'Notice', type: 'announcement', options: { title: 'Tournament! <img src=x onerror=alert(1)>', body: 'Starts at 18:00 <script>x</script>', severity: 'urgent' } },
+        { id: 'night', name: 'Night', type: 'night', options: { dimOpacity: 0.7, slideTag: 'night' } },
+      ],
+      screens: [{ id: 'tv-1', name: 'Lobby', sceneId: 'main' }],
+    };
+
+    const sandbox: Record<string, unknown> = {
+      console,
+      AbortController,
+      URL,
+      URLSearchParams,
+      Intl,
+      JSON,
+      Math,
+      Date,
+      Set,
+      Map,
+      Array,
+      Object,
+      String,
+      Number,
+      Boolean,
+      RegExp,
+      encodeURIComponent,
+      EventSource: SceneEventSource,
+      setTimeout,
+      clearTimeout,
+      setInterval: () => 1,
+      fetch: async (url: string) => {
+        if (url === '/api/status') {
+          return {
+            ok: true,
+            json: async () => ({
+              updated: '2026-12-05T14:00:00.000Z',
+              pcs: [
+                { id: 1, name: 'PC-1', zone: 'Standard', pos: { x: 1, y: 1 }, state: 'free' },
+                { id: 18, name: 'PC-18', zone: 'Streamer', pos: { x: 2, y: 1 }, state: 'busy' },
+              ],
+            }),
+          };
+        }
+        if (url === '/api/site-content') {
+          return {
+            ok: true,
+            json: async () => ({
+              zones: [
+                {
+                  name: { uk: 'Стандарт' },
+                  rates: [
+                    { days: { uk: 'Пн – Чт' }, price: 7 },
+                    { days: { uk: 'Пт – Нд' }, price: 10 },
+                  ],
+                  specs: ['RTX 5070'],
+                },
+              ],
+              packages: [{ name: { uk: 'Нічний' }, price: 55, bonus: { uk: '+ Monster' } }],
+              liveStream: { active: false, url: '' },
+            }),
+          };
+        }
+        return { ok: true, json: async () => cfgBase };
+      },
+      location: {
+        search: '?screen=tv-1',
+        hostname: '192.0.2.10',
+        reload: () => {
+          reloaded = true;
+        },
+      },
+      navigator: { userAgent: 'KioskSceneTest' },
+      document: {
+        documentElement: makeMockElement('html'),
+        title: '',
+        hidden: false,
+        getElementById: (id: string) => elements[id] ?? null,
+        addEventListener() {},
+      },
+      VADE_KIOSK_CONFIG: { mode: 'lan' },
+    };
+    sandbox.window = sandbox;
+
+    const tvJs = fs.readFileSync(path.join(kioskDistDir, 'tv.js'), 'utf8');
+    vm.runInNewContext(tvJs, sandbox, { filename: 'tv.js' });
+    await new Promise((r) => setTimeout(r, 35));
+
+    // Initial scene is map_promo (#tvRoot visible, #tvSceneStage hidden)
+    expect(rootEl.hidden).toBe(false);
+    expect(stageEl.hidden).toBe(true);
+
+    const pushScene = (sceneId: string) => {
+      const next = { ...cfgBase, screens: [{ id: 'tv-1', name: 'Lobby', sceneId }] };
+      for (const fn of sseHandlers.get('config') ?? []) fn({ data: JSON.stringify(next) });
+    };
+
+    // Switch seamlessly across all 6 new scenes without location.reload()
+    pushScene('map');
+    expect(rootEl.hidden).toBe(true);
+    expect(stageEl.hidden).toBe(false);
+    expect(stageEl.innerHTML).toContain('tv-scene--map-only');
+    expect(stageEl.innerHTML).toContain('tv-maponly-card');
+    // smooth transition: the stage gets the enter animation class on a scene switch
+    expect(stageEl.classList.contains('tv-scene-enter')).toBe(true);
+    expect(stageEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
+
+    pushScene('promo');
+    expect(stageEl.innerHTML).toContain('tv-scene--promo-full');
+    expect(stageEl.innerHTML).toContain('Day Banner');
+    expect(stageEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
+
+    pushScene('price');
+    expect(stageEl.innerHTML).toContain('tv-scene--prices');
+    expect(stageEl.innerHTML).toContain('Зараз діє:');
+    expect(stageEl.innerHTML).toContain('Нічний');
+    expect(stageEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
+
+    pushScene('live');
+    expect(stageEl.innerHTML).toContain('tv-scene--stream');
+    // In LAN mode Twitch renders a friendly notice instead of a broken embed iframe
+    expect(stageEl.innerHTML).not.toContain('<iframe');
+    expect(stageEl.innerHTML).toContain('Twitch');
+    expect(stageEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
+
+    pushScene('live-yt');
+    expect(stageEl.innerHTML).toContain('tv-scene--stream');
+    expect(stageEl.innerHTML).toContain('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
+    expect(stageEl.innerHTML).toContain('sandbox="allow-scripts allow-same-origin allow-presentation"');
+    expect(stageEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
+
+    pushScene('notice');
+    expect(stageEl.innerHTML).toContain('tv-scene--announcement');
+    expect(stageEl.innerHTML).toContain('Tournament!');
+    expect(stageEl.innerHTML).toContain('Starts at 18:00');
+    expect(stageEl.innerHTML).not.toContain('<img src=x onerror');
+    expect(stageEl.innerHTML).not.toContain('<script>');
+    expect(stageEl.innerHTML).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(stageEl.innerHTML).toContain('Терміново'); // localized severity badge (lang uk)
+    expect(stageEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
+
+    pushScene('night');
+    expect(stageEl.innerHTML).toContain('tv-scene--night');
+    expect(stageEl.innerHTML).toContain('/media/0123456789abcdef01234567.mp4');
+    expect(stageEl.innerHTML).not.toContain(PNG_DATA_URL);
+    expect(nightSceneNode.styleProps.get('--night-dim')).toBe('0.7');
+    expect(stageEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
+
+    expect(reloaded).toBe(false);
+  });
+
+  it('applies Task 14 schedules/?at=, Task 15 banner crop CSSOM, largeCounters, ticker, QR UTM, video duration, and seasonal reduced-motion', async () => {
+    expect(resolvePreviewAt('?at=2026-12-05T18:00:00Z')?.toISOString()).toBe('2026-12-05T18:00:00.000Z');
+    expect(resolvePreviewAt('?at=invalid')).toBeNull();
+
+    // Direct test of video carousel advancing on `ended`
+    const listeners = new Map<string, Array<() => void>>();
+    const mockVid = {
+      duration: 14,
+      currentTime: 5,
+      loop: false,
+      muted: false,
+      play: async () => undefined,
+      pause: () => undefined,
+      addEventListener: (ev: string, fn: () => void) => {
+        const list = listeners.get(ev) ?? [];
+        list.push(fn);
+        listeners.set(ev, list);
+      },
+      removeEventListener: (ev: string, fn: () => void) => {
+        listeners.set(ev, (listeners.get(ev) ?? []).filter((f) => f !== fn));
+      },
+    };
+    const slideNodes = [
+      {
+        classList: makeMockElement().classList,
+        querySelector: (s: string) => (s === 'video' ? mockVid : null),
+      },
+      {
+        classList: makeMockElement().classList,
+        querySelector: () => null,
+      },
+    ];
+    const barEl = makeMockElement('bar');
+    const mockContainer = {
+      querySelector: (sel: string) => (sel === '.tv-slide__bar' ? barEl : null),
+      querySelectorAll: (sel: string) => (sel === '.tv-slide' ? slideNodes : []),
+    } as unknown as HTMLElement;
+
+    const carousel = createSlideCarousel(() => mockContainer);
+    carousel.start(
+      [
+        { id: 'v1', imageDataUrl: '/media/0123456789abcdef.mp4' },
+        { id: 'img1', imageDataUrl: PNG_DATA_URL, durationSec: 8 },
+      ],
+      8,
+    );
+    expect(slideNodes[0].classList.contains('is-active')).toBe(true);
+    expect(mockVid.currentTime).toBe(0);
+    // Simulate loadedmetadata and then natural video end
+    for (const fn of listeners.get('loadedmetadata') ?? []) fn();
+    expect(barEl.style.transition).toBe('width 14s linear');
+    for (const fn of listeners.get('ended') ?? []) fn();
+    expect(slideNodes[1].classList.contains('is-active')).toBe(true);
+    carousel.stop();
+
+    // Direct test of seasonalCanvas respecting prefers-reduced-motion
+    const prevWin = (globalThis as Record<string, unknown>).window;
+    const prevRaf = (globalThis as Record<string, unknown>).requestAnimationFrame;
+    const prevCaf = (globalThis as Record<string, unknown>).cancelAnimationFrame;
+    let rafCalls = 0;
+    const mockCanvas = {
+      hidden: true,
+      width: 0,
+      height: 0,
+      getContext: () => ({ clearRect() {}, beginPath() {}, arc() {}, fill() {}, save() {}, restore() {}, translate() {}, moveTo() {}, quadraticCurveTo() {}, closePath() {}, stroke() {} }),
+    } as unknown as HTMLCanvasElement;
+    (globalThis as Record<string, unknown>).window = {
+      innerWidth: 1920,
+      innerHeight: 1080,
+      matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    (globalThis as Record<string, unknown>).requestAnimationFrame = () => ++rafCalls;
+    (globalThis as Record<string, unknown>).cancelAnimationFrame = () => undefined;
+    try {
+      const fx = createSeasonalEffect(mockCanvas);
+      fx.setTheme('snow');
+      expect(rafCalls).toBe(0);
+      expect(mockCanvas.hidden).toBe(true);
+      fx.destroy();
+    } finally {
+      (globalThis as Record<string, unknown>).window = prevWin;
+      (globalThis as Record<string, unknown>).requestAnimationFrame = prevRaf;
+      (globalThis as Record<string, unknown>).cancelAnimationFrame = prevCaf;
+    }
+
+    // End-to-end built tv.js check for schedule resolution, largeCounters, ticker, crop CSSOM, and QR UTM
+    const mediaEls = [
+      { style: { objectPosition: '', transformOrigin: '', transform: '' } },
+    ];
+    const bannersEl = makeMockElement('tvBanners');
+    const bannersOrigQsa = bannersEl.querySelectorAll;
+    bannersEl.querySelectorAll = (sel: string) => (sel === '.tv-slide__img' ? (mediaEls as never) : bannersOrigQsa(sel));
+
+    const bodyEl = makeMockElement('body');
+    const tickerEl = makeMockElement('tvTicker');
+    const zonesEl = makeMockElement('tvZones');
+    const qrRowEl = makeMockElement('tvQrRow');
+    const rootEl = makeMockElement('tvRoot');
+    const stageEl = makeMockElement('tvSceneStage');
+
+    const elements: Record<string, ReturnType<typeof makeMockElement>> = {
+      tvRoot: rootEl,
+      tvSceneStage: stageEl,
+      tvTicker: tickerEl,
+      tvLogo: makeMockElement('tvLogo'),
+      tvBrand: makeMockElement('tvBrand'),
+      tvTitle: makeMockElement('tvTitle'),
+      tvZones: zonesEl,
+      tvMap: makeMockElement('tvMap'),
+      tvLegend: makeMockElement('tvLegend'),
+      tvClock: makeMockElement('tvClock'),
+      tvReconnect: makeMockElement('tvReconnect'),
+      tvReconnectText: makeMockElement('tvReconnectText'),
+      tvUpdated: makeMockElement('tvUpdated'),
+      tvRight: makeMockElement('tvRight'),
+      tvBanners: bannersEl,
+      tvQrRow: qrRowEl,
+    };
+
+    const qrTextsEncoded: string[] = [];
+    const sandbox: Record<string, unknown> = {
+      console,
+      AbortController,
+      URL,
+      URLSearchParams,
+      Intl,
+      JSON,
+      Math,
+      Date,
+      Set,
+      Map,
+      Array,
+      Object,
+      String,
+      Number,
+      Boolean,
+      RegExp,
+      encodeURIComponent,
+      setTimeout,
+      clearTimeout,
+      setInterval: () => 1,
+      VADE_QR: {
+        toDataUrl: (text: string) => {
+          qrTextsEncoded.push(text);
+          return PNG_DATA_URL;
+        },
+      },
+      fetch: async (url: string) => {
+        if (url === '/api/status') {
+          return {
+            ok: true,
+            json: async () => ({
+              updated: '2026-03-28T14:00:00.000Z',
+              pcs: [
+                { id: 1, zone: 'Standard', pos: { x: 1, y: 1 }, state: 'free' },
+                { id: 2, zone: 'Standard', pos: { x: 2, y: 1 }, state: 'busy' },
+              ],
+            }),
+          };
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            schemaVersion: 3,
+            updatedAt: 55,
+            lang: 'uk',
+            seasonalTheme: 'snow',
+            ticker: { enabled: true, speed: 90, text: { ua: 'Турнір о 20:00!', pl: 'Turniej!' } },
+            slides: [
+              {
+                id: 'crop-slide',
+                enabled: true,
+                imageDataUrl: PNG_DATA_URL,
+                mode: 'image_only',
+                focusX: 80,
+                focusY: 20,
+                zoom: 1.5,
+              },
+            ],
+            qrCards: [
+              { id: 'site', enabled: true, label: 'Сайт', qrSource: 'generate', qrText: 'https://vade.pl/#book', scope: 'both' },
+            ],
+            scenes: [
+              { id: 'default-map', name: 'Default', type: 'map_promo' },
+              { id: 'kpi-map', name: 'KPI Map', type: 'map_promo', options: { largeCounters: true } },
+            ],
+            screens: [
+              {
+                id: 'hall-1',
+                name: 'Hall 1',
+                sceneId: 'default-map',
+                schedule: [{ days: [6], from: '14:00', to: '18:00', sceneId: 'kpi-map' }],
+              },
+            ],
+          }),
+        };
+      },
+      location: { search: '?screen=hall-1&at=2026-03-28T14:00:00Z', origin: 'https://vade.pl' },
+      navigator: {},
+      document: {
+        documentElement: makeMockElement('html'),
+        body: bodyEl,
+        title: '',
+        hidden: false,
+        getElementById: (id: string) => elements[id] ?? null,
+        addEventListener() {},
+      },
+      VADE_KIOSK_CONFIG: { mode: 'site', siteUrl: 'https://vade.pl' },
+    };
+    sandbox.window = sandbox;
+
+    const tvJs = fs.readFileSync(path.join(kioskDistDir, 'tv.js'), 'utf8');
+    vm.runInNewContext(tvJs, sandbox, { filename: 'tv.js' });
+    await new Promise((r) => setTimeout(r, 35));
+
+    // Scheduled kpi-map active at Sat 15:00 Warsaw -> largeCounters rendered
+    expect(zonesEl.innerHTML).toContain('tv-kpi-row');
+    expect(zonesEl.innerHTML).toContain('tv-kpi--free');
+    // CSSOM banner crop applied
+    expect(mediaEls[0].style.objectPosition).toBe('80% 20%');
+    expect(mediaEls[0].style.transform).toBe('scale(1.5)');
+    // Ticker enabled and no inline style=
+    expect(tickerEl.hidden).toBe(false);
+    expect(bodyEl.classList.contains('has-ticker')).toBe(true);
+    expect(tickerEl.innerHTML).toContain('Турнір о 20:00!');
+    expect(tickerEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
+    // QR URL received UTM with campaign=hall-1 without duplication across renders
+    expect(qrTextsEncoded.length).toBeGreaterThanOrEqual(1);
+    expect([...new Set(qrTextsEncoded)]).toEqual(['https://vade.pl/?utm_source=tv&utm_medium=screen&utm_campaign=hall-1#book']);
+  });
+
+  it('overlays emergency SSE announcement, auto-reverts after until, and renders reserved PCs & tournament 4/8/16 brackets + table', async () => {
+    const makeDomNode = (tagName: string) => {
+      const attrs = new Map<string, string>();
+      const children: Array<ReturnType<typeof makeDomNode>> = [];
+      let _text = '';
+      const node = {
+        tagName: tagName.toLowerCase(),
+        className: '',
+        id: '',
+        hidden: false,
+        src: '',
+        alt: '',
+        width: 0,
+        height: 0,
+        dataset: {} as Record<string, string>,
+        style: { setProperty() {} },
+        children,
+        set textContent(v: string) {
+          _text = String(v ?? '');
+          children.length = 0;
+        },
+        get textContent(): string {
+          return _text + children.map((c) => c.textContent).join(' ');
+        },
+        appendChild(ch: ReturnType<typeof makeDomNode>) {
+          children.push(ch);
+          return ch;
+        },
+        setAttribute(k: string, v: string) {
+          attrs.set(k, String(v));
+        },
+        getAttribute(k: string) {
+          return attrs.get(k) ?? null;
+        },
+        get childElementCount() {
+          return children.length;
+        },
+        toMarkup(): string {
+          const cls = node.className ? ` class="${node.className}"` : '';
+          const inner = children.length ? children.map((c) => c.toMarkup()).join('') : _text;
+          return `<${node.tagName}${cls}>${inner}</${node.tagName}>`;
+        },
+      };
+      return node;
+    };
+
+    const sseHandlers = new Map<string, Array<(ev: { data: string }) => void>>();
+    const stageNode = makeDomNode('div');
+    const elements: Record<string, ReturnType<typeof makeMockElement> & { children?: unknown[]; appendChild?: (c: unknown) => unknown; toMarkup?: () => string }> = {
+      tvRoot: makeMockElement('tvRoot'),
+      tvLogo: makeMockElement('tvLogo'),
+      tvBrand: makeMockElement('tvBrand'),
+      tvTitle: makeMockElement('tvTitle'),
+      tvZones: makeMockElement('tvZones'),
+      tvMap: makeMockElement('tvMap'),
+      tvLegend: makeMockElement('tvLegend'),
+      tvClock: makeMockElement('tvClock'),
+      tvReconnect: makeMockElement('tvReconnect'),
+      tvReconnectText: makeMockElement('tvReconnectText'),
+      tvUpdated: makeMockElement('tvUpdated'),
+      tvRight: makeMockElement('tvRight'),
+      tvBanners: makeMockElement('tvBanners'),
+      tvQrRow: makeMockElement('tvQrRow'),
+      tvSceneStage: Object.assign(makeMockElement('tvSceneStage'), {
+        children: stageNode.children,
+        appendChild: stageNode.appendChild.bind(stageNode),
+        toMarkup: stageNode.toMarkup.bind(stageNode),
+      }),
+    };
+
+    // Keep textContent synced on stageNode when tournament.ts clears stage.textContent = ''
+    Object.defineProperty(elements.tvSceneStage, 'textContent', {
+      get: () => stageNode.textContent,
+      set: (v: string) => {
+        stageNode.textContent = v;
+      },
+    });
+
+    class MockEventSource {
+      static CLOSED = 2;
+      readyState = 1;
+      constructor(public url: string) {}
+      addEventListener(name: string, fn: (ev: { data: string }) => void) {
+        const list = sseHandlers.get(name) ?? [];
+        list.push(fn);
+        sseHandlers.set(name, list);
+      }
+      close() {}
+    }
+
+    const { generateSingleEliminationBracket, generateTableMatches } = await import('../../protocol/src/tournament');
+
+    let currentTourney: unknown = null;
+    const timeouts: Array<{ fn: () => void; ms: number }> = [];
+    let currentNowMs = Date.parse('2026-12-05T18:00:00.000Z');
+    class MockDate extends Date {
+      constructor(...args: unknown[]) {
+        if (args.length === 0) super(currentNowMs);
+        else super(...(args as [string | number]));
+      }
+      static now() {
+        return currentNowMs;
+      }
+    }
+
+    const sandbox: Record<string, unknown> = {
+      console,
+      AbortController,
+      URL,
+      URLSearchParams,
+      Intl,
+      JSON,
+      Math,
+      Date: MockDate,
+      Set,
+      Map,
+      Array,
+      Object,
+      String,
+      Number,
+      Boolean,
+      RegExp,
+      encodeURIComponent,
+      EventSource: MockEventSource,
+      setTimeout: (fn: () => void, ms: number) => {
+        timeouts.push({ fn, ms });
+        return timeouts.length;
+      },
+      clearTimeout: () => {},
+      setInterval: () => 1,
+      innerWidth: 1920,
+      innerHeight: 1080,
+      fetch: async (url: string) => {
+        if (url === '/api/map-layout') {
+          return {
+            ok: true,
+            json: async () => ({
+              version: 1,
+              cols: 8,
+              rows: 6,
+              pcs: [{ id: 1, x: 1, y: 1 }, { id: 2, x: 2, y: 1 }],
+              walls: [],
+              landmarks: [],
+              labels: [],
+              zones: [],
+            }),
+          };
+        }
+        if (url === '/api/status') {
+          return {
+            ok: true,
+            json: async () => ({
+              updated: '2026-12-05T18:00:00.000Z',
+              pcs: [
+                { id: 1, zone: 'Regular', state: 'reserved', reservedFrom: '2026-12-05T18:00:00.000Z' },
+                { id: 2, zone: 'Regular', state: 'free' },
+              ],
+            }),
+          };
+        }
+        if (url === '/api/tv-config') {
+          return {
+            ok: true,
+            json: async () => ({
+              schemaVersion: 3,
+              updatedAt: 1,
+              lang: 'uk',
+              slides: [],
+              qrCards: [],
+              scenes: [
+                { id: 'map_promo', name: 'Map', type: 'map_promo' },
+                { id: 'tournament', name: 'Cup', type: 'tournament' },
+              ],
+              screens: [{ id: 'hall-1', name: 'Hall 1', sceneId: 'map_promo' }],
+            }),
+          };
+        }
+        if (url === '/api/tournament') {
+          return { ok: true, json: async () => currentTourney };
+        }
+        return { ok: true, json: async () => ({}) };
+      },
+      location: { search: '?screen=hall-1' },
+      navigator: {},
+      document: {
+        documentElement: makeMockElement('html'),
+        body: makeMockElement('body'),
+        title: '',
+        hidden: false,
+        getElementById: (id: string) => elements[id] ?? null,
+        createElement: (tag: string) => makeDomNode(tag),
+        addEventListener() {},
+      },
+      VADE_KIOSK_CONFIG: { mode: 'lan' },
+    };
+    sandbox.window = sandbox;
+
+    const tvJs = fs.readFileSync(path.join(kioskDistDir, 'tv.js'), 'utf8');
+    vm.runInNewContext(tvJs, sandbox, { filename: 'tv.js' });
+    await new Promise((r) => setTimeout(r, 35));
+
+    // Reserved PC renders with distinct class & "заброньовано з HH:MM"
+    expect(normState('reserved')).toBe('reserved');
+    expect(elements.tvMap.innerHTML).toContain('map-pc--reserved');
+    expect(elements.tvLegend.innerHTML).toContain('tv-key--reserved');
+    expect(elements.tvLegend.innerHTML).toContain('заброньовано з');
+
+    // Emergency SSE announce overlays announcement scene immediately and expires cleanly
+    const emitSse = (ev: string, data: unknown) => {
+      for (const h of sseHandlers.get(ev) ?? []) h({ data: JSON.stringify(data) });
+    };
+    emitSse('announce', {
+      text: { ua: 'Зал зачиняється о 00:00', pl: 'Zamykamy o 00:00' },
+      until: '2026-12-05T18:05:00.000Z',
+      screens: ['hall-1'],
+      severity: 'urgent',
+    });
+    expect(elements.tvRoot.hidden).toBe(true);
+    expect(elements.tvSceneStage.hidden).toBe(false);
+    expect(elements.tvSceneStage.innerHTML).toContain('Зал зачиняється о 00:00');
+    expect(elements.tvSceneStage.innerHTML).not.toMatch(/\bstyle\s*=/i);
+
+    // Advance clock past until and fire expiry timeout -> auto-reverts to map_promo
+    currentNowMs = Date.parse('2026-12-05T18:05:01.000Z');
+    const expiryCb = timeouts.find((t) => t.ms >= 290_000);
+    expect(expiryCb).toBeTruthy();
+    expiryCb?.fn();
+    expect(elements.tvRoot.hidden).toBe(false);
+    expect(elements.tvSceneStage.hidden).toBe(true);
+
+    // Clear SSE command clears immediately too
+    emitSse('announce', { text: 'Test 2', until: '2026-12-05T18:10:00.000Z' });
+    expect(elements.tvRoot.hidden).toBe(true);
+    emitSse('announce', null);
+    expect(elements.tvRoot.hidden).toBe(false);
+
+    // Switch screen to tournament scene and test 4, 8, 16 brackets + table standings
+    emitSse('config', {
+      schemaVersion: 3,
+      updatedAt: 2,
+      lang: 'uk',
+      slides: [],
+      qrCards: [],
+      scenes: [{ id: 'tournament', name: 'Cup', type: 'tournament' }],
+      screens: [{ id: 'hall-1', name: 'Hall 1', sceneId: 'tournament' }],
+    });
+
+    for (const size of [4, 8, 16] as const) {
+      const teams = Array.from({ length: size }, (_, i) => `Squad ${i + 1}`);
+      const matches = generateSingleEliminationBracket(teams, [1, 2, 3, 4]);
+      currentTourney = {
+        id: `t-${size}`,
+        name: `VADE ${size} Cup`,
+        game: 'CS2',
+        startAt: '2026-12-05T19:00:00.000Z',
+        pcIds: [1, 2, 3, 4],
+        participants: teams,
+        format: 'single_elimination',
+        matches,
+        status: 'active',
+        screenIds: ['hall-1'],
+        createdAt: '2026-12-05T18:00:00.000Z',
+        updatedAt: '2026-12-05T18:00:00.000Z',
+      };
+      emitSse('tournament', currentTourney);
+      const markup = stageNode.toMarkup();
+      expect(markup).toContain(`VADE ${size} Cup`);
+      expect(markup).toContain(`tv-bracket--${size}`);
+      expect(markup).toContain('Squad 1');
+      expect(markup).not.toMatch(/\bstyle\s*=/i);
+    }
+
+    // Table format standings
+    const tableTeams = ['Alpha', 'Beta', 'Gamma', 'Delta'];
+    emitSse('tournament', {
+      id: 't-table',
+      name: 'VADE League',
+      game: 'Valorant',
+      startAt: '2026-12-05T19:00:00.000Z',
+      pcIds: [5, 6],
+      participants: tableTeams,
+      format: 'table',
+      matches: generateTableMatches(tableTeams, [5, 6]),
+      status: 'active',
+      screenIds: ['hall-1'],
+      createdAt: '2026-12-05T18:00:00.000Z',
+      updatedAt: '2026-12-05T18:00:00.000Z',
+    });
+    const tableMarkup = stageNode.toMarkup();
+    expect(tableMarkup).toContain('VADE League');
+    expect(tableMarkup).toContain('tv-standings');
+    expect(tableMarkup).toContain('Alpha');
+    expect(tableMarkup).not.toMatch(/\bstyle\s*=/i);
+  });
+});
+
+describe('@vade/kiosk scene helpers and modules (task 13 port)', () => {
+  const lanCfg = resolveKioskConfig({ VADE_KIOSK_CONFIG: { mode: 'lan' } } as KioskWindow);
+  const siteCfg = resolveKioskConfig({ VADE_KIOSK_CONFIG: { mode: 'site' } } as KioskWindow);
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('resolveActiveScene: per-screen scene, unknown id -> first scene, v1/v2 config -> map_promo, ?scene= preview', () => {
+    const cfg = {
+      scenes: [
+        { id: 'main', type: 'map_promo' as const },
+        { id: 'live', type: 'stream' as const },
+        { id: 'bad', type: 'tournament' as unknown as 'night' },
+      ],
+      screens: [
+        { id: 'tv-1', sceneId: 'live' },
+        { id: 'tv-2', sceneId: 'gone' },
+      ],
+    };
+    expect(resolveActiveScene(cfg, 'tv-1').id).toBe('live');
+    expect(resolveActiveScene(cfg, 'tv-2').id).toBe('main');
+    expect(resolveActiveScene(cfg, 'unknown').id).toBe('main');
+    expect(resolveActiveScene({ schemaVersion: 2, slides: [] }, 'tv-1').type).toBe('map_promo');
+    expect(resolveActiveScene(cfg, 'tv-1', 'main').id).toBe('main');
+    expect(resolveActiveScene(cfg, 'tv-1', 'night').type).toBe('night');
+    expect(resolveActiveScene(cfg, 'tv-1', 'nope').id).toBe('live');
+  });
+
+  it('isCardForScreen keeps main Wi-Fi rules: hall-only and Wi-Fi cards never on the public screen', () => {
+    const cards = [
+      { id: 'lan', label: 'Menu', qrText: 'https://example.test', scope: 'lan' as const },
+      { id: 'pub', label: 'Web', qrText: 'https://example.test', scope: 'public' as const },
+      { id: 'both', label: 'Web', qrText: 'https://example.test' },
+      { id: 'wifi-label', label: 'Hasło Wi-Fi', qrImageDataUrl: PNG_DATA_URL, qrSource: 'upload' as const },
+      { id: 'wifi-tail', label: 'x', qrText: 'hello W​IFI:T:WPA;S:VADE;P:1;;', scope: 'public' as const },
+      { id: 'off', label: 'x', qrText: 'https://example.test', enabled: false },
+    ];
+    expect(cards.filter((c) => isCardForScreen(c, 'site')).map((c) => c.id)).toEqual(['pub', 'both']);
+    // in the hall: everything except public-only cards (a Wi-Fi QR belongs in the hall)
+    expect(cards.filter((c) => isCardForScreen(c, 'lan')).map((c) => c.id)).toEqual(['lan', 'both', 'wifi-label']);
+    expect(isCardForScreen(null, 'lan')).toBe(false);
+  });
+
+  it('filterActiveSlides applies the startAt / endAt window, the tag filter and the image rules', () => {
+    const now = Date.parse('2026-12-24T17:30:00Z'); // 18:30 Warsaw
+    const slides = [
+      { id: 'a', imageDataUrl: PNG_DATA_URL, startAt: '2026-12-24T18:00', endAt: '2026-12-24T20:00', tags: ['night'] },
+      { id: 'b', imageDataUrl: PNG_DATA_URL, endAt: '2026-12-24T18:00' },
+      { id: 'c', imageDataUrl: PNG_DATA_URL },
+      { id: 'd', imageDataUrl: 'data:image/svg+xml;base64,PHN2Zz4=' },
+      { id: 'e', imageDataUrl: PNG_DATA_URL, enabled: false, tags: ['night'] },
+    ];
+    expect(filterActiveSlides(slides, siteCfg, undefined, now).map((s) => s.id)).toEqual(['a', 'c']);
+    expect(filterActiveSlides(slides, lanCfg, undefined, now).map((s) => s.id)).toEqual(['a', 'c', 'd']);
+    expect(filterActiveSlides(slides, siteCfg, 'NIGHT', now).map((s) => s.id)).toEqual(['a']);
+    expect(filterActiveSlides(slides, siteCfg, 'night', Date.parse('2026-12-24T19:30:00Z'))).toEqual([]);
+  });
+
+  it('filterActiveSlides uses the same weekday / daily hours rule as resolveScreenState (task 14)', () => {
+    // 2026-12-25 is a Friday (5); Warsaw = UTC+1
+    const slides = [
+      { id: 'fri-night', imageDataUrl: PNG_DATA_URL, days: [5], timeFrom: '22:00', timeTo: '04:00' },
+      { id: 'weekday-day', imageDataUrl: PNG_DATA_URL, days: [1, 2, 3, 4, 5], timeFrom: '10:00', timeTo: '18:00' },
+      { id: 'always', imageDataUrl: PNG_DATA_URL },
+    ];
+    const ids = (iso: string) => filterActiveSlides(slides, siteCfg, undefined, Date.parse(iso)).map((s) => s.id);
+    expect(ids('2026-12-25T12:00:00Z')).toEqual(['weekday-day', 'always']); // Fri 13:00
+    expect(ids('2026-12-25T21:30:00Z')).toEqual(['fri-night', 'always']); // Fri 22:30
+    expect(ids('2026-12-26T02:00:00Z')).toEqual(['fri-night', 'always']); // Sat 03:00, still Friday's night
+    expect(ids('2026-12-26T12:00:00Z')).toEqual(['always']); // Sat 13:00
+  });
+
+  it('ticker: escaped text in the kiosk language, length-bounded speed, hidden when off or empty (task 15)', async () => {
+    const { pickTickerText, renderTicker } = await import('../src/ticker');
+    const ticker = { enabled: true, speed: 9999, text: { pl: 'PL <img src=x onerror=alert(1)>', ua: 'UA', en: '' } };
+    expect(pickTickerText(ticker, 'uk')).toBe('UA');
+    expect(pickTickerText(ticker, 'en')).toBe('PL <img src=x onerror=alert(1)>'); // falls back to another language
+    expect(pickTickerText({ ...ticker, enabled: false }, 'pl')).toBe('');
+    const el = makeMockElement('tvTicker') as unknown as HTMLElement;
+    renderTicker(el, ticker, 'pl');
+    expect(el.hidden).toBe(false);
+    expect(el.innerHTML).toContain('&lt;img');
+    expect(el.innerHTML).not.toContain('<img');
+    expect(el.innerHTML).not.toMatch(/\bstyle\s*=/i);
+    renderTicker(el, { enabled: true, speed: 50, text: {} }, 'pl');
+    expect(el.hidden).toBe(true);
+    expect(el.innerHTML).toBe('');
+  });
+
+  it('stream scene: own https Twitch/YouTube URL or the club stream only while it is on; never an arbitrary iframe src', () => {
+    const now = new Date('2026-12-24T17:30:00Z');
+    const content = (liveStream: Record<string, unknown>) => ({ siteContent: { liveStream }, now }) as never;
+    expect(activeSiteStreamUrl(content({ active: true, url: 'https://twitch.tv/vade' }))).toBe('https://twitch.tv/vade');
+    expect(activeSiteStreamUrl(content({ active: false, url: 'https://twitch.tv/vade' }))).toBe('');
+    expect(activeSiteStreamUrl(content({ active: true, url: 'https://twitch.tv/vade', autoOffAt: '2026-12-24T17:00:00Z' }))).toBe('');
+    expect(activeSiteStreamUrl(content({ active: true, url: 'https://twitch.tv/vade', autoOffAt: '2026-12-24T19:00:00Z' }))).toBe(
+      'https://twitch.tv/vade',
+    );
+    for (const bad of ['https://evil.example.test/embed/x', 'http://twitch.tv/vade', 'javascript:alert(1)', 'https://twitch.tv/a/b']) {
+      expect(resolveClubStreamEmbedUrl(bad, 'example.test', true), bad).toBeNull();
+    }
+    expect(resolveClubStreamEmbedUrl('https://youtu.be/dQw4w9WgXcQ', 'example.test', true)?.embedUrl).toBe(
+      'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&mute=1&rel=0&modestbranding=1',
+    );
+  });
+
+  it('prices scene reads malformed SiteContent safely (no throw, escaped, bounded, no NaN / [object])', () => {
+    const stage = makeMockElement('tvSceneStage');
+    vi.stubGlobal('document', { getElementById: (id: string) => (id === 'tvSceneStage' ? stage : null) });
+    const i18n = createI18n({}, '?lang=en');
+    const scene = createPricesScene();
+    const mapStub = { normState: (s: unknown) => String(s) } as never;
+    const render = (siteContent: unknown) =>
+      scene.render({
+        scene: { id: 'p', type: 'prices' },
+        screenId: 'tv-1',
+        cfg: {},
+        status: null,
+        siteContent: siteContent as never,
+        now: new Date('2026-12-24T17:30:00Z'),
+        kioskCfg: siteCfg,
+        siteCfg: {},
+        i18n,
+        mapRenderer: mapStub,
+        mapLabels: {},
+        mapReady: true,
+      });
+    for (const bad of [null, {}, { zones: 'x', packages: 5 }, { zones: [null, 7, []], packages: [null, 'x'] }]) {
+      expect(() => render(bad)).not.toThrow();
+      expect(stage.innerHTML).toContain('tv-scene--prices');
+    }
+    render({
+      zones: [
+        null,
+        {
+          name: { en: '<img src=x onerror=alert(1)>' },
+          rates: [null, { days: 'Mon', price: '<b>9</b>' }, { days: { en: 'D'.repeat(500) }, price: Number.NaN }],
+          specs: [{ en: 'RTX' }, null],
+        },
+        { name: 'Flat', price: { evil: true } },
+      ],
+      packages: [null, { name: 'Night', price: 55.555, unit: 'zł' }],
+    });
+    const html = stage.innerHTML;
+    expect(html).not.toContain('<img src=x');
+    expect(html).toContain('&lt;img src=x');
+    expect(html).toContain('&lt;b&gt;9&lt;/b&gt;');
+    expect(html).not.toMatch(/NaN|\[object|undefined/);
+    expect(html).not.toContain('D'.repeat(41));
+    expect(html).toContain('55.56');
+    expect(html).not.toMatch(/\bstyle\s*=/i);
   });
 });

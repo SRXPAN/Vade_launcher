@@ -44,7 +44,7 @@ export function SiteView({ settings, onSaved, pcs, runtimes }: Props) {
 
   const payload = useMemo(() => buildSitePayload(pcs, (id) => runtimes[id]), [pcs, runtimes]);
   const counts = useMemo(() => {
-    const c: Record<PublicPcStatus, number> = { free: 0, occupied: 0, maintenance: 0, offline: 0 };
+    const c: Record<PublicPcStatus, number> = { free: 0, occupied: 0, reserved: 0, maintenance: 0, offline: 0 };
     for (const p of payload.pcs) c[p.status]++;
     return c;
   }, [payload]);
@@ -126,7 +126,7 @@ export function SiteView({ settings, onSaved, pcs, runtimes }: Props) {
               <div className="field">
                 <label>Ліміт запитів на добу (UTC)</label>
                 <input className="input" type="number" min={0} value={site.dailyLimit} onChange={(e) => update((d) => void (d.site.dailyLimit = Number(e.target.value)))} />
-                <span className="hint">0 = без ліміту. Cloudflare KV Free: 1000 записів/добу.</span>
+                <span className="hint">0 = без ліміту. Захист ліміту записів у Cloudflare D1 за добу.</span>
               </div>
             </div>
             {overBudget && (
@@ -263,7 +263,7 @@ Authorization: Bearer ${site.token ? '••••••••' : '<token>'}
 X-Vade-Event: change | heartbeat | test
 User-Agent: VadeLauncher/<версія>`}</pre>
             <div className="hint" style={{ marginTop: 8 }}>
-              Будь-яка відповідь 2xx — успіх; інакше повтор через 30 с → 1 хв → … (не частіше heartbeat). Приклад приймача на Cloudflare Workers + KV — у
+              Будь-яка відповідь 2xx — успіх; інакше повтор через 30 с → 1 хв → … (не частіше heartbeat). Приймач сайту на Cloudflare Pages + D1/R2 — у
               docs/SITE_INTEGRATION.md.
             </div>
           </section>

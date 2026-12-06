@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   defaultTvConfig,
+  detectMediaSignature,
+  MEDIA_MAX_VIDEO_BYTES,
   isSafeMediaImageUrl,
   isSafeMediaUrl,
   sanitizeTvConfig,
@@ -12,9 +14,10 @@ import {
   type TvSlide,
 } from '@vade/protocol';
 
-const ASSET_FILENAME_RE = /^[a-f0-9]{16}\.(webp|jpg|jpeg|png|svg)$/i;
-const ASSET_REF_RE = /^@asset:([a-f0-9]{16}\.(?:webp|jpg|jpeg|png|svg))$/i;
-const LOCAL_ASSET_URL_RE = /^\/tv-assets\/([a-f0-9]{16}\.(?:webp|jpg|jpeg|png|svg))$/i;
+const ASSET_FILENAME_RE = /^[a-f0-9]{16}\.(webp|jpg|jpeg|png|svg|mp4|webm)$/i;
+const ASSET_REF_RE = /^@asset:([a-f0-9]{16}\.(?:webp|jpg|jpeg|png|svg|mp4|webm))$/i;
+const LOCAL_ASSET_URL_RE = /^\/tv-assets\/([a-f0-9]{16}\.(?:webp|jpg|jpeg|png|svg|mp4|webm))$/i;
+const VIDEO_ASSET_RE = /\.(?:mp4|webm)$/i;
 const DATA_IMAGE_RE = /^data:image\/(webp|jpeg|jpg|png|svg\+xml);base64,([A-Za-z0-9+/=]+)$/i;
 
 const EXT_BY_SUBTYPE: Record<string, string> = {
@@ -31,6 +34,8 @@ const MIME_BY_EXT: Record<string, string> = {
   jpeg: 'image/jpeg',
   png: 'image/png',
   svg: 'image/svg+xml',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
 };
 
 function writeAtomicWithBak(file: string, content: Buffer | string): void {
@@ -95,6 +100,16 @@ export function preprocessTvRefsForSanitize(raw: unknown): unknown {
  * Persists TV kiosk display configuration in `<dataDir>/tv-config.json` and extracts
  * embedded base64 images into content-addressed files under `<dataDir>/tv-assets/`.
  */
+export type TvAssetImportErrorCode = 'unsupported_format' | 'too_large';
+
+/** Video import failure with a stable code (translated in the renderer, never shown raw). */
+export class TvAssetImportError extends Error {
+  constructor(readonly code: TvAssetImportErrorCode) {
+    super(code);
+    this.name = 'TvAssetImportError';
+  }
+}
+
 export class TvStore {
   readonly configFile: string;
   readonly assetsDir: string;
@@ -180,14 +195,35 @@ export class TvStore {
     return this.storedConfig.autoPublish !== false;
   }
 
-  /** Returns the config with `@asset:<file>` references hydrated back into `data:image/...;base64,...`. */
+  /**
+   * Imports a local MP4/WebM video banner into `<dataDir>/tv-assets/` after a magic-byte and size check.
+   * Throws `TvAssetImportError` with a code the renderer translates (`unsupported_format`, `too_large`).
+   */
+  importLocalVideoFile(filePath: string): { ref: string; contentType: string; size: number } {
+    const size = fs.statSync(filePath).size;
+    if (size > MEDIA_MAX_VIDEO_BYTES) throw new TvAssetImportError('too_large');
+    const bytes = fs.readFileSync(filePath);
+    const sig = detectMediaSignature(bytes);
+    if (!sig || sig.kind !== 'video') throw new TvAssetImportError('unsupported_format');
+    if (bytes.length > sig.maxBytes) throw new TvAssetImportError('too_large');
+    const hash16 = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+    const filename = `${hash16}.${sig.ext}`;
+    writeAssetAtomic(path.join(this.assetsDir, filename), bytes);
+    return { ref: `/tv-assets/${filename}`, contentType: sig.contentType, size: bytes.length };
+  }
+
+  /** Returns the config with image `@asset:<file>` hydrated as data URIs and video assets kept as `/tv-assets/<file>`. */
   getHydratedConfig(): TvDisplayConfig {
     return this.mapConfigImages(this.storedConfig, (ref) => {
       if (isSafeMediaUrl(ref)) return ref;
       const m = ASSET_REF_RE.exec(ref);
       if (!m) return ref;
-      const resolved = this.resolveAsset(m[1].toLowerCase());
+      const filename = m[1].toLowerCase();
+      const resolved = this.resolveAsset(filename);
       if (!resolved) return '';
+      if (VIDEO_ASSET_RE.test(filename)) {
+        return `/tv-assets/${filename}`;
+      }
       try {
         const b64 = fs.readFileSync(resolved.filePath).toString('base64');
         return `data:${resolved.contentType};base64,${b64}`;
@@ -302,9 +338,17 @@ export class TvStore {
       localServerEnabled: cfg.localServerEnabled,
       localServerPort: cfg.localServerPort,
       autoPublish: cfg.autoPublish ?? true,
+      ...(cfg.seasonalTheme ? { seasonalTheme: cfg.seasonalTheme } : {}),
+      ...(cfg.ticker ? { ticker: structuredClone(cfg.ticker) } : {}),
+      ...(cfg.announcement ? { announcement: structuredClone(cfg.announcement) } : {}),
+      ...(cfg.announcementTemplates ? { announcementTemplates: [...cfg.announcementTemplates] } : {}),
+      ...(cfg.activeTournament ? { activeTournament: structuredClone(cfg.activeTournament) } : {}),
       slides,
       qrCards,
-      screens: Array.isArray(cfg.screens) ? cfg.screens.map((sc) => ({ ...sc })) : [],
+      scenes: Array.isArray(cfg.scenes)
+        ? cfg.scenes.map((sc) => ({ ...sc, ...(sc.options ? { options: { ...sc.options } } : {}) }))
+        : [],
+      screens: Array.isArray(cfg.screens) ? structuredClone(cfg.screens) : [],
     };
   }
 

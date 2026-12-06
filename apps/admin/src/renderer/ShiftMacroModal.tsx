@@ -10,23 +10,35 @@ import {
   ShieldAlert,
   Sparkles,
   Sun,
+  Tv,
   Wrench,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  evaluateHealth,
+  isDisplayPc,
   isPcScheduled,
-  resolveHealthThresholds,
-  worstDiskLevel,
   type AppSettings,
   type PcRecord,
   type PcRuntime,
 } from '@vade/protocol';
 import type { ActionResult } from '../shared/api';
+import {
+  collectOpenHallIssues,
+  partitionCloseHallPcs,
+  partitionOpenHallPcs,
+  type OpenHallIssueKind,
+} from '../shared/shiftMacros';
 import { api, errorText } from './api';
-import { occupancyOf, zonesOf } from './format';
+import { zonesOf } from './format';
 import { useI18n } from './i18n';
 import { Modal, Segmented, useToast } from './ui';
+
+const ISSUE_KIND_KEY: Partial<Record<OpenHallIssueKind, string>> = {
+  linkError: 'shift.linkError',
+  lastJobError: 'shift.lastJobError',
+  diskCritAlert: 'shift.diskCritAlert',
+  repairBadge: 'shift.repairBadge',
+};
 
 interface Props {
   mode: 'open' | 'close';
@@ -39,19 +51,22 @@ interface Props {
 const WAKE_TIMEOUT_MS = 120_000;
 
 export function ShiftMacroModal({ mode, pcs, runtimes, settings, onClose }: Props) {
+  const gamingPcs = useMemo(() => pcs.filter((p) => !isDisplayPc(p, runtimes[p.id])), [pcs, runtimes]);
+  const displayPcs = useMemo(() => pcs.filter((p) => isDisplayPc(p, runtimes[p.id])), [pcs, runtimes]);
   return mode === 'open' ? (
-    <OpenHallModal pcs={pcs} runtimes={runtimes} settings={settings} onClose={onClose} />
+    <OpenHallModal pcs={gamingPcs} displayPcs={displayPcs} runtimes={runtimes} settings={settings} onClose={onClose} />
   ) : (
-    <CloseHallModal pcs={pcs} runtimes={runtimes} settings={settings} onClose={onClose} />
+    <CloseHallModal pcs={gamingPcs} displayPcs={displayPcs} runtimes={runtimes} settings={settings} onClose={onClose} />
   );
 }
 
 function OpenHallModal({
   pcs,
+  displayPcs,
   runtimes,
   settings,
   onClose,
-}: Omit<Props, 'mode'>) {
+}: Omit<Props, 'mode'> & { displayPcs: PcRecord[] }) {
   const { t } = useI18n();
   const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const toast = useToast();
@@ -68,29 +83,12 @@ function OpenHallModal({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [retryingId, setRetryingId] = useState<number | null>(null);
   const [restoringId, setRestoringId] = useState<number | null>(null);
+  const [tvPowerNote, setTvPowerNote] = useState<string | null>(null);
 
-  const sortedPcs = useMemo(() => [...pcs].sort((a, b) => a.id - b.id), [pcs]);
-  const scopedPcs = useMemo(
-    () => (zone === 'all' ? sortedPcs : sortedPcs.filter((p) => p.zone === zone)),
-    [sortedPcs, zone],
+  const { scopedPcs, skippedRepair, activePcs, alreadyOnline, toWake, onlineDisplays, offlineDisplays } = useMemo(
+    () => partitionOpenHallPcs(pcs.concat(displayPcs), (id) => runtimes[id], zone),
+    [pcs, displayPcs, runtimes, zone],
   );
-
-  const { skippedRepair, activePcs, alreadyOnline, toWake } = useMemo(() => {
-    const repair: PcRecord[] = [];
-    const active: PcRecord[] = [];
-    const online: PcRecord[] = [];
-    const wake: PcRecord[] = [];
-    for (const pc of scopedPcs) {
-      if (pc.serviceNote?.outOfService) {
-        repair.push(pc);
-        continue;
-      }
-      active.push(pc);
-      if (runtimes[pc.id]?.link === 'online') online.push(pc);
-      else wake.push(pc);
-    }
-    return { skippedRepair: repair, activePcs: active, alreadyOnline: online, toWake: wake };
-  }, [scopedPcs, runtimes]);
 
   useEffect(() => {
     if (!started || deadlineMs == null) return;
@@ -109,65 +107,43 @@ function OpenHallModal({
   const totalCount = activePcs.length;
   const progressPct = totalCount > 0 ? Math.round((onlineCount / totalCount) * 100) : 100;
 
-  const lowHzRows = useMemo(() => {
-    return alreadyOnline
-      .map((pc) => {
-        const rt = runtimes[pc.id];
-        const health = rt?.status?.health;
-        const issues = evaluateHealth(health, settings.alerts, pc.zone);
-        if (!issues.some((i) => i.kind === 'refreshRate')) return null;
-        const targetHz = resolveHealthThresholds(settings.alerts, pc.zone).minRefreshRateHz || 240;
-        return { pc, actualHz: health?.refreshRateHz ?? 0, targetHz };
-      })
-      .filter((x): x is { pc: PcRecord; actualHz: number; targetHz: number } => x !== null);
-  }, [alreadyOnline, runtimes, settings.alerts]);
-
-  const issueRows = useMemo(() => {
-    return scopedPcs
-      .map((pc) => {
-        const rt = runtimes[pc.id];
-        const online = rt?.link === 'online';
-        const items: Array<{ text: string; level: 'warn' | 'crit' | 'note' }> = [];
-
-        if (rt?.link === 'auth-failed' || rt?.link === 'incompatible') {
-          items.push({ text: rt.lastError || tr('shift.linkError'), level: 'crit' });
-        }
-        if (online && rt?.status?.lastJob?.result === 'errors') {
-          items.push({ text: tr('shift.lastJobError'), level: 'crit' });
-        }
-        if (online && worstDiskLevel(rt?.status?.disks, settings.alerts) === 'crit') {
-          items.push({ text: tr('shift.diskCritAlert'), level: 'crit' });
-        }
-        if (online) {
-          for (const hi of evaluateHealth(rt?.status?.health, settings.alerts, pc.zone)) {
-            if (hi.kind === 'refreshRate') continue;
-            items.push({ text: hi.message, level: hi.level });
-          }
-        }
-        if (pc.serviceNote?.outOfService) {
-          items.push({ text: tr('shift.repairBadge'), level: 'warn' });
-        }
-        if (pc.serviceNote?.text?.trim()) {
-          items.push({ text: pc.serviceNote.text.trim(), level: 'note' });
-        }
-        if (items.length === 0) return null;
-        return { pc, items };
-      })
-      .filter((x): x is { pc: PcRecord; items: Array<{ text: string; level: 'warn' | 'crit' | 'note' }> } => x !== null);
-  }, [scopedPcs, runtimes, settings.alerts]);
+  const { lowHzRows, issueRows } = useMemo(
+    () => collectOpenHallIssues(scopedPcs, alreadyOnline, (id) => runtimes[id], settings.alerts),
+    [scopedPcs, alreadyOnline, runtimes, settings.alerts],
+  );
 
   const startOpening = async () => {
-    if (starting || activePcs.length === 0) return;
-    const wakeIds = toWake.map((p) => p.id);
+    const canRunDisplays = onlineDisplays.length > 0 || offlineDisplays.length > 0;
+    if (starting || (activePcs.length === 0 && !canRunDisplays)) return;
+    const wakeIds = [...toWake.map((p) => p.id), ...offlineDisplays.filter((d) => d.mac).map((d) => d.id)];
     setStarting(true);
     try {
       if (wakeIds.length > 0) {
         await api.runAction('wake', wakeIds);
       }
+      if (onlineDisplays.length > 0) {
+        const tvResults = await Promise.all(
+          onlineDisplays.map(async (d) => {
+            try {
+              return await api.displayPower(d.id, 'on');
+            } catch (e) {
+              return { ok: false, method: 'none' as const, message: errorText(e) };
+            }
+          }),
+        );
+        const okCount = tvResults.filter((r) => r.ok).length;
+        const methods = [...new Set(tvResults.filter((r) => r.ok && r.method).map((r) => r.method!))];
+        const summary = tr('shift.tvPowerOnDone', {
+          ok: okCount,
+          total: onlineDisplays.length,
+          methods: methods.join(', ') || 'monitor',
+        });
+        setTvPowerNote(summary);
+      }
       void api
         .recordAudit(
           'shift.open',
-          (wakeIds.length > 0 ? wakeIds : activePcs.map((p) => p.id)).map(String),
+          (wakeIds.length > 0 ? wakeIds : [...activePcs, ...onlineDisplays].map((p) => p.id)).map(String),
           zone,
         )
         .catch(() => undefined);
@@ -226,7 +202,7 @@ function OpenHallModal({
             <button
               type="button"
               className="btn primary"
-              disabled={starting || activePcs.length === 0}
+              disabled={starting || (activePcs.length === 0 && onlineDisplays.length === 0 && offlineDisplays.length === 0)}
               onClick={() => void startOpening()}
             >
               {starting ? <LoaderCircle size={14} className="spin" /> : <Power size={14} />}
@@ -295,7 +271,29 @@ function OpenHallModal({
         >
           {tr('shift.chipSkippedRepair', { count: skippedRepair.length })}
         </span>
+        {displayPcs.length > 0 && (
+          <span
+            className="result-chip"
+            style={{
+              padding: '4px 10px',
+              borderRadius: 999,
+              background: 'var(--panel-2)',
+              border: '1px solid var(--border)',
+              color: 'var(--text-2)',
+              fontSize: 12,
+            }}
+          >
+            <Tv size={12} /> {tr('shift.tvOpenChip', { online: onlineDisplays.length, offline: offlineDisplays.length })}
+          </span>
+        )}
       </div>
+
+      {tvPowerNote && (
+        <div className="notice" style={{ marginBottom: 12, background: 'var(--ok-soft)', color: 'var(--ok)' }}>
+          <Tv size={16} />
+          <span>{tvPowerNote}</span>
+        </div>
+      )}
 
       {started && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -484,7 +482,7 @@ function OpenHallModal({
                               : undefined
                         }
                       >
-                        {item.text}
+                        {item.text ?? (ISSUE_KIND_KEY[item.kind] ? tr(ISSUE_KIND_KEY[item.kind]!) : item.kind)}
                       </span>
                     ))}
                   </div>
@@ -507,54 +505,85 @@ function OpenHallModal({
 
 function CloseHallModal({
   pcs,
+  displayPcs,
   runtimes,
   settings,
   onClose,
-}: Omit<Props, 'mode'>) {
+}: Omit<Props, 'mode'> & { displayPcs: PcRecord[] }) {
   const { t } = useI18n();
   const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const toast = useToast();
 
   const [cleaning, setCleaning] = useState(false);
   const [results, setResults] = useState<ActionResult[] | null>(null);
+  const [tvPowerOffNote, setTvPowerOffNote] = useState<string | null>(null);
 
-  const sortedPcs = useMemo(() => [...pcs].sort((a, b) => a.id - b.id), [pcs]);
-
-  const { freeOnline, occupied, offline } = useMemo(() => {
-    const free: PcRecord[] = [];
-    const occ: PcRecord[] = [];
-    const off: PcRecord[] = [];
-    for (const pc of sortedPcs) {
-      const rt = runtimes[pc.id];
-      if (rt?.link !== 'online') {
-        off.push(pc);
-      } else if (occupancyOf(rt) === 'free') {
-        free.push(pc);
-      } else {
-        occ.push(pc);
-      }
-    }
-    return { freeOnline: free, occupied: occ, offline: off };
-  }, [sortedPcs, runtimes]);
+  const { freeOnline, occupied, offline, onlineDisplays } = useMemo(
+    () => partitionCloseHallPcs(pcs.concat(displayPcs), (id) => runtimes[id]),
+    [pcs, displayPcs, runtimes],
+  );
 
   const scheduledCount = useMemo(
     () => pcs.filter((pc) => isPcScheduled(settings, pc)).length,
     [pcs, settings],
   );
 
+  const powerOffDisplays = async (): Promise<string | null> => {
+    if (onlineDisplays.length === 0) return null;
+    const tvResults = await Promise.all(
+      onlineDisplays.map(async (d) => {
+        try {
+          return await api.displayPower(d.id, 'off');
+        } catch (e) {
+          return { ok: false, method: 'none' as const, message: errorText(e) };
+        }
+      }),
+    );
+    const okCount = tvResults.filter((r) => r.ok).length;
+    const methods = [...new Set(tvResults.filter((r) => r.ok && r.method).map((r) => r.method!))];
+    const msg = tr('shift.tvPowerOffDone', {
+      ok: okCount,
+      total: onlineDisplays.length,
+      methods: methods.join(', ') || 'monitor',
+    });
+    setTvPowerOffNote(msg);
+    return msg;
+  };
+
   const runCloseClean = async () => {
-    if (cleaning || freeOnline.length === 0) return;
+    if (cleaning || (freeOnline.length === 0 && onlineDisplays.length === 0)) return;
     const ids = freeOnline.map((p) => p.id);
     setCleaning(true);
     try {
-      const res = await api.runAction('clean-logins', ids);
-      setResults(res);
-      const okCount = res.filter((r) => r.ok).length;
-      const errCount = res.length - okCount;
-      void api
-        .recordAudit('shift.close', ids.map(String), `ok=${okCount}, err=${errCount}`)
-        .catch(() => undefined);
-      toast(errCount === 0 ? 'ok' : okCount > 0 ? 'warn' : 'error', tr('shift.cleanSummary', { ok: okCount, err: errCount }));
+      if (ids.length > 0) {
+        const res = await api.runAction('clean-logins', ids);
+        setResults(res);
+        const okCount = res.filter((r) => r.ok).length;
+        const errCount = res.length - okCount;
+        void api
+          .recordAudit('shift.close', ids.map(String), `ok=${okCount}, err=${errCount}`)
+          .catch(() => undefined);
+        toast(errCount === 0 ? 'ok' : okCount > 0 ? 'warn' : 'error', tr('shift.cleanSummary', { ok: okCount, err: errCount }));
+      }
+      if (onlineDisplays.length > 0) {
+        const tvMsg = await powerOffDisplays();
+        if (tvMsg && ids.length === 0) {
+          toast('ok', tvMsg);
+        }
+      }
+    } catch (e) {
+      toast('error', errorText(e));
+    } finally {
+      setCleaning(false);
+    }
+  };
+
+  const handleTvPowerOffOnly = async () => {
+    if (cleaning || onlineDisplays.length === 0) return;
+    setCleaning(true);
+    try {
+      const msg = await powerOffDisplays();
+      if (msg) toast('ok', msg);
     } catch (e) {
       toast('error', errorText(e));
     } finally {
@@ -576,6 +605,16 @@ function CloseHallModal({
           <button type="button" className="btn" onClick={onClose} disabled={cleaning}>
             {t('common.close')}
           </button>
+          {onlineDisplays.length > 0 && (
+            <button
+              type="button"
+              className="btn"
+              disabled={cleaning}
+              onClick={() => void handleTvPowerOffOnly()}
+            >
+              <Tv size={14} /> {tr('shift.tvPowerOffBtn', { count: onlineDisplays.length })}
+            </button>
+          )}
           <button
             type="button"
             className="btn primary"
@@ -629,7 +668,29 @@ function CloseHallModal({
         >
           {tr('shift.chipOffline', { count: offline.length })}
         </span>
+        {displayPcs.length > 0 && (
+          <span
+            className="result-chip"
+            style={{
+              padding: '4px 10px',
+              borderRadius: 999,
+              background: 'var(--panel-2)',
+              border: '1px solid var(--border)',
+              color: 'var(--text-2)',
+              fontSize: 12,
+            }}
+          >
+            <Tv size={12} /> {tr('shift.tvCloseChip', { count: onlineDisplays.length })}
+          </span>
+        )}
       </div>
+
+      {tvPowerOffNote && (
+        <div className="notice" style={{ marginBottom: 12, background: 'var(--ok-soft)', color: 'var(--ok)' }}>
+          <Tv size={16} />
+          <span>{tvPowerOffNote}</span>
+        </div>
+      )}
 
       {occupied.length > 0 && (
         <div

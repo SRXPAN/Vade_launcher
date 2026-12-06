@@ -9,6 +9,8 @@ export interface SiteContentIpcDeps {
   requireOwner: (feature: ProtectedFeature) => void;
   recordAudit: (action: AuditAction, targets?: Array<string | number>, details?: string) => void;
   now?: () => number;
+  /** Called after the local content changed (save, pull, rollback, live switch): LAN TV screens get it at once. */
+  onContentChanged?: () => void;
   store: Pick<SiteContentStore, 'get' | 'save' | 'hasLocalFile'>;
   publisher: Pick<
     SiteContentPublisher,
@@ -25,6 +27,11 @@ export interface SiteContentIpcDeps {
 }
 
 type Handler = (...args: unknown[]) => unknown;
+
+function notifyIfOk<T>(d: SiteContentIpcDeps, res: T): T {
+  if (res && typeof res === 'object' && (res as { ok?: unknown }).ok === true) d.onContentChanged?.();
+  return res;
+}
 
 const DEFAULT_LIVE_HOURS = 4;
 const HTTPS_RE = /^https:\/\//i;
@@ -52,11 +59,12 @@ export function createSiteContentIpcHandlers(d: SiteContentIpcDeps): Record<stri
       const saved = d.store.save(content as SiteContent);
       d.publisher.markLocalChanged();
       d.recordAudit('site.content_save');
+      d.onContentChanged?.();
       return saved;
     },
     [IPC.siteContentPull]: () => {
       d.requireOwner('site.content');
-      return d.publisher.pull();
+      return d.publisher.pull().then((res) => notifyIfOk(d, res));
     },
     [IPC.siteContentPublish]: (note: unknown) => {
       d.requireOwner('site.content');
@@ -68,7 +76,7 @@ export function createSiteContentIpcHandlers(d: SiteContentIpcDeps): Record<stri
     },
     [IPC.siteContentRollback]: (id: unknown) => {
       d.requireOwner('site.content');
-      return d.publisher.rollback(Number(id));
+      return d.publisher.rollback(Number(id)).then((res) => notifyIfOk(d, res));
     },
     // "We are live" / "End stream": saves the given draft with the stream switched and publishes it at once.
     // autoOffAt is computed here, right before publishing, so the timer starts when the site actually changes.
@@ -93,6 +101,7 @@ export function createSiteContentIpcHandlers(d: SiteContentIpcDeps): Record<stri
       });
       d.publisher.markLocalChanged();
       d.recordAudit('site.content_save', [], active ? 'live on' : 'live off');
+      d.onContentChanged?.();
       // audited by the publisher (site.content_publish, with the error code on failure)
       const res = await d.publisher.publish(active ? 'live on' : 'live off');
       return { ...res, content: saved, autoOffAt };

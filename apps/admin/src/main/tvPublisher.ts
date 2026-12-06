@@ -1,5 +1,13 @@
 import { EventEmitter } from 'node:events';
-import { deriveTvConfigUrl, isSecureTokenUrl, toPublicTvConfig, type SiteSettings, type TvDisplayConfig } from '@vade/protocol';
+import {
+  deriveTvConfigUrl,
+  isSecureTokenUrl,
+  toPublicTournament,
+  toPublicTvConfig,
+  type PublicTournament,
+  type SiteSettings,
+  type TvDisplayConfig,
+} from '@vade/protocol';
 import type {
   MediaUploadResult,
   TvPublishErrorCode,
@@ -19,6 +27,7 @@ export const DEFAULT_RETRY_DELAYS_MS = [30_000, 120_000, 600_000] as const;
 export const DEFAULT_REMOTE_POLL_MS = 5 * 60_000;
 const DEFAULT_TIMEOUT_MS = 20_000;
 const PUBLIC_RASTER_DATA_URI_RE = /^data:image\/(webp|jpeg|jpg|png);base64,([A-Za-z0-9+/=]+)$/i;
+const LOCAL_VIDEO_ASSET_REF_RE = /^(?:\/tv-assets\/|@asset:)[a-f0-9]{16}\.(mp4|webm)$/i;
 
 /** HTTP statuses that are worth retrying (auth/rate-limit/timeouts); every other 4xx waits for the next save. */
 const RETRYABLE_4XX = new Set([401, 403, 408, 429]);
@@ -139,7 +148,9 @@ export interface TvPublisherDeps {
   getHydratedConfig: () => TvDisplayConfig;
   /** Cheap `updatedAt`/`autoPublish` lookup; falls back to `getHydratedConfig()` when omitted. */
   getLocalMeta?: () => TvLocalMeta;
+  getActiveTournament?: () => PublicTournament | null;
   uploadMedia?: (bytes: Buffer, filenameHint?: string) => Promise<MediaUploadResult>;
+  resolveLocalRefBytes?: (ref: string) => { bytes: Buffer; contentType: string; filename: string } | null;
   userAgent: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
@@ -523,7 +534,19 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
       return this.finish({ ok: false, errorCode: 'insecure_url', ms: Date.now() - started }, activeSource, hydratedCfg.updatedAt);
     }
 
-    const publicCfg = toPublicTvConfig(hydratedCfg);
+    // Local video banners (/tv-assets/*.mp4|webm) are LAN-only: upload them to the media library (R2) first,
+    // otherwise the public sanitizer drops them from the website payload.
+    const needsVideoOffload = Boolean(
+      this.d.uploadMedia &&
+        this.d.resolveLocalRefBytes &&
+        hydratedCfg.slides.some((s) => LOCAL_VIDEO_ASSET_REF_RE.test((s.imageDataUrl ?? '').trim())),
+    );
+    const withRemoteVideos = needsVideoOffload ? await this.offloadLocalVideosBeforePublic(hydratedCfg) : hydratedCfg;
+    const activeT = this.d.getActiveTournament?.() ?? null;
+    const withTournament: TvDisplayConfig = activeT
+      ? { ...withRemoteVideos, activeTournament: toPublicTournament(activeT) }
+      : { ...withRemoteVideos, activeTournament: null };
+    const publicCfg = toPublicTvConfig(withTournament);
     const cfg = this.d.uploadMedia ? await this.offloadPublicMedia(publicCfg) : publicCfg;
     const body = JSON.stringify(cfg);
     const bytes = Buffer.byteLength(body, 'utf8');
@@ -660,6 +683,30 @@ export class TvPublisher extends EventEmitter<{ status: [TvPublishStatus] }> {
       }
     }
     return cfg;
+  }
+
+  private async offloadLocalVideosBeforePublic(hydratedCfg: TvDisplayConfig): Promise<TvDisplayConfig> {
+    const upload = this.d.uploadMedia;
+    const resolveBytes = this.d.resolveLocalRefBytes;
+    if (!upload || !resolveBytes) return hydratedCfg;
+    const hasLocalVideo = hydratedCfg.slides.some((s) => LOCAL_VIDEO_ASSET_REF_RE.test((s.imageDataUrl ?? '').trim()));
+    if (!hasLocalVideo) return hydratedCfg;
+
+    // Shallow copy: the hydrated config (large data URIs) is never mutated or deep-cloned.
+    const cloned: TvDisplayConfig = { ...hydratedCfg, slides: hydratedCfg.slides.map((s) => ({ ...s })) };
+    for (let i = 0; i < cloned.slides.length; i++) {
+      const ref = (cloned.slides[i].imageDataUrl ?? '').trim();
+      if (!LOCAL_VIDEO_ASSET_REF_RE.test(ref)) continue;
+      const local = resolveBytes(ref);
+      if (!local) continue;
+      const res = await upload(local.bytes, local.filename || `slide-${i + 1}.mp4`);
+      if (res.ok && res.item?.url) {
+        cloned.slides[i].imageDataUrl = res.item.url;
+      } else if (res.status === 503 || res.status === 404) {
+        break;
+      }
+    }
+    return cloned;
   }
 
   private safeLocalUpdatedAt(): number {

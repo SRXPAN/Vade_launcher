@@ -93,11 +93,58 @@ jobs:
           if ($files.Count -lt 4) { Write-Output '::error::installer not found'; $bad++ }
           if ($bad -gt 0) { exit 1 }
 
+      - name: Package agent bundle and SHA256 sums
+        shell: pwsh
+        run: |
+          $ver = (Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json).version
+          $relDir = 'apps/admin/release'
+          $agentSrc = Join-Path $relDir 'win-unpacked/resources/agent'
+          if (-not (Test-Path -LiteralPath $agentSrc)) {
+            $agentSrc = 'apps/agent/dist/package'
+          }
+          $agentZip = Join-Path $relDir "VadeAgent-$ver.zip"
+          if (Test-Path -LiteralPath $agentZip) { Remove-Item -LiteralPath $agentZip -Force }
+          Compress-Archive -Path (Join-Path $agentSrc '*') -DestinationPath $agentZip -Force
+
+          $targets = @(
+            @(Get-ChildItem -Path $relDir -Filter 'VadeLauncher-Setup-*.exe' | Where-Object { $_.Name -like 'VadeLauncher-Setup-*.exe' })
+            @(Get-Item -LiteralPath $agentZip)
+            @(Get-ChildItem -Path $relDir -Filter 'latest.yml')
+            @(Get-ChildItem -Path $relDir -Filter '*.blockmap')
+          ) | Sort-Object Name
+          $lines = foreach ($item in $targets) {
+            $h = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $($item.Name)"
+          }
+          $sumsPath = Join-Path $relDir 'SHA256SUMS.txt'
+          Set-Content -LiteralPath $sumsPath -Value $lines -Encoding ASCII
+          Get-Content -LiteralPath $sumsPath
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          draft: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
+          body: |
+            ## Vade Launcher (release candidate)
+
+            > [!WARNING]
+            > Якщо збірку виконано без сертифіката підпису коду (`Code signing: none`), Windows SmartScreen і Smart App Control покажуть попередження **«Невідомий видавець»** (*Unknown publisher*). Для тесту натисніть **«Докладніше → Виконати в будь-якому разі»**.
+
+            ### Склад релізу
+            - `VadeLauncher-Setup-*.exe` — інсталятор адмін-панелі (містить пакет агента в `resources\agent`).
+            - `VadeAgent-*.zip` — автономний пакет агента (`VadeAgent.exe`, `VadeAgentService.exe`, `VadeAgentService.xml`, `install.ps1`, `install.cmd`, `uninstall.ps1`, `uninstall.cmd`, `agent-version.json`).
+            - `SHA256SUMS.txt` — контрольні суми SHA-256 усіх файлів релізу (перевірка: `Get-FileHash <файл> -Algorithm SHA256`).
+            - `latest.yml` та `*.blockmap` — метадані автооновлення адмінки.
+
+            ### Порядок тестового розгортання
+            1. Спочатку оновити / розгорнути сайт `VADE_Cyber_Club` (див. `TEST-0.7.0.md`).
+            2. Встановити адмінку `VadeLauncher-Setup-*.exe`.
+            3. Розгорнути агент із `VadeAgent-*.zip` лише на **одному** тестовому ПК (або оновити по LAN з адмінки).
           files: |
             apps/admin/release/VadeLauncher-Setup-*.exe
+            apps/admin/release/VadeAgent-*.zip
+            apps/admin/release/SHA256SUMS.txt
             apps/admin/release/latest.yml
             apps/admin/release/*.blockmap
