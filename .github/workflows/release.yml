@@ -25,9 +25,11 @@ jobs:
       # Code signing is optional (README «Підпис коду»). This step only reports WHICH way is configured
       # (pfx / azure / none) and never prints secret values. none -> unsigned build + ::warning::;
       # half-configured secrets -> the job stops here instead of shipping an unsigned build by accident.
+      # Repository variable REQUIRE_CODE_SIGNING=true (vars, not a secret) turns "none" into an error too.
       - name: Code signing mode
         id: signing
         env:
+          REQUIRE_CODE_SIGNING: ${{ vars.REQUIRE_CODE_SIGNING }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
@@ -52,6 +54,7 @@ jobs:
       # and the installer when the variables below are non-empty; with no secrets they are empty and the build is unsigned.
       - name: Build installer and updater artifacts
         env:
+          REQUIRE_CODE_SIGNING: ${{ vars.REQUIRE_CODE_SIGNING }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}

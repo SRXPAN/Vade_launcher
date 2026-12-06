@@ -12,6 +12,9 @@
 // VadeAgentService.exe), the uninstaller and the installer. `forceCodeSigning` turns any signing failure into a
 // failed build instead of a silently unsigned file.
 //
+// REQUIRE_CODE_SIGNING=true (GitHub repository variable) makes an unsigned build an error: after the first signed
+// release the installed app accepts only updates signed by the same publisher.
+//
 // `node signing.mjs --check` prints the mode (never values) for CI; with GITHUB_OUTPUT set it writes `mode=…`.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -42,16 +45,25 @@ export function dropEmptySigningEnv(env) {
   return env;
 }
 
+/** `REQUIRE_CODE_SIGNING=true` (a GitHub repository variable): an unsigned build is an error, not a warning. */
+export function isSigningRequired(env) {
+  return /^(true|1|yes)$/i.test(value(env, 'REQUIRE_CODE_SIGNING'));
+}
+
+function signingError(missing, why) {
+  return { mode: 'error', missing, message: `${why}, missing: ${missing.join(', ')}`, config: {} };
+}
+
 /**
  * Decides how to sign from the environment. Returns the mode and the electron-builder config to merge on top of
- * electron-builder.yml. `error` = something is half-configured: better to stop than to ship an unsigned build
- * by accident. Only variable NAMES are ever returned, never values.
+ * electron-builder.yml. `error` = something is half-configured (or signing is required and absent): better to stop
+ * than to ship an unsigned build by accident. Only variable NAMES are ever returned, never values.
  */
 export function resolveSigning(env) {
   const azureSet = AZURE_ENV.filter((k) => value(env, k) !== '');
   if (azureSet.length > 0) {
     const missing = AZURE_ENV.filter((k) => value(env, k) === '');
-    if (missing.length > 0) return { mode: 'error', missing, config: {} };
+    if (missing.length > 0) return signingError(missing, 'Azure Trusted Signing is only partly configured');
     return {
       mode: 'azure',
       // A PFX is set as well: Azure wins (electron-builder would pick it anyway), the PFX is ignored.
@@ -71,10 +83,35 @@ export function resolveSigning(env) {
     };
   }
   const link = value(env, 'WIN_CSC_LINK') || value(env, 'CSC_LINK');
-  if (link) return { mode: 'pfx', config: { forceCodeSigning: true } };
   const password = value(env, 'WIN_CSC_KEY_PASSWORD') || value(env, 'CSC_KEY_PASSWORD');
-  if (password) return { mode: 'error', missing: ['WIN_CSC_LINK'], config: {} };
+  // A password-less .pfx is not supported: a missing password is almost always a forgotten secret.
+  if (link && !password) return signingError(['WIN_CSC_KEY_PASSWORD'], 'the .pfx certificate is set without its password');
+  if (password && !link) return signingError(['WIN_CSC_LINK'], 'the .pfx password is set without the certificate');
+  if (link) return { mode: 'pfx', config: { forceCodeSigning: true } };
+  if (isSigningRequired(env)) {
+    return signingError(['WIN_CSC_LINK + WIN_CSC_KEY_PASSWORD or AZURE_*'], 'REQUIRE_CODE_SIGNING is true but code signing is not configured');
+  }
   return { mode: 'none', config: {} };
+}
+
+/**
+ * The electron-builder `config` that `npm run dist` builds with: electron-builder.yml (`extends`; electron-builder
+ * turns a path in `extends` into the config file and loads it once) + the signing settings + the afterSign hook.
+ * The single source for dist.mjs and the tests.
+ */
+export function distConfig(adminRoot, env) {
+  const signing = resolveSigning(env);
+  const config = {
+    extends: path.join(adminRoot, 'electron-builder.yml'),
+    ...signing.config,
+    // Signing changed resources/agent/VadeAgent.exe: keep agent-version.json (sha256 for the OTA update) in step.
+    afterSign: async (context) => {
+      if (context.electronPlatformName !== 'win32') return;
+      const r = refreshAgentMeta(path.join(context.appOutDir, 'resources', 'agent'));
+      if (r.changed) console.log(`  • agent-version.json updated for the signed VadeAgent.exe (sha256 ${r.sha256.slice(0, 16)}…)`);
+    },
+  };
+  return { signing, config };
 }
 
 /**
@@ -100,7 +137,7 @@ function check() {
   const out = process.env.GITHUB_OUTPUT;
   if (out) fs.appendFileSync(out, `mode=${s.mode}\n`);
   if (s.mode === 'error') {
-    console.log(`::error::Code signing is only partly configured, missing: ${s.missing.join(', ')}. See README «Підпис коду».`);
+    console.log(`::error::Code signing: ${s.message}. See README «Підпис коду».`);
     process.exitCode = 1;
   } else if (s.mode === 'none') {
     console.log('::warning::Code signing is not configured (no WIN_CSC_LINK / AZURE_SIGNING_* secrets): this release is UNSIGNED. See README «Підпис коду».');
