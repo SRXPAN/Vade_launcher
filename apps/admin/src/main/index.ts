@@ -93,7 +93,23 @@ if (!app.requestSingleInstanceLock()) {
     }
     showWindow();
   });
-  void app.whenReady().then(start);
+  void app.whenReady().then(() => {
+    try {
+      start();
+    } catch (err) {
+      const detail = err instanceof Error ? (err.stack ?? err.message) : String(err);
+      try {
+        const userDataDir = app.getPath('userData');
+        fs.mkdirSync(userDataDir, { recursive: true });
+        fs.writeFileSync(path.join(userDataDir, 'startup-error.log'), `[${new Date().toISOString()}] ${detail}\n`, 'utf8');
+      } catch {
+        // ignore log write failure
+      }
+      dialog.showErrorBox('Vade Launcher — помилка запуску', detail);
+      isQuitting = true;
+      app.quit();
+    }
+  });
 }
 
 function showWindow(): void {
@@ -559,17 +575,6 @@ function start(): void {
       else if (!prevOut && normalizedInput.outOfService) recordAudit('pc.repair_set', [id], normalizedInput.text);
       else if (prevOut && !normalizedInput.outOfService) recordAudit('pc.repair_clear', [id], normalizedInput.text);
       else recordAudit('pc.note_set', [id], normalizedInput.text);
-    }
-    return store.pcs;
-  });
-  ipcMain.handle(IPC.pcSetReservation, (_e, pcId: number, reservation: PcReservation | null) => {
-    const id = Number(pcId);
-    const updated = store.setReservation(id, reservation);
-    if (updated) {
-      site.notifyChange();
-      tvServer.notifyStatus();
-      win?.webContents.send(IPC.pcsChanged, store.pcs);
-      recordAudit('pc.save', [id], reservation ? `reserved ${reservation.from}` : 'reservation cleared');
     }
     return store.pcs;
   });
