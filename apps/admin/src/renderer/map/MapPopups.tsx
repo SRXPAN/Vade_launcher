@@ -252,6 +252,7 @@ interface MenuProps {
   onBindSlot: (slotId: number) => void;
   onToggleRepair?: (pc: PcRecord) => void;
   onEditNote?: (pc: PcRecord) => void;
+  onEditReservation?: (pc: PcRecord) => void;
   onNotify?: (pc: PcRecord) => void;
   onRestoreHz?: (pc: PcRecord) => void;
   onRestartLauncher?: (pc: PcRecord, app: RestartLauncherApp) => void;
@@ -336,11 +337,12 @@ export function PcMenu(p: MenuProps) {
       {item(t('action.syncTime'), <Clock size={15} />, act('sync-time'), { disabled: !online, title: offlineHint })}
       {busy && item(t('action.cancel'), <CircleStop size={15} />, act('cancel'))}
       {st?.pendingPower && item(t('action.cancelPower'), <TimerOff size={15} />, act('cancel-power'))}
-      {online && p.outdated && item(t('pcs.updateAgentAction'), <PackageOpen size={15} />, run(() => p.onUpdateAgent([pc.id])))}
+      {online && item(t('pcs.updateAgentAction'), <PackageOpen size={15} />, run(() => p.onUpdateAgent([pc.id])))}
       {item(t('pcs.editPc'), <Pencil size={15} />, run(() => p.onEdit(pc)))}
-      {(p.onToggleRepair || p.onEditNote) && (
+      {(p.onToggleRepair || p.onEditNote || p.onEditReservation) && (
         <>
           <hr />
+          {p.onEditReservation && item(tr('res.menuAction'), <Clock size={15} />, run(() => p.onEditReservation!(pc)))}
           {p.onToggleRepair &&
             item(pc.serviceNote?.outOfService ? tr('note.clearRepair') : tr('note.markRepair'), <Wrench size={15} />, run(() => p.onToggleRepair!(pc)))}
           {p.onEditNote && item(pc.serviceNote ? tr('note.editNote') : tr('note.addNote'), <StickyNote size={15} />, run(() => p.onEditNote!(pc)))}

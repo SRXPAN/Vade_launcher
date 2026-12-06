@@ -146,6 +146,7 @@ interface Props {
   onBeforeEdit?: (proceed: () => void) => void;
   onToggleRepair?: (pc: PcRecord) => void;
   onEditNote?: (pc: PcRecord) => void;
+  onEditReservation?: (pc: PcRecord) => void;
   onNotify?: (pc: PcRecord) => void;
   onRestoreHz?: (pc: PcRecord) => void;
   onRestartLauncher?: (pc: PcRecord, app: RestartLauncherApp) => void;
@@ -1733,6 +1734,7 @@ export function ClubMap(props: Props) {
             onBindSlot={(slotId) => setDialog({ kind: 'bind-slot', slotId, inEdit: false })}
             onToggleRepair={props.onToggleRepair}
             onEditNote={props.onEditNote}
+            onEditReservation={props.onEditReservation}
             onNotify={props.onNotify}
             onRestoreHz={props.onRestoreHz}
             onRestartLauncher={props.onRestartLauncher}

@@ -15,6 +15,7 @@ import {
   FolderOpen,
   Globe,
   ImagePlus,
+  Layers,
   LoaderCircle,
   Lock,
   Monitor,
@@ -26,12 +27,14 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
+  Settings,
+  Sparkles,
   Trash2,
   Tv,
   Upload,
   Wifi,
 } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   DEFAULT_TV_SCENE_ID,
   DEFAULT_TV_SCREEN_ID,
@@ -44,6 +47,7 @@ import {
   resolveScreenState,
   sanitizeTimestampIso,
   TV_LIMITS,
+  TV_SCENE_TYPES,
   WARSAW_TIMEZONE,
   type AppSettings,
   type DiagScreenshotResult,
@@ -59,6 +63,7 @@ import {
   type TvQrCard,
   type TvQrScope,
   type TvQrSource,
+  type TvSceneType,
   type TvScreenConfig,
   type TvSlide,
   type TvSlideMode,
@@ -72,6 +77,7 @@ import {
   type TvVideoImportErrorCode,
 } from '../shared/api';
 import { PcEditor } from './PcEditor';
+import { GuideCard } from './GuideCard';
 import { TvSceneMiniPreview, TvScenesEditor } from './TvScenesPanel';
 import { TV_DAY_KEY, TV_DAY_ORDER, TvScheduleEditor } from './TvScheduleEditor';
 import { TvVisualsPanel } from './TvVisualsPanel';
@@ -94,17 +100,89 @@ import { Modal, Option, Segmented, Switch, useToast } from './ui';
 
 interface Props {
   settings: AppSettings;
+  onSettingsSaved?: (s: AppSettings) => void;
   pcs?: PcRecord[];
   setPcs?: (pcs: PcRecord[]) => void;
   runtimes?: Record<number, PcRuntime>;
   onOpenSiteTab?: () => void;
 }
 
+type TvMode = 'studio' | 'setup';
+type InspectorTab = 'slides' | 'qr' | 'visuals' | 'schedule';
+
 const DISPLAY_METHOD_KEY: Partial<Record<DisplayPowerMethod, string>> = {
   cec: 'tv.displayMethodCec',
   monitor: 'tv.displayMethodMonitor',
   'dry-run': 'tv.displayMethodDryRun',
 };
+
+const STUDIO_SCENE_TYPE_KEY: Record<TvSceneType, string> = {
+  map_promo: 'tv.sceneType.map_promo',
+  map_only: 'tv.sceneType.map_only',
+  promo_full: 'tv.sceneType.promo_full',
+  prices: 'tv.sceneType.prices',
+  stream: 'tv.sceneType.stream',
+  announcement: 'tv.sceneType.announcement',
+  night: 'tv.sceneType.night',
+  tournament: 'tv.sceneType.tournament',
+};
+
+function LayoutMiniWireframe({ type }: { type: TvSceneType }) {
+  if (type === 'map_promo') {
+    return (
+      <div className="tv-mini-wire wire-map-promo" aria-hidden="true">
+        <span className="wire-box wire-map" />
+        <span className="wire-side">
+          <span className="wire-box wire-slide" />
+          <span className="wire-box wire-qr" />
+        </span>
+      </div>
+    );
+  }
+  if (type === 'map_only') {
+    return (
+      <div className="tv-mini-wire wire-single" aria-hidden="true">
+        <span className="wire-box wire-map" />
+      </div>
+    );
+  }
+  if (type === 'promo_full') {
+    return (
+      <div className="tv-mini-wire wire-single" aria-hidden="true">
+        <span className="wire-box wire-slide" />
+      </div>
+    );
+  }
+  if (type === 'night') {
+    return (
+      <div className="tv-mini-wire wire-single" aria-hidden="true">
+        <span className="wire-box wire-night" />
+      </div>
+    );
+  }
+  if (type === 'prices') {
+    return (
+      <div className="tv-mini-wire wire-cols-3" aria-hidden="true">
+        <span className="wire-box" />
+        <span className="wire-box" />
+        <span className="wire-box" />
+      </div>
+    );
+  }
+  if (type === 'tournament') {
+    return (
+      <div className="tv-mini-wire wire-rows-2" aria-hidden="true">
+        <span className="wire-box wire-accent" />
+        <span className="wire-box" />
+      </div>
+    );
+  }
+  return (
+    <div className="tv-mini-wire wire-single" aria-hidden="true">
+      <span className={`wire-box ${type === 'announcement' ? 'wire-warn' : 'wire-accent'}`} />
+    </div>
+  );
+}
 
 interface WifiDraft {
   open: boolean;
@@ -343,12 +421,47 @@ function QrCardPreview({ card, emptyText, compact }: { card: TvQrCard; emptyText
   );
 }
 
+function LiveTvPreviewFrame({ url, title, reloadKey }: { url: string; title: string; reloadKey: string }) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(0.5);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const updateScale = () => {
+      const w = el.clientWidth;
+      if (w > 0) setScale(w / 1920);
+    };
+    updateScale();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(updateScale);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  return (
+    <div ref={wrapRef} className="tv-live-frame-wrap">
+      <iframe
+        key={reloadKey}
+        src={url}
+        title={title}
+        className="tv-live-frame"
+        style={{ transform: `scale(${scale})` }}
+      />
+    </div>
+  );
+}
+
 /** TV Kiosk display configuration editor: LAN server, website sync, 16:9 preview, promo banners, and 3:4 QR cards. */
-export function TvView({ settings, pcs = [], setPcs, runtimes = {}, onOpenSiteTab }: Props) {
+export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes = {}, onOpenSiteTab }: Props) {
   const { t, locale } = useI18n();
   const tr = useCallback((k: string, p?: Record<string, string | number>) => t(k as never, p), [t]);
   const toast = useToast();
   const { isOwner, requireOwner, openUnlock } = useRole();
+
+  const [mode, setMode] = useState<TvMode>('studio');
+  const [inspector, setInspector] = useState<InspectorTab>('slides');
+  const [addScreenOpen, setAddScreenOpen] = useState(false);
 
   const [saved, setSaved] = useState<TvDisplayConfig | null>(null);
   const [draft, setDraft] = useState<TvDisplayConfig | null>(null);
@@ -372,6 +485,7 @@ export function TvView({ settings, pcs = [], setPcs, runtimes = {}, onOpenSiteTa
   const [previewScreenId, setPreviewScreenId] = useState<string>(DEFAULT_TV_SCREEN_ID);
   const [previewAtInput, setPreviewAtInput] = useState<string>('');
   const [previewManualScene, setPreviewManualScene] = useState(false);
+  const [previewSeq, setPreviewSeq] = useState(0);
   const [expandedScheduleScreenId, setExpandedScheduleScreenId] = useState<string | null>(null);
   const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
   const [mediaPickerItems, setMediaPickerItems] = useState<MediaItem[]>([]);
@@ -564,13 +678,12 @@ export function TvView({ settings, pcs = [], setPcs, runtimes = {}, onOpenSiteTa
         const res = await api.saveTvConfig(cfg);
         setSaved(res);
         setDraft(cloneConfig(res));
-        return res;
-      } finally {
-        setSaving(false);
-      }
-    },
-    [],
-  );
+      setPreviewSeq((n) => n + 1);
+      return res;
+    } finally {
+      setSaving(false);
+    }
+  }, []);
 
   const handleSave = () => {
     if (!draft) return;
@@ -756,6 +869,54 @@ export function TvView({ settings, pcs = [], setPcs, runtimes = {}, onOpenSiteTa
       }
       d.screens = list;
     });
+  };
+
+  const applyLayoutToActiveScreen = (nextType: TvSceneType) => {
+    mutateDraft((d) => {
+      if (!Array.isArray(d.screens)) d.screens = [];
+      if (!Array.isArray(d.scenes) || d.scenes.length === 0) {
+        d.scenes = [{ id: DEFAULT_TV_SCENE_ID, name: tr('tv.sceneType.map_promo'), type: 'map_promo' }];
+      }
+      let scr = d.screens.find((s) => s.id === previewScreenId);
+      if (!scr && d.screens.length < TV_LIMITS.maxScreens) {
+        scr = { id: previewScreenId, name: '', sceneId: d.scenes[0].id };
+        d.screens.push(scr);
+      }
+      const curSceneId = scr?.sceneId || d.scenes[0].id;
+      const curScene = d.scenes.find((s) => s.id === curSceneId) ?? d.scenes[0];
+      const othersUsing = d.screens.filter((s) => s.id !== previewScreenId && (s.sceneId || d.scenes[0].id) === curScene.id).length;
+
+      if (othersUsing === 0) {
+        curScene.type = nextType;
+        if (nextType === 'night' && !curScene.options?.slideTag) {
+          curScene.options = { ...(curScene.options ?? {}), dimOpacity: curScene.options?.dimOpacity ?? 0.58, slideTag: 'night' };
+        }
+        if (scr) scr.sceneId = curScene.id;
+      } else {
+        const unusedMatch = d.scenes.find(
+          (s) => s.type === nextType && !d.screens.some((other) => other.id !== previewScreenId && other.sceneId === s.id),
+        );
+        if (unusedMatch && scr) {
+          scr.sceneId = unusedMatch.id;
+        } else if (d.scenes.length < TV_LIMITS.maxScenes && scr) {
+          const newId = nextUniqueId('scene', d.scenes.map((s) => s.id)).slice(0, 32);
+          d.scenes.push({
+            id: newId,
+            name: tr(STUDIO_SCENE_TYPE_KEY[nextType]),
+            type: nextType,
+            options: nextType === 'night' ? { showClock: true, dimOpacity: 0.58, slideTag: 'night' } : { showClock: true },
+          });
+          scr.sceneId = newId;
+        } else {
+          curScene.type = nextType;
+        }
+      }
+    });
+    setPreviewManualScene(false);
+    if (nextType === 'promo_full') setInspector('slides');
+    else if (nextType === 'stream' || nextType === 'announcement' || nextType === 'night' || nextType === 'prices' || nextType === 'tournament') {
+      setInspector('visuals');
+    }
   };
 
   const handleAddScreen = () => {
@@ -1062,38 +1223,50 @@ export function TvView({ settings, pcs = [], setPcs, runtimes = {}, onOpenSiteTa
   const expiredSlidesCount = draft.slides.filter((s) => isSlideExpired(s)).length;
   const lastPub = publishStatus?.lastResult ?? null;
   const lastPubAt = publishStatus?.lastPublishAt ?? null;
+  const onlineScreensCount = displayedScreens.filter((s) => s.online).length;
+  const livePreviewUrl = (() => {
+    if (!serverRunning || !serverStatus?.port) return '';
+    const params = new URLSearchParams();
+    if (previewScreenId && isValidTvScreenId(previewScreenId)) {
+      params.set('screen', previewScreenId.trim());
+    }
+    if (previewManualScene && activePreviewScene.id) {
+      params.set('scene', activePreviewScene.id);
+    }
+    if (previewAtIso) {
+      params.set('at', previewAtIso);
+    }
+    params.set('lang', draft.lang);
+    return `http://127.0.0.1:${serverStatus.port}/?${params.toString()}`;
+  })();
+  const livePreviewReloadKey = `${livePreviewUrl}|${previewSeq}`;
+
+  const studioScreens: TvScreenStatus[] =
+    displayedScreens.length > 0
+      ? displayedScreens
+      : [
+          {
+            id: DEFAULT_TV_SCREEN_ID,
+            name: '',
+            sceneId: draftScenes[0].id,
+            source: 'config',
+            online: false,
+            tabCount: 0,
+            width: 0,
+            height: 0,
+            lastSeen: null,
+          },
+        ];
+  const activeScreenStatus = studioScreens.find((s) => s.id === previewScreenId) ?? studioScreens[0];
+  const activeCfgScreen = (draft.screens ?? []).find((s) => s.id === previewScreenId);
+  const activeScreenLabel = activeScreenStatus?.name || previewScreenId;
+  const activeScreenCanControl = Boolean(serverRunning && isValidTvScreenId(previewScreenId));
+  const slideLayoutSupportsSlides =
+    activePreviewScene.type === 'map_promo' || activePreviewScene.type === 'promo_full' || activePreviewScene.type === 'night';
+  const layoutSupportsQr = activePreviewScene.type === 'map_promo';
 
   return (
-    <div className="page tv-page">
-      <div className="page-title" style={{ flexWrap: 'wrap' }}>
-        <h1>{tr('tv.title')}</h1>
-        <span className="dim">{tr('tv.subtitle')}</span>
-        <span className="spacer" />
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <span className={`badge ${serverStatus?.error ? 'st-error' : serverRunning ? 'st-online' : 'st-offline'}`}>
-            <span className="dot" />
-            {serverRunning ? tr('tv.serverOnline') : tr('tv.serverOffline')}
-          </span>
-          <span className="badge" style={{ background: 'var(--panel-2)', border: '1px solid var(--border)', color: 'var(--text-2)' }}>
-            {tr('tv.clientsConnected', { count: serverClients })}
-          </span>
-        </div>
-      </div>
-
-      {!isOwner && (
-        <div className="notice warn" style={{ marginBottom: 16, alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Lock size={16} />
-            <div>
-              <strong>{tr('role.unlockTitle')}:</strong> {tr('tv.unlockHint')}
-            </div>
-          </div>
-          <button type="button" className="btn small" onClick={() => openUnlock(tr('tv.unlockHint'))}>
-            <Lock size={13} /> {tr('tv.unlockBtn')}
-          </button>
-        </div>
-      )}
-
+    <div className="tv-studio">
       {/* Hidden file inputs */}
       <input
         ref={addSlideInputRef}
@@ -1136,6 +1309,157 @@ export function TvView({ settings, pcs = [], setPcs, runtimes = {}, onOpenSiteTa
           e.target.value = '';
         }}
       />
+
+      <div className="toolbar">
+        <div className="toolbar-row">
+          <div className="tv-screen-pills" role="tablist" aria-label={tr('tv.title')}>
+            {studioScreens.map((scr) => {
+              const scrScene = draftScenes.find((s) => s.id === scr.sceneId) ?? draftScenes[0];
+              const isSelected = previewScreenId === scr.id;
+              return (
+                <button
+                  key={scr.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  className={`tv-screen-pill ${isSelected ? 'active' : ''}`}
+                  onClick={() => {
+                    setPreviewScreenId(scr.id);
+                    setPreviewManualScene(false);
+                    if (mode === 'setup') setMode('studio');
+                  }}
+                >
+                  <span className={`tv-screen-dot ${scr.online ? 'on' : 'off'}`} />
+                  <span>{scr.name || scr.id}</span>
+                  <span className="tv-screen-layout-tag">{tr(STUDIO_SCENE_TYPE_KEY[scrScene.type])}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              className="btn small ghost"
+              disabled={studioScreens.length >= TV_LIMITS.maxScreens}
+              onClick={() => setAddScreenOpen((o) => !o)}
+            >
+              {tr('tv.addScreenQuick')}
+            </button>
+          </div>
+
+          <span className="spacer" />
+
+          <Segmented<TvMode>
+            value={mode}
+            onChange={setMode}
+            options={[
+              {
+                value: 'studio',
+                label: (
+                  <span className="seg-icon">
+                    <Tv size={14} /> {tr('tv.modeStudio')}
+                  </span>
+                ),
+              },
+              {
+                value: 'setup',
+                label: (
+                  <span className="seg-icon">
+                    <Settings size={14} /> {tr('tv.modeSetup')}
+                  </span>
+                ),
+              },
+            ]}
+          />
+
+          <span className={`badge ${serverStatus?.error ? 'st-error' : serverRunning ? 'st-online' : 'st-offline'}`}>
+            <span className="dot" />
+            {serverRunning ? tr('tv.serverOnline') : tr('tv.serverOffline')} · {tr('tv.clientsConnected', { count: serverClients })}
+          </span>
+
+          <button
+            type="button"
+            className="btn small"
+            disabled={!serverRunning}
+            onClick={() => handleOpenPreview({ sceneId: activePreviewScene.id, screenId: previewScreenId, at: previewAtIso ?? undefined })}
+          >
+            <ExternalLink size={13} /> {tr('tv.quickOpenPreview')}
+          </button>
+
+          {tvEndpointUrl && (
+            <button type="button" className="btn small primary" disabled={publishing || saving} onClick={handlePublish}>
+              {publishing ? <LoaderCircle size={13} className="spin" /> : <Send size={13} />}
+              {publishing ? tr('tv.publishingBtn') : tr('tv.publishBtn')}
+            </button>
+          )}
+        </div>
+
+        {addScreenOpen && (
+          <div className="tv-add-screen-bar">
+            <input
+              className="input mono"
+              style={{ width: 180 }}
+              maxLength={32}
+              value={newScreenId}
+              placeholder={tr('tv.screensAddIdPlaceholder')}
+              onChange={(e) => setNewScreenId(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  handleAddScreen();
+                  setAddScreenOpen(false);
+                }
+              }}
+            />
+            <input
+              className="input"
+              style={{ width: 200 }}
+              maxLength={60}
+              value={newScreenName}
+              placeholder={tr('tv.screensAddNamePlaceholder')}
+              onChange={(e) => setNewScreenName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  handleAddScreen();
+                  setAddScreenOpen(false);
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="btn small primary"
+              onClick={() => {
+                const nextId = newScreenId.trim();
+                handleAddScreen();
+                if (isValidTvScreenId(nextId)) {
+                  setPreviewScreenId(nextId);
+                  setAddScreenOpen(false);
+                }
+              }}
+            >
+              <Plus size={14} /> {tr('tv.screensAddBtn')}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {!isOwner && (
+        <div className="notice warn" style={{ margin: '10px 16px 0', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Lock size={16} />
+            <div>
+              <strong>{tr('role.unlockTitle')}:</strong> {tr('tv.unlockHint')}
+            </div>
+          </div>
+          <button type="button" className="btn small" onClick={() => openUnlock(tr('tv.unlockHint'))}>
+            <Lock size={13} /> {tr('tv.unlockBtn')}
+          </button>
+        </div>
+      )}
+
+      {/* Setup view: Server, Website Sync, All Screens & Display PCs, Advanced Scenes */}
+      {mode === 'setup' && (
+        <div className="tv-setup-body">
+          {onSettingsSaved && (
+            <GuideCard guideKey="tv.setup" defaultText={tr('tv.guide.setup')} settings={settings} onSaved={onSettingsSaved} />
+          )}
 
       {/* Top 2-column panel */}
       <div className="cols">
@@ -1839,10 +2163,7 @@ export function TvView({ settings, pcs = [], setPcs, runtimes = {}, onOpenSiteTa
         </div>
       </section>
 
-      {/* TV Visual Enhancements & Bottom Ticker (Task 15) */}
-      <TvVisualsPanel draft={draft} tr={tr} mutateDraft={mutateDraft} />
-
-      {/* TV Scenes Editor (Task 13) */}
+      {/* TV Scenes Editor (all scenes in setup view) */}
       <TvScenesEditor
         scenes={draftScenes}
         availableTags={Array.from(new Set(draft.slides.flatMap((s) => s.tags ?? [])))}
@@ -1851,13 +2172,53 @@ export function TvView({ settings, pcs = [], setPcs, runtimes = {}, onOpenSiteTa
         onSelectPreview={(sceneId) => {
           setPreviewSceneId(sceneId);
           setPreviewManualScene(true);
-          previewCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          setMode('studio');
         }}
         nextSceneId={(existing) => nextUniqueId('scene', existing).slice(0, 32)}
       />
+        </div>
+      )}
 
-      {/* Live 16:9 Mini Preview Card */}
-      <section className="section" ref={previewCardRef}>
+      {/* Studio view: Visual Layout Strip + Interactive Live Canvas + Contextual Inspector */}
+      {mode === 'studio' && (
+      <div className="tv-studio-body">
+        <div className="tv-layout-strip">
+          <div className="tv-layout-strip-head">
+            <span>
+              {tr('tv.layoutLabel')} <strong>{activeScreenLabel}</strong>
+            </span>
+            <span className="dim">{tr('tv.subtitle')}</span>
+            <span className="spacer" />
+            {dirty && (
+              <div className="tv-dirty-banner">
+                <span>{tr('tv.unsavedPreviewHint')}</span>
+                <button type="button" className="btn small primary" disabled={saving} onClick={handleSave}>
+                  {tr('tv.saveApplyBtn')}
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="tv-layout-grid">
+            {TV_SCENE_TYPES.map((typeKey) => {
+              const isAct = activePreviewScene.type === typeKey;
+              return (
+                <button
+                  key={typeKey}
+                  type="button"
+                  className={`tv-layout-tile ${isAct ? 'active' : ''}`}
+                  onClick={() => applyLayoutToActiveScreen(typeKey)}
+                >
+                  <LayoutMiniWireframe type={typeKey} />
+                  <span>{tr(STUDIO_SCENE_TYPE_KEY[typeKey])}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="tv-studio-stage">
+          <div className="tv-canvas-col" ref={previewCardRef}>
+      <section className="section">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
           <h2 style={{ margin: 0 }}>
             <Monitor size={17} /> {tr('tv.previewTitle')}
@@ -1969,17 +2330,20 @@ export function TvView({ settings, pcs = [], setPcs, runtimes = {}, onOpenSiteTa
           })}
         </div>
 
-        {/* Simulated dark TV kiosk viewport (explicitly uses dark kiosk palette) */}
-        {activePreviewScene.type !== 'map_promo' ? (
-          <TvSceneMiniPreview
-            scene={activePreviewScene}
-            slides={draft.slides}
-            activeSlide={activePreviewSlide ?? undefined}
-            siteContent={siteContent}
-            resolveMediaUrl={(ref) => resolvePreviewMediaUrl(ref, serverBaseUrl, settings.site.url)}
-            tr={tr}
-          />
-        ) : (
+        {/* Live 16:9 TV viewport with clickable zone hotspots */}
+        <div className="tv-canvas-box">
+          {serverRunning && livePreviewUrl ? (
+            <LiveTvPreviewFrame url={livePreviewUrl} title={tr('tv.previewTitle')} reloadKey={livePreviewReloadKey} />
+          ) : activePreviewScene.type !== 'map_promo' ? (
+            <TvSceneMiniPreview
+              scene={activePreviewScene}
+              slides={draft.slides}
+              activeSlide={activePreviewSlide ?? undefined}
+              siteContent={siteContent}
+              resolveMediaUrl={(ref) => resolvePreviewMediaUrl(ref, serverBaseUrl, settings.site.url)}
+              tr={tr}
+            />
+          ) : (
         <div
           style={{
             aspectRatio: '16 / 9',
@@ -2197,9 +2561,149 @@ export function TvView({ settings, pcs = [], setPcs, runtimes = {}, onOpenSiteTa
           </div>
         </div>
         )}
+
+          <div className="tv-zone-overlay">
+            {activePreviewScene.type === 'map_promo' ? (
+              <>
+                <button
+                  type="button"
+                  className={`tv-zone-btn zone-map ${inspector === 'schedule' ? 'active' : ''}`}
+                  onClick={() => setInspector('schedule')}
+                >
+                  <span className="tv-zone-pill">{tr('tv.zoneMap')}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`tv-zone-btn zone-slides ${inspector === 'slides' ? 'active' : ''}`}
+                  onClick={() => setInspector('slides')}
+                >
+                  <span className="tv-zone-pill">
+                    {tr('tv.zoneSlides', { count: enabledSlides.length })} · {tr('tv.zoneClickHint')}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className={`tv-zone-btn zone-qr ${inspector === 'qr' ? 'active' : ''}`}
+                  onClick={() => setInspector('qr')}
+                >
+                  <span className="tv-zone-pill">
+                    {tr('tv.zoneQr', { count: enabledCards.length })} · {tr('tv.zoneClickHint')}
+                  </span>
+                </button>
+              </>
+            ) : activePreviewScene.type === 'promo_full' || activePreviewScene.type === 'night' ? (
+              <button
+                type="button"
+                className={`tv-zone-btn zone-full ${inspector === 'slides' ? 'active' : ''}`}
+                onClick={() => setInspector('slides')}
+              >
+                <span className="tv-zone-pill">
+                  {tr('tv.zoneSlides', { count: enabledSlides.length })} · {tr('tv.zoneClickHint')}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`tv-zone-btn zone-full ${inspector === 'visuals' ? 'active' : ''}`}
+                onClick={() => setInspector('visuals')}
+              >
+                <span className="tv-zone-pill">
+                  {tr(STUDIO_SCENE_TYPE_KEY[activePreviewScene.type])} · {tr('tv.zoneClickHint')}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              className={`tv-zone-btn zone-ticker ${inspector === 'visuals' ? 'active' : ''}`}
+              onClick={() => setInspector('visuals')}
+            >
+              <span className="tv-zone-pill">{tr('tv.zoneTicker')}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="tv-canvas-dock">
+          <Segmented<InspectorTab>
+            value={inspector}
+            onChange={setInspector}
+            options={[
+              {
+                value: 'slides',
+                label: (
+                  <span className="seg-icon">
+                    <ImagePlus size={13} /> {tr('tv.zoneSlides', { count: enabledSlides.length })}
+                  </span>
+                ),
+              },
+              {
+                value: 'qr',
+                label: (
+                  <span className="seg-icon">
+                    <QrCode size={13} /> {tr('tv.zoneQr', { count: enabledCards.length })}
+                  </span>
+                ),
+              },
+              {
+                value: 'visuals',
+                label: (
+                  <span className="seg-icon">
+                    <Sparkles size={13} /> {tr('tv.zoneTicker')}
+                  </span>
+                ),
+              },
+              {
+                value: 'schedule',
+                label: (
+                  <span className="seg-icon">
+                    <Calendar size={13} /> {tr('tv.zoneSchedule')}
+                  </span>
+                ),
+              },
+            ]}
+          />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              className="btn small"
+              disabled={!activeScreenCanControl || screenCmdBusy === `${previewScreenId}:identify`}
+              onClick={() => handleScreenCommand(previewScreenId, 'identify')}
+            >
+              <Crosshair size={13} /> {tr('tv.screenIdentify')}
+            </button>
+            <button
+              type="button"
+              className="btn small"
+              disabled={!activeScreenCanControl || screenCmdBusy === `${previewScreenId}:reload`}
+              onClick={() => handleScreenCommand(previewScreenId, 'reload')}
+            >
+              <RefreshCw size={13} className={screenCmdBusy === `${previewScreenId}:reload` ? 'spin' : undefined} /> {tr('tv.screenReload')}
+            </button>
+          </div>
+        </div>
       </section>
+          </div>
+
+          <div className="tv-inspector">
+            {inspector === 'slides' && !slideLayoutSupportsSlides && (
+              <div className="notice warn" style={{ marginBottom: 12, alignItems: 'center', justifyContent: 'space-between' }}>
+                <span>{tr('tv.slidesHiddenByLayout')}</span>
+                <button type="button" className="btn small primary" onClick={() => applyLayoutToActiveScreen('map_promo')}>
+                  {tr('tv.switchToMapPromoBtn')}
+                </button>
+              </div>
+            )}
+
+            {inspector === 'qr' && !layoutSupportsQr && (
+              <div className="notice warn" style={{ marginBottom: 12, alignItems: 'center', justifyContent: 'space-between' }}>
+                <span>{tr('tv.qrHiddenByLayout')}</span>
+                <button type="button" className="btn small primary" onClick={() => applyLayoutToActiveScreen('map_promo')}>
+                  {tr('tv.switchToMapPromoBtn')}
+                </button>
+              </div>
+            )}
 
       {/* Promo Banners Editor (16:9) */}
+      {inspector === 'slides' && (
       <section className="section">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
           <h2 style={{ margin: 0 }}>
@@ -2739,8 +3243,10 @@ export function TvView({ settings, pcs = [], setPcs, runtimes = {}, onOpenSiteTa
           </div>
         )}
       </section>
+      )}
 
       {/* QR Cards Editor (3:4) */}
+      {inspector === 'qr' && (
       <section className="section">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4, flexWrap: 'wrap' }}>
           <h2 style={{ margin: 0 }}>
@@ -3153,6 +3659,119 @@ export function TvView({ settings, pcs = [], setPcs, runtimes = {}, onOpenSiteTa
           </div>
         )}
       </section>
+      )}
+
+            {inspector === 'visuals' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <TvScenesEditor
+                  focusSceneId={activePreviewScene.id}
+                  scenes={draftScenes}
+                  availableTags={Array.from(new Set(draft.slides.flatMap((s) => s.tags ?? [])))}
+                  tr={tr}
+                  mutateDraft={mutateDraft}
+                  onSelectPreview={(sceneId) => {
+                    setPreviewSceneId(sceneId);
+                    setPreviewManualScene(true);
+                  }}
+                  nextSceneId={(existing) => nextUniqueId('scene', existing).slice(0, 32)}
+                />
+                <TvVisualsPanel draft={draft} tr={tr} mutateDraft={mutateDraft} />
+              </div>
+            )}
+
+            {inspector === 'schedule' && (
+              <section className="section">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                  <h2 style={{ margin: 0 }}>
+                    <Monitor size={17} /> {activeScreenLabel}
+                  </h2>
+                  <code className="mono dim" style={{ fontSize: 11.5 }}>
+                    {previewScreenId}
+                  </code>
+                  <span className="spacer" />
+                  {activeScreenStatus?.source === 'config' && !activeScreenStatus.online && previewScreenId !== DEFAULT_TV_SCREEN_ID && (
+                    <button
+                      type="button"
+                      className="btn small danger"
+                      onClick={() => {
+                        handleRemoveConfigScreen(previewScreenId);
+                        setPreviewScreenId(DEFAULT_TV_SCREEN_ID);
+                      }}
+                    >
+                      <Trash2 size={13} /> {tr('tv.deleteSlide')}
+                    </button>
+                  )}
+                </div>
+
+                <div className="form-grid" style={{ marginBottom: 12 }}>
+                  <div className="field">
+                    <label>{tr('tv.screenNamePlaceholder')}</label>
+                    <input
+                      className="input"
+                      maxLength={60}
+                      value={activeScreenStatus?.name ?? ''}
+                      placeholder={tr('tv.screenNamePlaceholder')}
+                      onChange={(e) => handleScreenNameChange(previewScreenId, e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>{tr('tv.sceneTypeLabel')}</label>
+                    <select
+                      className="input"
+                      value={draftScenes.some((s) => s.id === activeScreenStatus?.sceneId) ? activeScreenStatus.sceneId : draftScenes[0].id}
+                      onChange={(e) => {
+                        handleScreenSceneChange(previewScreenId, e.target.value);
+                        setPreviewManualScene(false);
+                      }}
+                    >
+                      {draftScenes.map((sc) => (
+                        <option key={sc.id} value={sc.id}>
+                          {sc.name || sc.id}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <TvScheduleEditor
+                  screenId={previewScreenId}
+                  screenTheme={activeCfgScreen?.seasonalTheme}
+                  schedule={activeCfgScreen?.schedule ?? []}
+                  scenes={draftScenes}
+                  tr={tr}
+                  onChangeTheme={(nextTheme) =>
+                    mutateDraft((d) => {
+                      const list = Array.isArray(d.screens) ? d.screens : [];
+                      let target = list.find((s) => s.id === previewScreenId);
+                      if (!target && list.length < TV_LIMITS.maxScreens) {
+                        target = { id: previewScreenId, name: activeScreenStatus?.name ?? '', sceneId: activeScreenStatus?.sceneId || draftScenes[0].id };
+                        list.push(target);
+                      }
+                      if (target) target.seasonalTheme = nextTheme;
+                      d.screens = list;
+                    })
+                  }
+                  onChangeSchedule={(nextSchedule) =>
+                    mutateDraft((d) => {
+                      const list = Array.isArray(d.screens) ? d.screens : [];
+                      let target = list.find((s) => s.id === previewScreenId);
+                      if (!target && list.length < TV_LIMITS.maxScreens) {
+                        target = { id: previewScreenId, name: activeScreenStatus?.name ?? '', sceneId: activeScreenStatus?.sceneId || draftScenes[0].id };
+                        list.push(target);
+                      }
+                      if (target) {
+                        target.schedule = nextSchedule.length > 0 ? nextSchedule : undefined;
+                      }
+                      d.screens = list;
+                    })
+                  }
+                />
+              </section>
+            )}
+          </div>
+        </div>
+      </div>
+      )}
 
       <SaveBar dirty={dirty} saving={saving} onSave={handleSave} onReset={handleReset} />
 

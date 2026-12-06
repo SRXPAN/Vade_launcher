@@ -1,7 +1,6 @@
 /**
  * Access-control helpers and RoleController (Operator / Owner PIN session state machine).
  */
-import { EventEmitter as NodeEventEmitter } from 'node:events';
 import type { AdminRole } from '@vade/protocol';
 import type { PcAction, RoleState } from './api';
 
@@ -32,12 +31,6 @@ const DEFAULT_SESSION_MIN = 20;
 const MIN_SESSION_MIN = 1;
 const MAX_SESSION_MIN = 240;
 const MAX_OPERATOR_NAME_LEN = 60;
-
-// Browser-safe fallback so importing pure helpers in the renderer never crashes if node:events is externalised.
-const EventEmitterBase: typeof NodeEventEmitter =
-  typeof NodeEventEmitter === 'function'
-    ? NodeEventEmitter
-    : (class {} as unknown as typeof NodeEventEmitter);
 
 function clampSessionMin(minutes: number): number {
   const n = Number(minutes);
@@ -83,18 +76,38 @@ export interface RoleControllerDeps {
  * Tracks active Operator/Owner mode, PIN unlock TTL, and active operator name in the main process.
  * Always starts in 'operator' mode whenever PIN protection is enabled.
  */
-export class RoleController extends EventEmitterBase<{ changed: [RoleState] }> {
+export class RoleController {
   private readonly deps: RoleControllerDeps;
   private readonly now: () => number;
+  private readonly listeners = new Set<(state: RoleState) => void>();
   private unlockedUntil: number | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private operatorName: string;
 
   constructor(deps: RoleControllerDeps) {
-    super();
     this.deps = deps;
     this.now = deps.now ?? (() => Date.now());
     this.operatorName = normalizeOperatorName(deps.initialOperatorName ?? '');
+  }
+
+  on(_event: 'changed', listener: (state: RoleState) => void): this {
+    this.listeners.add(listener);
+    return this;
+  }
+
+  off(_event: 'changed', listener: (state: RoleState) => void): this {
+    this.listeners.delete(listener);
+    return this;
+  }
+
+  removeListener(event: 'changed', listener: (state: RoleState) => void): this {
+    return this.off(event, listener);
+  }
+
+  private emit(_event: 'changed', state: RoleState): void {
+    for (const listener of [...this.listeners]) {
+      listener(state);
+    }
   }
 
   /** Computes the current RoleState, checking any active unlock TTL against now(). */

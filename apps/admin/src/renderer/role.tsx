@@ -210,28 +210,13 @@ export function RoleControls() {
           <span>{state.operatorName || tr('role.setOperator')}</span>
         </button>
         {popOpen && (
-          <div
-            className="op-popover"
-            role="dialog"
-            style={{
-              position: 'absolute',
-              right: 0,
-              top: 'calc(100% + 6px)',
-              minWidth: 230,
-              background: 'var(--panel-2)',
-              border: '1px solid var(--border-2)',
-              borderRadius: 'var(--radius)',
-              boxShadow: 'var(--shadow)',
-              padding: 10,
-              zIndex: 40,
-            }}
-          >
+          <div className="op-popover" role="dialog">
             <form
+              className="op-popover-form"
               onSubmit={(e) => {
                 e.preventDefault();
                 void saveName(draftName);
               }}
-              style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
             >
               <div className="field">
                 <label>{tr('role.operatorNameLabel')}</label>
@@ -245,7 +230,7 @@ export function RoleControls() {
                   onChange={(e) => setDraftName(e.target.value)}
                 />
               </div>
-              <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+              <div className="op-popover-actions">
                 {(state.operatorName || draftName.trim()) && (
                   <button
                     type="button"
@@ -282,11 +267,6 @@ export function RoleControls() {
             className="btn small role-pill role-owner"
             onClick={() => void lock()}
             title={tr('role.lockHint')}
-            style={{
-              borderColor: 'var(--warn)',
-              background: 'var(--warn-soft)',
-              color: 'var(--warn)',
-            }}
           >
             <Unlock size={13} />
             <span>{tr('role.owner')}</span>

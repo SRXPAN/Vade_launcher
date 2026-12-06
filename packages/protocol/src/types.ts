@@ -278,6 +278,18 @@ export interface SitePayload {
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type AppLanguage = 'uk' | 'pl' | 'en';
 
+export interface UiPalette {
+  preset?: string;
+  sidebarBg?: string;
+  appBg?: string;
+  surfaceBg?: string;
+  elevatedBg?: string;
+  borderColor?: string;
+  accent?: string;
+  textPrimary?: string;
+  textSecondary?: string;
+}
+
 export type AdminRole = 'operator' | 'owner';
 
 export type AuditAction =
@@ -383,6 +395,12 @@ export interface UiSettings {
   closeToTray: boolean;
   /** Colour theme for the entire admin app (including the club map) */
   theme: ThemeMode;
+  /** Optional custom Discord-style colour palette overrides */
+  palette?: UiPalette;
+  /** Optional custom display labels for sidebar navigation tabs */
+  navLabels?: Record<string, string>;
+  /** Optional club-edited admin instructions per section key */
+  sectionGuides?: Record<string, string>;
   /** Interface language */
   language: AppLanguage;
   /** Number of days to retain job history records in history.json (default 14) */

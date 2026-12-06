@@ -1,4 +1,4 @@
-import { Download, Gamepad2, LoaderCircle, Plus, RefreshCw, Search, Star, Trash2 } from 'lucide-react';
+import { Check, Download, Grid3x3, List, LoaderCircle, Plus, RefreshCw, Search, Star, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AppSettings, InstalledSteamGame, PcRecord, PcRuntime } from '@vade/protocol';
 import type { PcGamesResult } from '../shared/api';
@@ -15,6 +15,7 @@ interface Props {
 }
 
 type MatrixFilter = 'all' | 'club' | 'alien' | 'missing';
+type ViewMode = 'list' | 'matrix';
 
 interface GameRow {
   appId: number;
@@ -22,12 +23,14 @@ interface GameRow {
   isClub: boolean;
   installedOn: Map<number, InstalledSteamGame>;
   avgBytes: number;
+  totalBytes: number;
   missingCount: number;
 }
 
 export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
   const { t } = useI18n();
   const toast = useToast();
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [zone, setZone] = useState('all');
   const [filter, setFilter] = useState<MatrixFilter>('all');
   const [query, setQuery] = useState('');
@@ -48,6 +51,11 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
     () => visiblePcs.filter((p) => runtimes[p.id]?.link === 'online'),
     [visiblePcs, runtimes],
   );
+  const polledOnlinePcs = useMemo(
+    () => visiblePcs.filter((p) => runtimes[p.id]?.link === 'online' && byPc[p.id]?.ok),
+    [visiblePcs, runtimes, byPc],
+  );
+  const polledCount = polledOnlinePcs.length;
 
   const refresh = useCallback(async () => {
     const ids = pcs.filter((p) => runtimes[p.id]?.link === 'online').map((p) => p.id);
@@ -93,17 +101,23 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
         entry.installedOn.set(p.id, g);
       }
     }
-    const polledOnlineCount = visiblePcs.filter((p) => byPc[p.id]?.ok).length;
     const out: GameRow[] = [];
     for (const [appId, data] of map) {
       const sizes = [...data.installedOn.values()].map((g) => g.sizeOnDiskBytes).filter((n) => n > 0);
-      const avgBytes = sizes.length ? Math.round(sizes.reduce((a, b) => a + b, 0) / sizes.length) : 0;
+      const totalBytes = sizes.reduce((a, b) => a + b, 0);
+      const avgBytes = sizes.length ? Math.round(totalBytes / sizes.length) : 0;
       const isClub = clubSet.has(appId);
-      const missingCount = isClub ? Math.max(0, polledOnlineCount - data.installedOn.size) : 0;
-      out.push({ appId, name: data.name, isClub, installedOn: data.installedOn, avgBytes, missingCount });
+      const missingCount = isClub ? Math.max(0, polledCount - data.installedOn.size) : 0;
+      out.push({ appId, name: data.name, isClub, installedOn: data.installedOn, avgBytes, totalBytes, missingCount });
     }
-    return out.sort((a, b) => Number(a.isClub) - Number(b.isClub) || a.name.localeCompare(b.name));
-  }, [settings.clubAppIds, visiblePcs, byPc, clubSet]);
+    return out.sort((a, b) => {
+      if (a.isClub !== b.isClub) return a.isClub ? -1 : 1;
+      if (a.isClub) {
+        return b.missingCount - a.missingCount || a.name.localeCompare(b.name);
+      }
+      return b.installedOn.size - a.installedOn.size || b.totalBytes - a.totalBytes || a.name.localeCompare(b.name);
+    });
+  }, [settings.clubAppIds, visiblePcs, byPc, clubSet, polledCount]);
 
   const counts = useMemo(
     () => ({
@@ -126,7 +140,22 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
     });
   }, [rows, filter, query]);
 
-  const polledCount = visiblePcs.filter((p) => byPc[p.id]?.ok).length;
+  const listSections = useMemo(() => {
+    if (filter !== 'all') {
+      return [{ key: filter, title: null as string | null, totalBytes: 0, rows: filteredRows }];
+    }
+    const clubRows = filteredRows.filter((r) => r.isClub);
+    const alienRows = filteredRows.filter((r) => !r.isClub);
+    const sections: Array<{ key: string; title: string | null; totalBytes: number; rows: GameRow[] }> = [];
+    if (clubRows.length > 0) {
+      sections.push({ key: 'club', title: t('games.groupClub'), totalBytes: 0, rows: clubRows });
+    }
+    if (alienRows.length > 0) {
+      const alienBytes = alienRows.reduce((sum, r) => sum + r.totalBytes, 0);
+      sections.push({ key: 'alien', title: t('games.groupAlien'), totalBytes: alienBytes, rows: alienRows });
+    }
+    return sections;
+  }, [filter, filteredRows, t]);
 
   const toggleClubApp = async (appId: number) => {
     const next = structuredClone(settings);
@@ -213,18 +242,165 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
     setInstallModal({ appId: row.appId, name: row.name, selectedPcs: targets });
   };
 
-  return (
-    <div className="page" style={{ maxWidth: 1420 }}>
-      <div className="page-title">
-        <h1>
-          <Gamepad2 size={20} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-          {t('games.title')}
-        </h1>
-        <span className="dim">{t('games.subtitle')}</span>
-      </div>
+  const renderListRow = (row: GameRow) => {
+    const rowBusy = busyKey?.endsWith(`:${row.appId}`);
+    const pct = polledCount > 0 ? Math.min(100, Math.round((row.installedOn.size / polledCount) * 100)) : 0;
+    const installedEntries = [...row.installedOn.entries()].sort((a, b) => a[0] - b[0]);
+    const missingPcs = row.isClub ? polledOnlinePcs.filter((p) => !row.installedOn.has(p.id)) : [];
 
-      <section className="section">
-        <div className="toolbar-row" style={{ marginBottom: 12 }}>
+    return (
+      <div key={row.appId} className={`games-list-row ${row.isClub ? 'is-club' : 'is-alien'}`}>
+        <div className="games-row-main">
+          <button
+            type="button"
+            className={`icon-btn matrix-star ${row.isClub ? 'on' : ''}`}
+            title={row.isClub ? t('games.unmarkClub') : t('games.markClub')}
+            onClick={() => void toggleClubApp(row.appId)}
+          >
+            <Star size={13} fill={row.isClub ? 'currentColor' : 'none'} />
+          </button>
+          <div style={{ minWidth: 0 }}>
+            <div className="games-row-title">
+              <span className="games-row-name" title={row.name}>
+                {row.name}
+              </span>
+              <span className={`games-pill ${row.isClub ? 'club' : 'alien'}`}>
+                {row.isClub ? t('games.badgeClub') : t('games.badgeAlien')}
+              </span>
+            </div>
+            <div className="matrix-game-meta mono">AppID {row.appId}</div>
+          </div>
+        </div>
+
+        <div className="games-cov">
+          <div className="games-cov-top mono">
+            <span>
+              {row.installedOn.size}/{polledCount}
+            </span>
+            <span className="dim">{row.avgBytes > 0 ? fmtBytes(row.avgBytes) : '—'}</span>
+          </div>
+          <div className="games-bar">
+            <div
+              className={`games-bar-fill ${row.isClub && row.missingCount === 0 ? 'ok' : 'warn'}`}
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+          {row.installedOn.size > 1 && row.totalBytes > 0 && (
+            <div className="matrix-game-meta mono">Σ {fmtBytes(row.totalBytes)}</div>
+          )}
+        </div>
+
+        <div className="games-pcs-col">
+          {!row.isClub ? (
+            installedEntries.length > 0 ? (
+              installedEntries.map(([pcId, inst]) => (
+                <button
+                  key={pcId}
+                  type="button"
+                  className="pc-chip alien"
+                  disabled={!!busyKey}
+                  title={`${inst.name} (${fmtBytes(inst.sizeOnDiskBytes)}) — ${inst.libraryPath}`}
+                  onClick={() => setConfirmUninstall({ pcId, game: inst })}
+                >
+                  <span>№{pcId}</span>
+                  {inst.sizeOnDiskBytes > 0 && <span className="pc-chip-size">{fmtBytes(inst.sizeOnDiskBytes)}</span>}
+                  <X size={11} className="pc-chip-x" />
+                </button>
+              ))
+            ) : (
+              <span className="dim">—</span>
+            )
+          ) : polledCount === 0 ? (
+            <span className="dim">—</span>
+          ) : row.missingCount === 0 ? (
+            <span className="pc-chip ok">
+              <Check size={12} /> {t('games.allPcsInstalled', { count: row.installedOn.size })}
+            </span>
+          ) : (
+            <>
+              <span className="games-chip-label">{t('games.missingOnLabel')}</span>
+              {missingPcs.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className="pc-chip missing"
+                  disabled={!!busyKey}
+                  title={t('games.installMissingBtn')}
+                  onClick={() => openInstallModal(row, p.id)}
+                >
+                  №{p.id}
+                </button>
+              ))}
+              {row.installedOn.size > 0 && (
+                <span className="pc-chip ok subtle">
+                  <Check size={11} /> {row.installedOn.size}/{polledCount}
+                </span>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className="games-actions-col">
+          {!row.isClub && row.installedOn.size > 0 && (
+            <button
+              type="button"
+              className="btn small danger"
+              disabled={!!busyKey}
+              title={t('games.uninstallBtn')}
+              onClick={() => setBulkAlienRow(row)}
+            >
+              {rowBusy ? <LoaderCircle size={13} className="spin" /> : <Trash2 size={13} />}
+              {t('games.uninstallCountBtn', { count: row.installedOn.size })}
+            </button>
+          )}
+          {row.isClub && row.missingCount > 0 && (
+            <button
+              type="button"
+              className="btn small"
+              disabled={!!busyKey}
+              title={t('games.installMissingBtn')}
+              onClick={() => openInstallModal(row)}
+            >
+              {rowBusy ? <LoaderCircle size={13} className="spin" /> : <Download size={13} />}
+              {t('games.installCountBtn', { count: row.missingCount })}
+            </button>
+          )}
+          {row.isClub && row.missingCount === 0 && polledCount > 0 && (
+            <span className="games-ok-mark" title={t('games.allPcsInstalled', { count: row.installedOn.size })}>
+              <Check size={14} /> OK
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="games-view">
+      <div className="toolbar">
+        <div className="toolbar-row">
+          <Segmented<ViewMode>
+            value={viewMode}
+            onChange={setViewMode}
+            options={[
+              {
+                value: 'list',
+                label: (
+                  <span className="seg-icon">
+                    <List size={14} /> {t('games.viewList')}
+                  </span>
+                ),
+              },
+              {
+                value: 'matrix',
+                label: (
+                  <span className="seg-icon">
+                    <Grid3x3 size={14} /> {t('games.viewMatrix')}
+                  </span>
+                ),
+              },
+            ]}
+          />
           <Segmented
             value={zone}
             onChange={setZone}
@@ -251,30 +427,55 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
           <div style={{ display: 'flex', gap: 6 }}>
             <input
               className="input mono"
-              style={{ width: 175 }}
+              style={{ width: 162 }}
               value={newClubId}
               placeholder={t('games.addClubPlaceholder')}
               onChange={(e) => setNewClubId(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && void addClubAppById()}
             />
-            <button className="btn small" onClick={() => void addClubAppById()}>
+            <button type="button" className="btn small" onClick={() => void addClubAppById()}>
               <Plus size={14} /> {t('games.addClubBtn')}
             </button>
           </div>
-          <button className="btn primary small" disabled={loading || onlinePcs.length === 0} onClick={() => void refresh()}>
+          <button type="button" className="btn primary small" disabled={loading || onlinePcs.length === 0} onClick={() => void refresh()}>
             {loading ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />}
             {t('common.refresh')}
           </button>
         </div>
+      </div>
 
+      <div className="games-body">
         {onlinePcs.length === 0 ? (
-          <div className="empty" style={{ padding: '24px 12px' }}>
+          <div className="empty" style={{ padding: '32px 12px' }}>
             {t('games.noOnlinePcs')}
           </div>
         ) : filteredRows.length === 0 ? (
-          <div className="empty" style={{ padding: '24px 12px' }}>
+          <div className="empty" style={{ padding: '32px 12px' }}>
             {t('games.empty')}
           </div>
+        ) : viewMode === 'list' ? (
+          listSections.map((sec) => (
+            <div key={sec.key} className="games-group">
+              {sec.title && (
+                <div className="games-group-head">
+                  <span>{sec.title}</span>
+                  <span className="games-group-count mono">{sec.rows.length}</span>
+                  {sec.totalBytes > 0 && <span className="games-group-bytes mono">Σ {fmtBytes(sec.totalBytes)}</span>}
+                </div>
+              )}
+              <div className="games-list">
+                <div className="games-list-head">
+                  <span>{t('games.colGame')}</span>
+                  <span>
+                    {t('games.colCoverage')} · {t('games.colSize')}
+                  </span>
+                  <span>{t('games.colPcs')}</span>
+                  <span style={{ textAlign: 'right' }}>{t('games.colActions')}</span>
+                </div>
+                {sec.rows.map(renderListRow)}
+              </div>
+            </div>
+          ))
         ) : (
           <div className="matrix-wrap">
             <table className="matrix-table">
@@ -326,6 +527,7 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
                         <div style={{ display: 'flex', gap: 4 }}>
                           {!row.isClub && row.installedOn.size > 0 && (
                             <button
+                              type="button"
                               className="btn small danger"
                               disabled={!!busyKey}
                               title={t('games.uninstallBtn')}
@@ -336,6 +538,7 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
                           )}
                           {row.isClub && row.missingCount > 0 && (
                             <button
+                              type="button"
                               className="btn small"
                               disabled={!!busyKey}
                               title={t('games.installMissingBtn')}
@@ -397,7 +600,7 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
             </table>
           </div>
         )}
-      </section>
+      </div>
 
       {confirmUninstall && (
         <ConfirmDialog

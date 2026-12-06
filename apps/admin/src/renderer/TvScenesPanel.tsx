@@ -34,6 +34,7 @@ interface ScenesEditorProps {
   mutateDraft: (fn: (next: TvDisplayConfig) => void) => void;
   onSelectPreview: (sceneId: string) => void;
   nextSceneId: (existing: string[]) => string;
+  focusSceneId?: string;
 }
 
 export function TvScenesEditor({
@@ -43,9 +44,16 @@ export function TvScenesEditor({
   mutateDraft,
   onSelectPreview,
   nextSceneId,
+  focusSceneId,
 }: ScenesEditorProps) {
   const canAdd = scenes.length < TV_LIMITS.maxScenes;
   const tagChoices = Array.from(new Set(['night', ...availableTags.map((t) => t.trim().toLowerCase()).filter(Boolean)]));
+  const renderedScenes = focusSceneId
+    ? (() => {
+        const match = scenes.find((s) => s.id === focusSceneId);
+        return match ? [match] : scenes.slice(0, 1);
+      })()
+    : scenes;
 
   const updateScene = (id: string, fn: (scene: TvScene) => void) => {
     mutateDraft((d) => {
@@ -84,22 +92,26 @@ export function TvScenesEditor({
 
   return (
     <section className="section">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 4 }}>
-        <h2 style={{ margin: 0 }}>
-          <Layers size={17} /> {tr('tv.scenesTitle')}
-        </h2>
-        <span className="pill">
-          {scenes.length} / {TV_LIMITS.maxScenes}
-        </span>
-        <span className="spacer" />
-        <button type="button" className="btn small primary" disabled={!canAdd} onClick={handleAddScene}>
-          <Plus size={14} /> {tr('tv.scenesAddBtn')}
-        </button>
-      </div>
-      <div className="hint">{tr('tv.scenesDesc')}</div>
+      {!focusSceneId && (
+        <>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 4 }}>
+            <h2 style={{ margin: 0 }}>
+              <Layers size={17} /> {tr('tv.scenesTitle')}
+            </h2>
+            <span className="pill">
+              {scenes.length} / {TV_LIMITS.maxScenes}
+            </span>
+            <span className="spacer" />
+            <button type="button" className="btn small primary" disabled={!canAdd} onClick={handleAddScene}>
+              <Plus size={14} /> {tr('tv.scenesAddBtn')}
+            </button>
+          </div>
+          <div className="hint">{tr('tv.scenesDesc')}</div>
+        </>
+      )}
 
       <div className="tv-scenes-list">
-        {scenes.map((sc) => {
+        {renderedScenes.map((sc) => {
           const opts = sc.options ?? {};
           const rawStreamUrl = opts.streamUrl ?? '';
           const badStreamUrl = Boolean(rawStreamUrl.trim() && !sanitizeTvStreamUrl(rawStreamUrl));
@@ -138,19 +150,23 @@ export function TvScenesEditor({
                     </option>
                   ))}
                 </select>
-                <button type="button" className="btn small" onClick={() => onSelectPreview(sc.id)}>
-                  <Eye size={13} /> {tr('tv.scenesPreviewBtn')}
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  style={{ color: 'var(--err)' }}
-                  disabled={scenes.length <= 1}
-                  title={tr('tv.sceneDeleteBtn')}
-                  onClick={() => handleDeleteScene(sc.id)}
-                >
-                  <Trash2 size={14} />
-                </button>
+                {!focusSceneId && (
+                  <>
+                    <button type="button" className="btn small" onClick={() => onSelectPreview(sc.id)}>
+                      <Eye size={13} /> {tr('tv.scenesPreviewBtn')}
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ color: 'var(--err)' }}
+                      disabled={scenes.length <= 1}
+                      title={tr('tv.sceneDeleteBtn')}
+                      onClick={() => handleDeleteScene(sc.id)}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </>
+                )}
               </div>
 
               {sc.type === 'stream' && (

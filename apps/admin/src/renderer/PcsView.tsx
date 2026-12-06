@@ -2,13 +2,13 @@ import {
   ChevronDown,
   CircleStop,
   ClipboardList,
-  Ellipsis,
   KeyRound,
   Layers,
   LayoutGrid,
   LoaderCircle,
   LogOut,
   Map as MapIcon,
+  Megaphone,
   Moon,
   PackageOpen,
   Play,
@@ -22,9 +22,20 @@ import {
   Sun,
   Terminal,
   User,
+  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { deriveDisplayStatus, ERR_OCCUPIED, isDisplayPc, resolveHealthThresholds, type AppSettings, type PcRecord, type PcRuntime, type RestartLauncherApp } from '@vade/protocol';
+import {
+  compareVersions,
+  deriveDisplayStatus,
+  ERR_OCCUPIED,
+  isDisplayPc,
+  resolveHealthThresholds,
+  type AppSettings,
+  type PcRecord,
+  type PcRuntime,
+  type RestartLauncherApp,
+} from '@vade/protocol';
 import { requiresOwnerForAction } from '../shared/access';
 import type { AgentUpdateStatus, PcAction, QueueRunStatus } from '../shared/api';
 import { api, errorText } from './api';
@@ -34,6 +45,8 @@ import { ACTIONS, nextFreeId, occupancyOf, occupancyText, QUEUE_STATE_LABEL, sch
 import { useI18n, type I18nKey } from './i18n';
 import { LogDrawer } from './LogDrawer';
 import { ClubMap, type SelectMode } from './map/ClubMap';
+import { Floating, PcMenu, type Anchor } from './map/MapPopups';
+import { mapTone } from './map/mapStatus';
 import { NotifyModal } from './NotifyModal';
 import { PcCard } from './PcCard';
 import { PcEditor } from './PcEditor';
@@ -45,7 +58,7 @@ import { ServiceNoteModal } from './ServiceNoteModal';
 import { ShiftMacroModal } from './ShiftMacroModal';
 import { ShiftNotesModal } from './ShiftNotesModal';
 import { SteamLoginDialog } from './SteamLoginDialog';
-import { CheckBox, ConfirmDialog, Menu, Modal, Segmented, useToast } from './ui';
+import { ConfirmDialog, Menu, Modal, Segmented, useToast } from './ui';
 
 interface Props {
   pcs: PcRecord[];
@@ -53,6 +66,8 @@ interface Props {
   runtimes: Record<number, PcRuntime>;
   settings: AppSettings;
   onSettingsSaved: (s: AppSettings) => void;
+  hasActiveAnnouncement: boolean;
+  onOpenAnnounce: () => void;
 }
 
 /** Actions that close Steam / games / browsers: they need the "player on the PC" warning. */
@@ -84,7 +99,7 @@ function loadViewMode(): ViewMode {
   }
 }
 
-export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Props) {
+export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasActiveAnnouncement, onOpenAnnounce }: Props) {
   const { t } = useI18n();
   const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const toast = useToast();
@@ -113,6 +128,8 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
   const [updateFor, setUpdateFor] = useState<number[] | null>(null);
   const [queueFor, setQueueFor] = useState<number[] | null>(null);
   const [deployFor, setDeployFor] = useState<number[] | null>(null);
+  const [cardMenu, setCardMenu] = useState<{ pcId: number; anchor: Anchor } | null>(null);
+  const cardMenuRef = useRef<HTMLDivElement | null>(null);
   // Callbacks read runtimes through a ref so memoised cards are not re-rendered on every status tick.
   const rtRef = useRef(runtimes);
   rtRef.current = runtimes;
@@ -128,6 +145,27 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
       off2();
     };
   }, []);
+
+  useEffect(() => {
+    if (view !== 'cards') setCardMenu(null);
+  }, [view]);
+
+  useEffect(() => {
+    if (!cardMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (cardMenuRef.current?.contains(e.target as Node)) return;
+      setCardMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCardMenu(null);
+    };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [cardMenu]);
 
   /** Per-PC line "Черга: …" / "Оновлення агента: …" while something runs. */
   const runStates = useMemo(() => {
@@ -250,6 +288,14 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
   const occupiedAmong = (ids: number[]) => ids.filter((id) => occupancyOf(runtimes[id]) === 'occupied');
 
   const openEditor = useCallback((pc: PcRecord) => requireOwner(t('pcs.editPc'), () => setEditor({ pc, originalId: pc.id })), [requireOwner, t]);
+  const openLogs = useCallback((id: number) => {
+    setCardMenu(null);
+    setLogPc(id);
+  }, []);
+  const openCardMenu = useCallback((pc: PcRecord, anchor: Anchor) => {
+    setCardMenu((prev) => (prev?.pcId === pc.id ? null : { pcId: pc.id, anchor }));
+  }, []);
+  const cardMenuPc = cardMenu ? gamingPcs.find((p) => p.id === cardMenu.pcId) : undefined;
   const logPcRecord = logPc != null ? gamingPcs.find((p) => p.id === logPc) : undefined;
   const diagPcRecord = diagPc != null ? gamingPcs.find((p) => p.id === diagPc) : undefined;
   const shiftNotesCount = useMemo(() => gamingPcs.filter((p) => p.serviceNote?.outOfService || p.serviceNote?.text?.trim()).length, [gamingPcs]);
@@ -321,8 +367,9 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
   );
 
   return (
-    <div className={`pcs-view ${view}${logPcRecord ? ' has-drawer' : ''}`}>
-      <div className="pcs-main">
+    <div className={`pcs-view ${view}${logPcRecord ? ' has-drawer' : ''}${selIds.length ? ' has-bulk' : ''}`}>
+      <div className="pcs-stage">
+      <div className="pcs-main" onScroll={() => cardMenu && setCardMenu(null)}>
       <div className="toolbar">
         <div className="toolbar-row">
           <Segmented
@@ -356,63 +403,11 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
             <Search size={15} />
             <input className="input" placeholder={t('pcs.searchPlaceholder')} value={query} onChange={(e) => setQuery(e.target.value)} />
           </div>
-          <span className="spacer" />
           <Menu
             down
             trigger={(open) => (
-              <button type="button" className="btn small" onClick={open}>
-                {tr('shift.menuBtn')} <ChevronDown size={13} />
-              </button>
-            )}
-          >
-            {(close) => (
-              <>
-                <button
-                  onClick={() => {
-                    close();
-                    setShiftMacro('open');
-                  }}
-                >
-                  <Sun size={15} /> {tr('shift.openTitle')}
-                </button>
-                <button
-                  onClick={() => {
-                    close();
-                    setShiftMacro('close');
-                  }}
-                >
-                  <Moon size={15} /> {tr('shift.closeTitle')}
-                </button>
-              </>
-            )}
-          </Menu>
-          <button
-            type="button"
-            className={`btn small ${shiftNotesCount > 0 ? 'has-notes' : ''}`}
-            onClick={() => setShiftNotesOpen(true)}
-          >
-            <ClipboardList size={14} /> {tr('shift.notesBtn', { count: shiftNotesCount })}
-          </button>
-          <button className="btn small" onClick={() => setScanOpen(true)}>
-            <Radar size={15} /> {t('pcs.scanNetwork')}
-          </button>
-          <button
-            className="btn small primary"
-            onClick={() => requireOwner(t('pcs.addPc'), () => setEditor({ pc: { id: nextFreeId(pcs), ip: '', mac: '', zone: zone !== 'all' ? zone : 'Regular' }, originalId: null }))}
-          >
-            <Plus size={15} /> {t('pcs.addPc')}
-          </button>
-        </div>
-        <div className="toolbar-row selbar">
-          <button className="select-all" onClick={() => (allVisible ? setSelected(new Set()) : setSelected(new Set([...selected, ...visible.map((p) => p.id)])))}>
-            <CheckBox state={allVisible ? 'on' : someVisible ? 'partial' : 'off'} />
-            {selIds.length ? t('pcs.selectedCount', { count: selIds.length }) : t('pcs.selectAll')}
-          </button>
-          <Menu
-            down
-            trigger={(open) => (
-              <button className="btn small ghost" onClick={open}>
-                {t('pcs.selectMenu')} <ChevronDown size={14} />
+              <button className="btn small" onClick={open}>
+                {selIds.length ? t('pcs.selectedCount', { count: selIds.length }) : t('pcs.selectMenu')} <ChevronDown size={14} />
               </button>
             )}
           >
@@ -452,58 +447,61 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
               );
             }}
           </Menu>
-          <span className="divider-v" />
-          <div className="btn-group">
-            {bulk('wake', <Power size={14} />)}
-            {bulk('test', <Play size={14} />)}
-            {bulk('sleep', <Moon size={14} />)}
-            {bulk('hibernate', <Snowflake size={14} />)}
-            {bulk('shutdown', <PowerOff size={14} />)}
-            {bulk('restart', <RotateCcw size={14} />)}
-            {bulk('cancel', <CircleStop size={14} />)}
-            {bulk('clean-logins', <LogOut size={14} />)}
-            <button className="btn small" disabled={!selIds.length} onClick={() => setSteamFor(selIds)}>
-              <KeyRound size={14} /> {t('pcs.steamLogin')}
-            </button>
-            <Menu
-              down
-              trigger={(open) => (
-                <button className="btn small" disabled={!selIds.length} onClick={open}>
-                  <Ellipsis size={14} /> {t('pcs.more')}
+          <span className="spacer" />
+          <Menu
+            down
+            trigger={(open) => (
+              <button type="button" className="btn small" onClick={open}>
+                {tr('shift.menuBtn')} <ChevronDown size={13} />
+              </button>
+            )}
+          >
+            {(close) => (
+              <>
+                <button
+                  onClick={() => {
+                    close();
+                    setShiftMacro('open');
+                  }}
+                >
+                  <Sun size={15} /> {tr('shift.openTitle')}
                 </button>
-              )}
-            >
-              {(close) => (
-                <>
-                  <button
-                    onClick={() => {
-                      close();
-                      setQueueFor(selIds);
-                    }}
-                  >
-                    <Layers size={15} /> {t('pcs.queueAction')}
-                  </button>
-                  <button
-                    onClick={() => {
-                      close();
-                      setUpdateFor(selIds);
-                    }}
-                  >
-                    <PackageOpen size={15} /> {t('pcs.updateAgentAction')}
-                  </button>
-                  <hr />
-                  <button
-                    onClick={() => {
-                      close();
-                      requireOwner(t('pcs.deployAction'), () => setDeployFor(selIds));
-                    }}
-                  >
-                    <Terminal size={15} /> {t('pcs.deployAction')}
-                  </button>
-                </>
-              )}
-            </Menu>
-          </div>
+                <button
+                  onClick={() => {
+                    close();
+                    setShiftMacro('close');
+                  }}
+                >
+                  <Moon size={15} /> {tr('shift.closeTitle')}
+                </button>
+              </>
+            )}
+          </Menu>
+          <button
+            type="button"
+            className={`btn small ${shiftNotesCount > 0 ? 'has-notes' : ''}`}
+            onClick={() => setShiftNotesOpen(true)}
+          >
+            <ClipboardList size={14} /> {tr('shift.notesBtn', { count: shiftNotesCount })}
+          </button>
+          <button
+            type="button"
+            className={`btn small announce-top-btn ${hasActiveAnnouncement ? 'is-live' : ''}`}
+            onClick={onOpenAnnounce}
+            title={hasActiveAnnouncement ? t('announce.headerBtnActive') : t('announce.headerBtn')}
+          >
+            <Megaphone size={14} />
+            {hasActiveAnnouncement ? t('announce.headerBtnActive') : t('announce.headerBtn')}
+          </button>
+          <button className="btn small" onClick={() => setScanOpen(true)}>
+            <Radar size={15} /> {t('pcs.scanNetwork')}
+          </button>
+          <button
+            className="btn small primary"
+            onClick={() => requireOwner(t('pcs.addPc'), () => setEditor({ pc: { id: nextFreeId(pcs), ip: '', mac: '', zone: zone !== 'all' ? zone : 'Regular' }, originalId: null }))}
+          >
+            <Plus size={15} /> {t('pcs.addPc')}
+          </button>
         </div>
       </div>
 
@@ -538,7 +536,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
           latestAgentVersion={latestAgent}
           onSelect={selectOnMap}
           onAction={request}
-          onLogs={setLogPc}
+          onLogs={openLogs}
           onDiag={setDiagPc}
           onEdit={openEditor}
           onAddPc={addPcAt}
@@ -547,6 +545,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
           onBeforeEdit={(proceed) => requireOwner(tr('map.editLockHint'), proceed)}
           onToggleRepair={(pc) => void handleToggleRepair(pc)}
           onEditNote={setNoteFor}
+          onEditReservation={setReserveFor}
           onNotify={setNotifyPc}
           onRestoreHz={(pc) => void handleRestoreHz(pc)}
           onRestartLauncher={(pc, app) => void handleRestartLauncher(pc, app)}
@@ -570,23 +569,14 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
                   pc={pc}
                   rt={runtimes[pc.id]}
                   selected={selected.has(pc.id)}
+                  menuOpen={cardMenu?.pcId === pc.id}
                   runTime={scheduleLabel(settings, pc)}
                   alerts={settings.alerts}
                   latestAgentVersion={latestAgent}
                   runState={runStates[pc.id] ?? null}
                   onToggle={toggle}
-                  onAction={request}
-                  onLogs={setLogPc}
-                  onDiag={setDiagPc}
-                  onEdit={openEditor}
-                  onUpdateAgent={openUpdate}
-                  onToggleRepair={(p) => void handleToggleRepair(p)}
-                  onEditNote={setNoteFor}
-                  onEditReservation={setReserveFor}
-                  onNotify={setNotifyPc}
-                  onRestoreHz={(p) => void handleRestoreHz(p)}
-                  onRestartLauncher={(p, app) => void handleRestartLauncher(p, app)}
-                  targetHz={targetHzFor(pc)}
+                  onOpenMenu={openCardMenu}
+                  onLogs={openLogs}
                 />
               ))}
             </div>
@@ -594,6 +584,117 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved }: Pr
         ))
       )}
       {view === 'cards' && <div style={{ height: 24 }} />}
+      </div>
+
+      {view === 'cards' && cardMenu && cardMenuPc && (
+        <Floating
+          anchor={cardMenu.anchor}
+          bounds={{ w: typeof window !== 'undefined' ? window.innerWidth : 1280, h: typeof window !== 'undefined' ? window.innerHeight : 800 }}
+          className="map-menu card-pc-menu"
+          innerRef={cardMenuRef}
+        >
+          <PcMenu
+            id={cardMenuPc.id}
+            pc={cardMenuPc}
+            rt={runtimes[cardMenuPc.id]}
+            tone={mapTone(runtimes[cardMenuPc.id], true)}
+            selected={selected.has(cardMenuPc.id)}
+            outdated={Boolean(
+              runtimes[cardMenuPc.id]?.info?.version &&
+                latestAgent &&
+                compareVersions(runtimes[cardMenuPc.id]!.info!.version, latestAgent) < 0,
+            )}
+            unplacedCount={0}
+            onClose={() => setCardMenu(null)}
+            onAction={request}
+            onLogs={openLogs}
+            onDiag={setDiagPc}
+            onEdit={openEditor}
+            onSteam={setSteamFor}
+            onUpdateAgent={openUpdate}
+            onToggleSelect={toggle}
+            onAdd={() => undefined}
+            onBindSlot={() => undefined}
+            onToggleRepair={(p) => void handleToggleRepair(p)}
+            onEditNote={setNoteFor}
+            onEditReservation={setReserveFor}
+            onNotify={setNotifyPc}
+            onRestoreHz={(p) => void handleRestoreHz(p)}
+            onRestartLauncher={(p, app) => void handleRestartLauncher(p, app)}
+            targetHz={targetHzFor(cardMenuPc)}
+          />
+        </Floating>
+      )}
+
+      {selIds.length > 0 && (
+        <div className="bulk-dock" role="region" aria-label={t('pcs.selectedCount', { count: selIds.length })}>
+          <span className="bulk-dock-count">{t('pcs.selectedCount', { count: selIds.length })}</span>
+          <button
+            type="button"
+            className="btn small ghost"
+            onClick={() => (allVisible ? setSelected(new Set()) : setSelected(new Set([...selected, ...visible.map((p) => p.id)])))}
+          >
+            {allVisible ? t('pcs.clearSelection') : t('pcs.selectAll')}
+          </button>
+          <span className="divider-v" />
+          <div className="btn-group">
+            {bulk('wake', <Power size={14} />)}
+            {bulk('test', <Play size={14} />)}
+            {bulk('clean-logins', <LogOut size={14} />)}
+            {bulk('cancel', <CircleStop size={14} />)}
+          </div>
+          <span className="divider-v" />
+          <div className="btn-group">
+            {bulk('sleep', <Moon size={14} />)}
+            {bulk('hibernate', <Snowflake size={14} />)}
+            {bulk('restart', <RotateCcw size={14} />)}
+            {bulk('shutdown', <PowerOff size={14} />)}
+          </div>
+          <span className="divider-v" />
+          <div className="btn-group">
+            <button
+              type="button"
+              className="btn small"
+              disabled={busy != null}
+              onClick={() => setSteamFor(selIds)}
+            >
+              <KeyRound size={14} /> {t('pcs.steamLogin')}
+            </button>
+            <button
+              type="button"
+              className="btn small"
+              disabled={busy != null}
+              onClick={() => setQueueFor(selIds)}
+            >
+              <Layers size={14} /> {t('pcs.queueAction')}
+            </button>
+            <button
+              type="button"
+              className="btn small"
+              disabled={busy != null}
+              onClick={() => setUpdateFor(selIds)}
+            >
+              <PackageOpen size={14} /> {t('pcs.updateAgentAction')}
+            </button>
+            <button
+              type="button"
+              className="btn small"
+              disabled={busy != null}
+              onClick={() => requireOwner(t('pcs.deployAction'), () => setDeployFor(selIds))}
+            >
+              <Terminal size={14} /> {t('pcs.deployAction')}
+            </button>
+          </div>
+          <button
+            type="button"
+            className="icon-btn"
+            title={t('pcs.clearSelection')}
+            onClick={() => setSelected(new Set())}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
       </div>
 
       {logPcRecord && (

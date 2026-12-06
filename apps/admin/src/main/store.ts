@@ -25,6 +25,7 @@ import {
   type PcReservation,
   type PcServiceNote,
   type ThemeMode,
+  type UiPalette,
 } from '@vade/protocol';
 import { hashPin, newClubKey, verifyPin } from '@vade/protocol/auth';
 import type { PcServiceNoteInput } from '../shared/api';
@@ -112,6 +113,67 @@ function sanitizeZoneThresholds(rawMap: unknown): Record<string, Partial<HealthT
     if (Object.keys(entry).length) cleanZones[zoneName] = entry;
   }
   return Object.keys(cleanZones).length ? cleanZones : undefined;
+}
+
+const HEX6_RE = /^#[0-9a-fA-F]{6}$/;
+const PRESET_RE = /^[a-z0-9_-]{1,32}$/i;
+const PALETTE_COLOR_KEYS = [
+  'sidebarBg',
+  'appBg',
+  'surfaceBg',
+  'elevatedBg',
+  'borderColor',
+  'accent',
+  'textPrimary',
+  'textSecondary',
+] as const;
+
+export function sanitizeUiPalette(raw: unknown): UiPalette | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const out: UiPalette = {};
+  if (typeof r.preset === 'string') {
+    const cleanPreset = r.preset.trim();
+    if (PRESET_RE.test(cleanPreset)) out.preset = cleanPreset;
+  }
+  for (const k of PALETTE_COLOR_KEYS) {
+    const v = r[k];
+    if (typeof v === 'string') {
+      const clean = v.trim();
+      if (HEX6_RE.test(clean)) out[k] = clean.toLowerCase();
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export const NAV_TAB_IDS = ['pcs', 'games', 'schedule', 'history', 'tv', 'site', 'site-content', 'media', 'tournaments', 'rules', 'settings'] as const;
+const NAV_TAB_SET = new Set<string>(NAV_TAB_IDS);
+
+export function sanitizeNavLabels(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!NAV_TAB_SET.has(k) || typeof v !== 'string') continue;
+    const clean = v.trim().slice(0, 36);
+    if (clean) out[k] = clean;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export function sanitizeSectionGuides(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= 64) break;
+    if (!/^[a-z0-9._-]{1,48}$/i.test(k) || typeof v !== 'string') continue;
+    const clean = v.trim().slice(0, 4000);
+    if (clean) {
+      out[k] = clean;
+      count++;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /** Settings are normalised before saving so a bad value can never reach the agents. */
@@ -231,6 +293,15 @@ export function sanitizeSettings(input: AppSettings, current: AppSettings): AppS
   }
   s.clubAppIds = cleanIds(s.clubAppIds);
   s.ui.theme = s.ui.theme === 'light' || s.ui.theme === 'dark' || s.ui.theme === 'system' ? s.ui.theme : 'system';
+  const cleanPalette = sanitizeUiPalette(input.ui?.palette);
+  if (cleanPalette) s.ui.palette = cleanPalette;
+  else delete s.ui.palette;
+  const cleanNavLabels = sanitizeNavLabels(input.ui?.navLabels);
+  if (cleanNavLabels) s.ui.navLabels = cleanNavLabels;
+  else delete s.ui.navLabels;
+  const cleanSectionGuides = sanitizeSectionGuides(input.ui?.sectionGuides);
+  if (cleanSectionGuides) s.ui.sectionGuides = cleanSectionGuides;
+  else delete s.ui.sectionGuides;
   s.ui.language = s.ui.language === 'uk' || s.ui.language === 'pl' || s.ui.language === 'en' ? s.ui.language : 'uk';
   s.ui.historyRetentionDays = clamp(s.ui.historyRetentionDays, 1, 365, 14);
   return s;
@@ -295,6 +366,15 @@ export class AdminStore {
     this.settings.backup.dir = String(this.settings.backup.dir ?? '').trim().slice(0, 500);
     this.settings.backup.keepCount = clamp(this.settings.backup.keepCount, 1, 30, 7);
     this.settings.ui.theme = ['light', 'dark', 'system'].includes(this.settings.ui.theme) ? this.settings.ui.theme : 'system';
+    const loadedPalette = sanitizeUiPalette(loaded?.ui?.palette);
+    if (loadedPalette) this.settings.ui.palette = loadedPalette;
+    else delete this.settings.ui.palette;
+    const loadedNavLabels = sanitizeNavLabels(loaded?.ui?.navLabels);
+    if (loadedNavLabels) this.settings.ui.navLabels = loadedNavLabels;
+    else delete this.settings.ui.navLabels;
+    const loadedSectionGuides = sanitizeSectionGuides(loaded?.ui?.sectionGuides);
+    if (loadedSectionGuides) this.settings.ui.sectionGuides = loadedSectionGuides;
+    else delete this.settings.ui.sectionGuides;
     this.settings.ui.language = ['uk', 'pl', 'en'].includes(this.settings.ui.language) ? this.settings.ui.language : 'uk';
     if (!this.settings.security.clubKey) this.settings.security.clubKey = newClubKey();
     if (seedMissing && !loaded) writeJson(this.settingsFile, this.settings);
@@ -333,6 +413,36 @@ export class AdminStore {
   setThemeOnly(theme: ThemeMode): AppSettings {
     const clean: ThemeMode = theme === 'light' || theme === 'dark' || theme === 'system' ? theme : 'system';
     this.settings = { ...this.settings, ui: { ...this.settings.ui, theme: clean } };
+    writeJson(this.settingsFile, this.settings);
+    return this.settings;
+  }
+
+  setPaletteOnly(palette: UiPalette | null): AppSettings {
+    const clean = palette ? sanitizeUiPalette(palette) : undefined;
+    const nextUi = { ...this.settings.ui };
+    if (clean) nextUi.palette = clean;
+    else delete nextUi.palette;
+    this.settings = { ...this.settings, ui: nextUi };
+    writeJson(this.settingsFile, this.settings);
+    return this.settings;
+  }
+
+  setNavLabelsOnly(labels: Record<string, string> | null): AppSettings {
+    const clean = labels ? sanitizeNavLabels(labels) : undefined;
+    const nextUi = { ...this.settings.ui };
+    if (clean) nextUi.navLabels = clean;
+    else delete nextUi.navLabels;
+    this.settings = { ...this.settings, ui: nextUi };
+    writeJson(this.settingsFile, this.settings);
+    return this.settings;
+  }
+
+  setSectionGuidesOnly(guides: Record<string, string> | null): AppSettings {
+    const clean = guides ? sanitizeSectionGuides(guides) : undefined;
+    const nextUi = { ...this.settings.ui };
+    if (clean) nextUi.sectionGuides = clean;
+    else delete nextUi.sectionGuides;
+    this.settings = { ...this.settings, ui: nextUi };
     writeJson(this.settingsFile, this.settings);
     return this.settings;
   }

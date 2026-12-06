@@ -7,7 +7,6 @@ import {
   HardDrive,
   History,
   Images,
-  Megaphone,
   Monitor,
   Moon,
   Settings,
@@ -19,7 +18,7 @@ import {
   User,
   Zap,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   defaultRulesConfig,
   defaultTvConfig,
@@ -40,7 +39,7 @@ import { api, errorText } from './api';
 import { occupancyOf, STATUS_ORDER } from './format';
 import { GamesView } from './GamesView';
 import { HistoryView } from './HistoryView';
-import { I18nProvider, useI18n } from './i18n';
+import { I18nProvider, useI18n, type I18nKey } from './i18n';
 import { MediaView } from './MediaView';
 import { PcsView } from './PcsView';
 import { RoleControls, RoleProvider, useRole } from './role';
@@ -52,8 +51,54 @@ import { SiteView } from './SiteView';
 import { TournamentsView } from './TournamentsView';
 import { TvView } from './TvView';
 import { ToastProvider, useNow, useToast } from './ui';
+import { applyPaletteToDocument, findPreset } from './theme';
 
 type Tab = 'pcs' | 'games' | 'schedule' | 'history' | 'site' | 'site-content' | 'media' | 'tv' | 'tournaments' | 'rules' | 'settings';
+
+interface NavItemDef {
+  id: Tab;
+  labelKey: I18nKey;
+  icon: ReactNode;
+}
+
+interface NavGroupDef {
+  labelKey: I18nKey;
+  items: NavItemDef[];
+}
+
+const NAV_GROUPS: NavGroupDef[] = [
+  {
+    labelKey: 'nav.groupHall',
+    items: [
+      { id: 'pcs', labelKey: 'nav.pcs', icon: <Monitor size={16} /> },
+      { id: 'games', labelKey: 'nav.games', icon: <Gamepad2 size={16} /> },
+      { id: 'schedule', labelKey: 'nav.schedule', icon: <CalendarClock size={16} /> },
+      { id: 'history', labelKey: 'nav.history', icon: <History size={16} /> },
+    ],
+  },
+  {
+    labelKey: 'nav.groupScreensSite',
+    items: [
+      { id: 'tv', labelKey: 'nav.tv', icon: <Tv size={16} /> },
+      { id: 'site', labelKey: 'nav.site', icon: <Globe size={16} /> },
+      { id: 'site-content', labelKey: 'nav.siteContent', icon: <FileText size={16} /> },
+      { id: 'media', labelKey: 'nav.media', icon: <Images size={16} /> },
+    ],
+  },
+  {
+    labelKey: 'nav.groupEventsAuto',
+    items: [
+      { id: 'tournaments', labelKey: 'nav.tournaments', icon: <Trophy size={16} /> },
+      { id: 'rules', labelKey: 'nav.rules', icon: <Zap size={16} /> },
+    ],
+  },
+  {
+    labelKey: 'nav.groupSystem',
+    items: [{ id: 'settings', labelKey: 'nav.settings', icon: <Settings size={16} /> }],
+  },
+];
+
+const NAV_BY_ID = new Map<Tab, NavItemDef>(NAV_GROUPS.flatMap((g) => g.items).map((item) => [item.id, item]));
 
 function useSystemDark(): boolean {
   const [dark, setDark] = useState(() => (typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)').matches : true));
@@ -139,6 +184,12 @@ function AppShell(props: {
     return Number.isFinite(ms) && ms > now.getTime() && Boolean(resolveActiveAnnouncement(ann, ann.screens?.[0] ?? 'default', now) || ann);
   }, [tvConfig.announcement, now]);
 
+  const openAnnounce = () => {
+    void api.getTvConfig().then(setTvConfig).catch(() => undefined);
+    void api.listTvScreens(false).then((res) => setTvScreens(res.screens)).catch(() => undefined);
+    setAnnounceOpen(true);
+  };
+
   const gamingPcs = useMemo(
     () => pcs.filter((p) => !isDisplayPc(p, runtimes[p.id])),
     [pcs, runtimes],
@@ -163,141 +214,139 @@ function AppShell(props: {
     if (!r.ok && r.error) toast('error', r.error);
   };
 
+  const activeNavItem = NAV_BY_ID.get(tab);
+  const tabLabel = (item: NavItemDef) => settings.ui.navLabels?.[item.id]?.trim() || t(item.labelKey);
+  const showRulesPauseBtn = rulesConfig.stopped || rulesConfig.rules.some((r) => r.enabled);
+
   return (
     <div className={`app ${showUpdateBanner ? 'has-banner' : ''}`}>
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-logo">V</div>
-          {t('app.name')}
+      <aside className="sidebar">
+        <div className="sidebar-brand">
+          <div className="brand">
+            <div className="brand-logo">V</div>
+            <span>{t('app.name')}</span>
+          </div>
         </div>
-        <nav className="tabs">
-          <button className={`tab ${tab === 'pcs' ? 'active' : ''}`} onClick={() => setTab('pcs')}>
-            <Monitor size={16} /> {t('nav.pcs')}
-          </button>
-          <button className={`tab ${tab === 'games' ? 'active' : ''}`} onClick={() => setTab('games')}>
-            <Gamepad2 size={16} /> {t('nav.games')}
-          </button>
-          <button className={`tab ${tab === 'schedule' ? 'active' : ''}`} onClick={() => setTab('schedule')}>
-            <CalendarClock size={16} /> {t('nav.schedule')}
-          </button>
-          <button className={`tab ${tab === 'history' ? 'active' : ''}`} onClick={() => setTab('history')}>
-            <History size={16} /> {t('nav.history')}
-          </button>
-          <button className={`tab ${tab === 'site' ? 'active' : ''}`} onClick={() => setTab('site')}>
-            <Globe size={16} /> {t('nav.site')}
-          </button>
-          <button className={`tab ${tab === 'site-content' ? 'active' : ''}`} onClick={() => setTab('site-content')}>
-            <FileText size={16} /> {t('nav.siteContent')}
-          </button>
-          <button className={`tab ${tab === 'media' ? 'active' : ''}`} onClick={() => setTab('media')}>
-            <Images size={16} /> {t('nav.media')}
-          </button>
-          <button className={`tab ${tab === 'tv' ? 'active' : ''}`} onClick={() => setTab('tv')}>
-            <Tv size={16} /> {t('nav.tv')}
-          </button>
-          <button className={`tab ${tab === 'tournaments' ? 'active' : ''}`} onClick={() => setTab('tournaments')}>
-            <Trophy size={16} /> {t('nav.tournaments')}
-          </button>
-          <button className={`tab ${tab === 'rules' ? 'active' : ''}`} onClick={() => setTab('rules')}>
-            <Zap size={16} /> {t('nav.rules')}
-          </button>
-          <button className={`tab ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
-            <Settings size={16} /> {t('nav.settings')}
-          </button>
-        </nav>
-        <span className="spacer" />
-        <button
-          type="button"
-          className={`btn small ${rulesConfig.stopped ? 'danger solid' : 'danger'}`}
-          onClick={toggleKillSwitch}
-          title={rulesConfig.stopped ? t('rules.agentStoppedBtn') : t('rules.stopAgentBtn')}
-        >
-          {rulesConfig.stopped ? <ShieldAlert size={14} /> : <ShieldOff size={14} />}
-          {rulesConfig.stopped ? t('rules.agentStoppedBtn') : t('rules.stopAgentBtn')}
-        </button>
-        <button
-          type="button"
-          className={`btn small announce-top-btn ${hasActiveAnnouncement ? 'is-live' : ''}`}
-          onClick={() => {
-            void api.getTvConfig().then(setTvConfig).catch(() => undefined);
-            void api.listTvScreens(false).then((res) => setTvScreens(res.screens)).catch(() => undefined);
-            setAnnounceOpen(true);
-          }}
-          title={hasActiveAnnouncement ? t('announce.headerBtnActive') : t('announce.headerBtn')}
-        >
-          <Megaphone size={14} />
-          {hasActiveAnnouncement ? t('announce.headerBtnActive') : t('announce.headerBtn')}
-        </button>
-        <div className="summary">
-          {counts.diskCrit ? (
-            <span className="badge st-error" title={t('badge.lowDiskTitle', { gb: settings.alerts.diskCritGb })}>
-              <HardDrive size={12} strokeWidth={2.5} /> {t('badge.lowDisk', { count: counts.diskCrit })}
-            </span>
-          ) : null}
-          {counts.occupied ? (
-            <span className="badge st-occ" title={t('badge.occupiedTitle')}>
-              <User size={12} strokeWidth={2.5} /> {t('badge.occupied', { count: counts.occupied })}
-            </span>
-          ) : null}
-          {STATUS_ORDER.filter((s) => counts[s]).map((s) => (
-            <span key={s} className={`badge st-${s}`}>
-              <span className="dot" />
-              {t(`status.${s}`)} {counts[s]}
-            </span>
+        <nav className="sidebar-nav" aria-label={t('app.name')}>
+          {NAV_GROUPS.map((group) => (
+            <div key={group.labelKey} className="nav-group">
+              <div className="nav-group-label">{t(group.labelKey)}</div>
+              {group.items.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`nav-item ${tab === item.id ? 'active' : ''}`}
+                  onClick={() => setTab(item.id)}
+                >
+                  {item.icon}
+                  <span>{tabLabel(item)}</span>
+                </button>
+              ))}
+            </div>
           ))}
-        </div>
-        <RoleControls />
-        <button
-          type="button"
-          className="icon-btn theme-btn"
-          onClick={() => void toggleTheme()}
-          title={resolvedTheme === 'dark' ? t('theme.toLight') : t('theme.toDark')}
-          aria-label={resolvedTheme === 'dark' ? t('settings.themeLight') : t('settings.themeDark')}
-        >
-          {resolvedTheme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
-        </button>
-        <span className="clock">{now.toLocaleTimeString(locale)}</span>
-      </header>
-      {showUpdateBanner && (
-        <div className="update-banner">
-          <Download size={15} color="var(--ok)" />
-          <span>{t('updateBanner.ready', { version: updateState!.availableVersion! })}</span>
-          <button className="btn small primary" onClick={() => void installAppUpdate()}>
-            {t('updateBanner.installBtn')}
+        </nav>
+        <div className="sidebar-footer">
+          <RoleControls />
+          <button
+            type="button"
+            className="icon-btn theme-btn"
+            onClick={() => void toggleTheme()}
+            title={resolvedTheme === 'dark' ? t('theme.toLight') : t('theme.toDark')}
+            aria-label={resolvedTheme === 'dark' ? t('settings.themeLight') : t('settings.themeDark')}
+          >
+            {resolvedTheme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
           </button>
         </div>
-      )}
-      <main className="content">
-        {tab === 'pcs' && <PcsView pcs={pcs} setPcs={setPcs} runtimes={runtimes} settings={settings} onSettingsSaved={setSettings} />}
-        {tab === 'games' && <GamesView pcs={gamingPcs} runtimes={runtimes} settings={settings} onSettingsSaved={setSettings} />}
-        {tab === 'schedule' && <ScheduleView settings={settings} onSaved={setSettings} pcs={gamingPcs} setPcs={setPcs} />}
-        {tab === 'history' && <HistoryView pcs={pcs} />}
-        {tab === 'site' && <SiteView settings={settings} onSaved={setSettings} pcs={gamingPcs} runtimes={runtimes} />}
-        {tab === 'site-content' && (
-          <SiteContentView
-            settings={settings}
-            pcs={gamingPcs}
-            runtimes={runtimes}
-            onOpenSiteTab={() => setTab('site')}
-            onOpenTvTab={() => setTab('tv')}
-          />
+      </aside>
+      <div className="main-col">
+        <header className="workspace-header">
+          <div className="workspace-title">
+            {activeNavItem?.icon}
+            <span>{activeNavItem ? tabLabel(activeNavItem) : t('app.name')}</span>
+          </div>
+          <span className="spacer" />
+          <div className="summary">
+            {counts.diskCrit ? (
+              <span className="badge st-error" title={t('badge.lowDiskTitle', { gb: settings.alerts.diskCritGb })}>
+                <HardDrive size={12} strokeWidth={2.5} /> {t('badge.lowDisk', { count: counts.diskCrit })}
+              </span>
+            ) : null}
+            {counts.occupied ? (
+              <span className="badge st-occ" title={t('badge.occupiedTitle')}>
+                <User size={12} strokeWidth={2.5} /> {t('badge.occupied', { count: counts.occupied })}
+              </span>
+            ) : null}
+            {STATUS_ORDER.filter((s) => counts[s]).map((s) => (
+              <span key={s} className={`badge st-${s}`}>
+                <span className="dot" />
+                {t(`status.${s}`)} {counts[s]}
+              </span>
+            ))}
+          </div>
+          {showRulesPauseBtn && (
+            <button
+              type="button"
+              className={`btn small ${rulesConfig.stopped ? 'danger solid' : 'danger'}`}
+              onClick={toggleKillSwitch}
+              title={t('rules.stopAgentTooltip')}
+            >
+              {rulesConfig.stopped ? <ShieldAlert size={14} /> : <ShieldOff size={14} />}
+              {rulesConfig.stopped ? t('rules.agentStoppedBtn') : t('rules.stopAgentBtn')}
+            </button>
+          )}
+          <span className="clock">{now.toLocaleTimeString(locale)}</span>
+        </header>
+        {showUpdateBanner && (
+          <div className="update-banner">
+            <Download size={15} color="var(--ok)" />
+            <span>{t('updateBanner.ready', { version: updateState!.availableVersion! })}</span>
+            <button className="btn small primary" onClick={() => void installAppUpdate()}>
+              {t('updateBanner.installBtn')}
+            </button>
+          </div>
         )}
-        {tab === 'media' && <MediaView settings={settings} onOpenSiteTab={() => setTab('site')} />}
-        {tab === 'tv' && <TvView settings={settings} pcs={pcs} setPcs={setPcs} runtimes={runtimes} onOpenSiteTab={() => setTab('site')} />}
-        {tab === 'tournaments' && <TournamentsView pcs={gamingPcs} settings={settings} />}
-        {tab === 'rules' && <RulesView pcs={pcs} settings={settings} />}
-        {tab === 'settings' && (
-          <SettingsView
-            settings={settings}
-            onSaved={setSettings}
-            onRestored={(res) => {
-              if (res.settings) setSettings(res.settings);
-              if (res.pcs) setPcs(res.pcs);
-            }}
-            info={info}
-          />
-        )}
-      </main>
+        <main className="content">
+          {tab === 'pcs' && (
+            <PcsView
+              pcs={pcs}
+              setPcs={setPcs}
+              runtimes={runtimes}
+              settings={settings}
+              onSettingsSaved={setSettings}
+              hasActiveAnnouncement={hasActiveAnnouncement}
+              onOpenAnnounce={openAnnounce}
+            />
+          )}
+          {tab === 'games' && <GamesView pcs={gamingPcs} runtimes={runtimes} settings={settings} onSettingsSaved={setSettings} />}
+          {tab === 'schedule' && <ScheduleView settings={settings} onSaved={setSettings} pcs={gamingPcs} setPcs={setPcs} />}
+          {tab === 'history' && <HistoryView pcs={pcs} />}
+          {tab === 'site' && <SiteView settings={settings} onSaved={setSettings} pcs={gamingPcs} runtimes={runtimes} />}
+          {tab === 'site-content' && (
+            <SiteContentView
+              settings={settings}
+              pcs={gamingPcs}
+              runtimes={runtimes}
+              onOpenSiteTab={() => setTab('site')}
+              onOpenTvTab={() => setTab('tv')}
+            />
+          )}
+          {tab === 'media' && <MediaView settings={settings} onOpenSiteTab={() => setTab('site')} />}
+          {tab === 'tv' && <TvView settings={settings} onSettingsSaved={setSettings} pcs={pcs} setPcs={setPcs} runtimes={runtimes} onOpenSiteTab={() => setTab('site')} />}
+          {tab === 'tournaments' && <TournamentsView pcs={gamingPcs} settings={settings} />}
+          {tab === 'rules' && <RulesView pcs={pcs} settings={settings} />}
+          {tab === 'settings' && (
+            <SettingsView
+              settings={settings}
+              onSaved={setSettings}
+              onRestored={(res) => {
+                if (res.settings) setSettings(res.settings);
+                if (res.pcs) setPcs(res.pcs);
+              }}
+              info={info}
+            />
+          )}
+        </main>
+      </div>
       {announceOpen && (
         <AnnounceModal
           pcs={gamingPcs}
@@ -327,13 +376,38 @@ export function App() {
     document.documentElement.style.colorScheme = resolvedTheme;
   }, [resolvedTheme]);
 
+  useEffect(() => {
+    applyPaletteToDocument(settings?.ui.palette, resolvedTheme);
+  }, [settings?.ui.palette, resolvedTheme]);
+
   const toggleTheme = async () => {
     if (!settings) return;
     const nextTheme: ThemeMode = resolvedTheme === 'dark' ? 'light' : 'dark';
-    const next: AppSettings = { ...settings, ui: { ...settings.ui, theme: nextTheme } };
+    const curPalette = settings.ui.palette;
+    const curPreset = findPreset(curPalette?.preset);
+    const hasCustomSurface = Boolean(
+      curPalette &&
+        (curPalette.sidebarBg || curPalette.appBg || curPalette.surfaceBg || curPalette.elevatedBg || curPalette.borderColor || curPalette.textPrimary || curPalette.textSecondary),
+    );
+    const needsPaletteUpdate = Boolean(curPalette && ((curPreset && curPreset.baseTheme !== nextTheme) || hasCustomSurface));
+    const nextPalette = needsPaletteUpdate
+      ? curPalette?.accent
+        ? { preset: nextTheme === 'light' ? 'light-cyan' : 'discord-cyan', accent: curPalette.accent }
+        : null
+      : undefined;
+
+    const nextUi = { ...settings.ui, theme: nextTheme };
+    if (nextPalette === null) delete nextUi.palette;
+    else if (nextPalette) nextUi.palette = nextPalette;
+
+    const next: AppSettings = { ...settings, ui: nextUi };
     setSettings(next);
     try {
-      setSettings(await api.setTheme(nextTheme));
+      let saved = await api.setTheme(nextTheme);
+      if (nextPalette !== undefined) {
+        saved = await api.setPalette(nextPalette);
+      }
+      setSettings(saved);
     } catch {
       setSettings(settings);
     }

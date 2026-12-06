@@ -37,6 +37,7 @@ import type {
   TvAnnouncementSeverity,
   TvAnnouncementText,
   TvDisplayConfig,
+  UiPalette,
 } from '@vade/protocol';
 
 export type PcAction =
@@ -625,6 +626,9 @@ export interface VadeApi {
   getSettings(): Promise<AppSettings>;
   saveSettings(settings: AppSettings): Promise<AppSettings>;
   setTheme(theme: ThemeMode): Promise<AppSettings>;
+  setPalette(palette: UiPalette | null): Promise<AppSettings>;
+  setNavLabels(labels: Record<string, string> | null): Promise<AppSettings>;
+  setSectionGuides(guides: Record<string, string> | null): Promise<AppSettings>;
   regenerateClubKey(): Promise<AppSettings>;
   setPin(currentPin: string | undefined, newPin: string | null): Promise<{ ok: boolean; settings?: AppSettings; error?: string }>;
   verifyPin(pin: string): Promise<boolean>;
@@ -767,6 +771,9 @@ export const IPC = {
   settingsGet: 'settings:get',
   settingsSave: 'settings:save',
   uiSetTheme: 'ui:set-theme',
+  uiSetPalette: 'ui:set-palette',
+  uiSetNavLabels: 'ui:set-nav-labels',
+  uiSetSectionGuides: 'ui:set-section-guides',
   settingsRegenKey: 'settings:regen-key',
   pinSet: 'security:pin-set',
   pinVerify: 'security:pin-verify',

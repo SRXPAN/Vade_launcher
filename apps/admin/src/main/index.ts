@@ -19,6 +19,7 @@ import {
   type ThemeMode,
   type Tournament,
   type TvDisplayConfig,
+  type UiPalette,
 } from '@vade/protocol';
 import { app, dialog } from 'electron';
 import { requiresOwnerForAction, RoleController } from '../shared/access';
@@ -495,6 +496,9 @@ function start(): void {
     nativeTheme.themeSource = saved.ui.theme;
     return saved;
   });
+  ipcMain.handle(IPC.uiSetPalette, (_e, palette: UiPalette | null) => store.setPaletteOnly(palette));
+  ipcMain.handle(IPC.uiSetNavLabels, (_e, labels: Record<string, string> | null) => store.setNavLabelsOnly(labels));
+  ipcMain.handle(IPC.uiSetSectionGuides, (_e, guides: Record<string, string> | null) => store.setSectionGuidesOnly(guides));
   ipcMain.handle(IPC.settingsRegenKey, () => {
     role.requireOwner('settings.edit');
     const saved = store.regenerateKey();
@@ -1174,7 +1178,7 @@ function start(): void {
     show: false,
     title: 'Vade Launcher',
     icon,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f1117' : '#f1f5f9',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#313338' : '#ffffff',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
