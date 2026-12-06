@@ -798,6 +798,12 @@ body {
   animation: tvSceneFadeIn 0.34s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .tv-scene-enter {
+    animation: none;
+  }
+}
+
 .tv-scene-stage {
   position: relative;
   z-index: 1;
