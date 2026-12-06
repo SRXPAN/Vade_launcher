@@ -218,6 +218,10 @@ describe('public status for the website', () => {
       screens: [
         { id: 'lobby-1', name: 'Фойє', sceneId: 'live' },
         { id: 'bar', name: 'Bar 192.0.2.11', sceneId: 'tourney' },
+        { id: 's-evil', name: 'E', sceneId: 'evil' },
+        { id: 's-http', name: 'H', sceneId: 'http' },
+        { id: 's-js', name: 'J', sceneId: 'js' },
+        { id: 's-note', name: 'N', sceneId: 'note' },
       ],
     };
     const pub = toPublicTvConfig(local as unknown as Parameters<typeof toPublicTvConfig>[0]);
@@ -238,6 +242,10 @@ describe('public status for the website', () => {
     expect(pub.screens).toEqual([
       { id: 'lobby-1', sceneId: 'live' },
       { id: 'bar', sceneId: 'hall' },
+      { id: 's-evil', sceneId: 'evil' },
+      { id: 's-http', sceneId: 'http' },
+      { id: 's-js', sceneId: 'js' },
+      { id: 's-note', sceneId: 'note' },
     ]);
     // The generated site sanitizer (same function) drops names from a raw v3 POST as well
     const raw = { schemaVersion: 3, scenes: [{ id: 'a', name: 'Leak', type: 'night', options: { dimOpacity: 5 } }] };
@@ -704,6 +712,44 @@ describe('generated site schema bundles', () => {
       expect(siteMap.LANDMARK_KINDS).toEqual(LANDMARK_KINDS);
       expect(siteMap.MAX_MAP_LAYOUT_BYTES).toBe(MAX_MAP_LAYOUT_BYTES);
       expect(siteMap.PUBLIC_MAP_LIMITS).toEqual(PUBLIC_MAP_LIMITS);
+
+      // Task 13 review: scene announcement drops WIFI:/password text on RAW fields, and unreferenced scenes are omitted
+      const scenePrivacyRaw = {
+        schemaVersion: 3,
+        updatedAt: 1700000900,
+        scenes: [
+          { id: 'main', name: 'Main Editor Label', type: 'map_promo' },
+          {
+            id: 'wifi-note',
+            name: 'Secret Room',
+            type: 'announcement',
+            options: {
+              title: 'Wi-Fi Guest',
+              body: `${'Welcome '.repeat(90)}WIFI:T:WPA;S:VADE;P:SecretPass;;`,
+              severity: 'warn',
+            },
+          },
+          { id: 'draft-only', name: 'Draft', type: 'announcement', options: { title: 'Internal Only' } },
+          { id: 'night-ref', name: 'Night', type: 'night' },
+        ],
+        screens: [
+          {
+            id: 'lobby-1',
+            name: 'Lobby Display',
+            sceneId: 'wifi-note',
+            schedule: [{ days: [5], from: '22:00', to: '06:00', sceneId: 'night-ref' }],
+          },
+        ],
+      };
+      const pubSceneLocal = toPublicTvConfig(scenePrivacyRaw as never);
+      expect(siteTv.sanitizePublicTvConfig(scenePrivacyRaw, 999)).toEqual(
+        sanitizePublicTvConfig(scenePrivacyRaw, 999),
+      );
+      expect(pubSceneLocal.scenes?.map((s) => s.id)).toEqual(['main', 'wifi-note', 'night-ref']);
+      const wifiNoteScene = pubSceneLocal.scenes?.find((s) => s.id === 'wifi-note');
+      expect(wifiNoteScene?.options?.title).toBeUndefined();
+      expect(wifiNoteScene?.options?.body).toBeUndefined();
+      expect(JSON.stringify(pubSceneLocal)).not.toMatch(/SecretPass|Internal Only|WIFI:|Main Editor Label|Lobby Display/i);
 
       const mapInputs: unknown[] = [
         null,

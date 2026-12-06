@@ -907,6 +907,12 @@ export const uk = {
   'tv.sceneSeverity.urgent': 'Терміново',
   'tv.scenePreviewLive': 'НАЖИВО',
   'tv.sceneStreamFromSite': 'Стрім з Контенту сайту (коли він увімкнений)',
+  'tv.sceneOptStreamTwitchLanHint': 'Twitch плеєр працює лише на сайті (https), у залі — YouTube.',
+  'tv.sceneDefaultName': 'Карта + Промо',
+  'tv.scenePreviewSampleClock': '18:00',
+  'tv.scenePreviewSampleNightClock': '02:30',
+  'tv.scenePreviewSampleStdCount': '12 / 20',
+  'tv.scenePreviewSampleStreamCount': '2 / 2',
 
   // TV Schedules & Visual Enhancements (tasks 14-15)
   'tv.screensColSchedule': 'Розклад',

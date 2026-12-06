@@ -297,16 +297,12 @@ describe('TV Display config contracts', () => {
       });
     }
 
-    // Rejects invalid streamUrl on stream scenes
+    // Invalid streamUrl is silently dropped by sanitizeSceneOptions without returning 400
     expect(
       validatePublicTvPayload({
         scenes: [{ id: 'st', name: 'Stream', type: 'stream', options: { streamUrl: 'https://evil.example/video' } }],
       }),
-    ).toEqual({
-      code: 'bad_stream_url',
-      message: 'Unsupported stream URL',
-      status: 400,
-    });
+    ).toBeNull();
     expect(
       validatePublicTvPayload({
         scenes: [{ id: 'st', name: 'Stream', type: 'stream', options: { streamUrl: 'https://www.twitch.tv/vade_club' } }],
@@ -638,21 +634,35 @@ describe('Pure-TS ISO/IEC 18004 QR encoder', () => {
     expect(migrated.schemaVersion).toBe(3);
     expect(migrated.scenes).toEqual([{ id: 'map_promo', name: 'Map + Promo', type: 'map_promo' }]);
 
-    // Twitch & YouTube URL sanitization + embed URL generation
-    expect(sanitizeTvStreamUrl('https://www.twitch.tv/vade_esports')).toBe('https://www.twitch.tv/vade_esports');
-    expect(sanitizeTvStreamUrl('https://youtu.be/dQw4w9WgXcQ')).toBe('https://youtu.be/dQw4w9WgXcQ');
+    // Twitch & YouTube URL sanitization canonicalizes & drops query/hash params
+    expect(sanitizeTvStreamUrl('https://www.twitch.tv/vade_esports?foo=bar#top')).toBe('https://www.twitch.tv/vade_esports');
+    expect(sanitizeTvStreamUrl('https://player.twitch.tv/?channel=vade_esports&parent=vade.pl')).toBe('https://www.twitch.tv/vade_esports');
+    expect(sanitizeTvStreamUrl('https://youtu.be/dQw4w9WgXcQ?si=track123#t=5')).toBe('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+    expect(sanitizeTvStreamUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ&si=track123')).toBe('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
     expect(sanitizeTvStreamUrl('http://twitch.tv/vade')).toBe('');
     expect(sanitizeTvStreamUrl('https://evil.example/watch?v=123')).toBe('');
+
+    const longPrefix = 'scene_with_very_long_shared_prefix_';
+    const deduped = sanitizeScenes([
+      { id: `${longPrefix}1`, name: 'A', type: 'map_promo' },
+      { id: `${longPrefix}2`, name: 'B', type: 'prices' },
+    ]);
+    expect(deduped).toHaveLength(2);
+    expect(deduped[0].id).toHaveLength(32);
+    expect(deduped[0].id).not.toBe(deduped[1].id);
+    expect(new Set(deduped.map((s) => s.id)).size).toBe(2);
 
     expect(resolveStreamEmbedUrl('https://twitch.tv/vade_esports', 'vade.pl', true)).toEqual({
       provider: 'twitch',
       embedUrl: 'https://player.twitch.tv/?channel=vade_esports&parent=vade.pl&muted=true&autoplay=true',
       label: 'twitch.tv/vade_esports',
+      canonicalUrl: 'https://www.twitch.tv/vade_esports',
     });
     expect(resolveStreamEmbedUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'localhost', false)).toEqual({
       provider: 'youtube',
       embedUrl: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&mute=0&rel=0&modestbranding=1',
       label: 'youtube.com/watch?v=dQw4w9WgXcQ',
+      canonicalUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
     });
 
     const validPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';

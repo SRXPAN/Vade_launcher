@@ -123,6 +123,12 @@ const DEFAULT_UI: Record<string, unknown> = {
         en: 'No active stream right now. Configure a Twitch or YouTube URL in scene options.',
         ru: 'Сейчас нет активной трансляции. Укажите Twitch или YouTube URL в настройках сцены.',
       },
+      twitchSiteOnly: {
+        pl: 'Transmisja Twitch jest dostępna tylko na stronie klubu.',
+        uk: 'Трансляція Twitch доступна лише на сайті клубу.',
+        en: 'Twitch stream is available on the club website.',
+        ru: 'Трансляция Twitch доступна только на сайте клуба.',
+      },
       announcementTitle: {
         pl: 'Ogłoszenie klubu',
         uk: 'Оголошення клубу',

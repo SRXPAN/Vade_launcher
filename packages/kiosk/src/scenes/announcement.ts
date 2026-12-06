@@ -3,6 +3,8 @@ import { computeZoneGroups } from './mediaHelpers';
 import type { KioskRenderState, KioskSceneModule } from './types';
 
 export function createAnnouncementScene(): KioskSceneModule {
+  let lastSig = '';
+
   return {
     type: 'announcement',
 
@@ -25,6 +27,16 @@ export function createAnnouncementScene(): KioskSceneModule {
         })
         .join('');
 
+      const heading = state.i18n.ui('availability.scenes.announcementTitle');
+      const sevLabel = state.i18n.ui(`availability.scenes.severity.${sev}`);
+      const sig = `${state.scene.id}|${site.logo || ''}|${site.name || ''}|${heading}|${sevLabel}|${sev}|${title}|${body}|${pillsHtml}`;
+      if (sig === lastSig && stage.querySelector('.tv-scene--announcement')) {
+        const clockEl = stage.querySelector('.tv-clock');
+        if (clockEl) clockEl.textContent = state.i18n.formatClubTime(state.now);
+        return;
+      }
+      lastSig = sig;
+
       stage.innerHTML = `
         <div class="tv-scene tv-scene--announcement">
           <header class="tv-top">
@@ -32,7 +44,7 @@ export function createAnnouncementScene(): KioskSceneModule {
               <img class="tv-brand__logo" src="${esc(site.logo || 'assets/logo.svg')}" alt="" width="54" height="54">
               <div class="tv-brand__text">
                 <span class="tv-brand__name">${esc(site.name || 'VADE')}</span>
-                <h1 class="tv-brand__title">${esc(state.i18n.ui('availability.scenes.announcementTitle'))}</h1>
+                <h1 class="tv-brand__title">${esc(heading)}</h1>
               </div>
             </div>
             <div class="tv-clock" aria-live="off">${esc(state.i18n.formatClubTime(state.now))}</div>
@@ -40,7 +52,7 @@ export function createAnnouncementScene(): KioskSceneModule {
 
           <main class="tv-announce-stage">
             <div class="tv-announce-card tv-announce-card--${sev}">
-              <span class="tv-announce-badge tv-announce-badge--${sev}">${esc(state.i18n.ui(`availability.scenes.severity.${sev}`))}</span>
+              <span class="tv-announce-badge tv-announce-badge--${sev}">${esc(sevLabel)}</span>
               <h2 class="tv-announce-title">${esc(title)}</h2>
               ${body ? `<p class="tv-announce-body">${esc(body)}</p>` : ''}
             </div>
@@ -53,6 +65,7 @@ export function createAnnouncementScene(): KioskSceneModule {
     },
 
     destroy() {
+      lastSig = '';
       const stage = document.getElementById('tvSceneStage');
       if (stage) stage.innerHTML = '';
     },

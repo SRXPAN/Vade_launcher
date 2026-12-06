@@ -3,6 +3,8 @@ import { computeZoneGroups, parseUpdatedDate } from './mediaHelpers';
 import type { KioskRenderState, KioskSceneModule } from './types';
 
 export function createMapOnlyScene(): KioskSceneModule {
+  let lastSig = '';
+
   return {
     type: 'map_only',
 
@@ -71,6 +73,17 @@ export function createMapOnlyScene(): KioskSceneModule {
         )
         .join('');
 
+      const titleText = state.i18n.ui('availability.tv.title');
+      const sig = `${state.scene.id}|${site.logo || ''}|${site.name || ''}|${titleText}|${kpiHtml}|${zoneCardsHtml}|${svgHtml}|${legendHtml}`;
+      if (sig === lastSig && stage.querySelector('.tv-scene--map-only')) {
+        const clockEl = stage.querySelector('.tv-clock');
+        if (clockEl) clockEl.textContent = state.i18n.formatClubTime(state.now);
+        const updEl = stage.querySelector('.tv-updated');
+        if (updEl) updEl.textContent = updatedText;
+        return;
+      }
+      lastSig = sig;
+
       stage.innerHTML = `
         <div class="tv-scene tv-scene--map-only">
           <header class="tv-top">
@@ -78,7 +91,7 @@ export function createMapOnlyScene(): KioskSceneModule {
               <img class="tv-brand__logo" src="${esc(site.logo || 'assets/logo.svg')}" alt="" width="54" height="54">
               <div class="tv-brand__text">
                 <span class="tv-brand__name">${esc(site.name || 'VADE')}</span>
-                <h1 class="tv-brand__title">${esc(state.i18n.ui('availability.tv.title'))}</h1>
+                <h1 class="tv-brand__title">${esc(titleText)}</h1>
               </div>
             </div>
             <div class="tv-maponly-cards">${kpiHtml}${zoneCardsHtml}</div>
@@ -93,6 +106,7 @@ export function createMapOnlyScene(): KioskSceneModule {
     },
 
     destroy() {
+      lastSig = '';
       const stage = document.getElementById('tvSceneStage');
       if (stage) stage.innerHTML = '';
     },

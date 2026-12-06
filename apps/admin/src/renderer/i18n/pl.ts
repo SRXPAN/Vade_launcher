@@ -909,6 +909,12 @@ export const pl: Record<I18nKey, string> = {
   'tv.sceneSeverity.urgent': 'Pilne',
   'tv.scenePreviewLive': 'NA ŻYWO',
   'tv.sceneStreamFromSite': 'Transmisja z Treści strony (gdy jest włączona)',
+  'tv.sceneOptStreamTwitchLanHint': 'Odtwarzacz Twitch działa tylko na stronie (https), w klubie — YouTube.',
+  'tv.sceneDefaultName': 'Mapa + Promo',
+  'tv.scenePreviewSampleClock': '18:00',
+  'tv.scenePreviewSampleNightClock': '02:30',
+  'tv.scenePreviewSampleStdCount': '12 / 20',
+  'tv.scenePreviewSampleStreamCount': '2 / 2',
 
   // TV Schedules & Visual Enhancements (tasks 14-15)
   'tv.screensColSchedule': 'Harmonogram',

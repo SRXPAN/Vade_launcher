@@ -173,12 +173,12 @@ function clampInt(v: unknown, min: number, max: number, fallback: number): numbe
   return Math.min(max, Math.max(min, Math.round(n)));
 }
 
-function cleanUniqueId(raw: unknown, used: Set<string>, prefix: string): string {
-  let id = typeof raw === 'string' ? raw.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) : '';
+function cleanUniqueId(raw: unknown, used: Set<string>, prefix: string, maxLen = 48): string {
+  let id = typeof raw === 'string' ? raw.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, maxLen) : '';
   if (!id || used.has(id)) {
     let n = used.size + 1;
-    while (used.has(`${prefix}-${n}`)) n++;
-    id = `${prefix}-${n}`;
+    while (used.has(`${prefix}-${n}`.slice(0, maxLen))) n++;
+    id = `${prefix}-${n}`.slice(0, maxLen);
   }
   used.add(id);
   return id;
@@ -218,7 +218,7 @@ export function resolveStreamEmbedUrl(
   rawUrl: unknown,
   parentHost = 'localhost',
   muted = true,
-): { provider: 'twitch' | 'youtube'; embedUrl: string; label: string } | null {
+): { provider: 'twitch' | 'youtube'; embedUrl: string; label: string; canonicalUrl: string } | null {
   if (typeof rawUrl !== 'string') return null;
   const cleaned = rawUrl.replace(INVISIBLE_FORMAT_RE, '').trim();
   if (!cleaned || cleaned.length > 300) return null;
@@ -243,7 +243,12 @@ export function resolveStreamEmbedUrl(
     if (!TWITCH_CHANNEL_RE.test(channel)) return null;
     const safeParent = /^[a-zA-Z0-9.-]{1,128}$/.test(parentHost) ? parentHost : 'localhost';
     const embedUrl = `https://player.twitch.tv/?channel=${encodeURIComponent(channel)}&parent=${encodeURIComponent(safeParent)}&muted=${muted ? 'true' : 'false'}&autoplay=true`;
-    return { provider: 'twitch', embedUrl, label: `twitch.tv/${channel}` };
+    return {
+      provider: 'twitch',
+      embedUrl,
+      label: `twitch.tv/${channel}`,
+      canonicalUrl: `https://www.twitch.tv/${channel}`,
+    };
   }
 
   if (YOUTUBE_HOSTS.has(host)) {
@@ -260,19 +265,24 @@ export function resolveStreamEmbedUrl(
     }
     if (!YOUTUBE_VIDEO_RE.test(videoId)) return null;
     const embedUrl = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?autoplay=1&mute=${muted ? '1' : '0'}&rel=0&modestbranding=1`;
-    return { provider: 'youtube', embedUrl, label: `youtube.com/watch?v=${videoId}` };
+    return {
+      provider: 'youtube',
+      embedUrl,
+      label: `youtube.com/watch?v=${videoId}`,
+      canonicalUrl: `https://www.youtube.com/watch?v=${videoId}`,
+    };
   }
 
   return null;
 }
 
-/** Validates and normalizes an HTTPS Twitch/YouTube stream URL for `stream` scenes (`''` if invalid). */
+/** Validates and normalizes an HTTPS Twitch/YouTube stream URL to canonical form (drops query/hash; `''` if invalid). */
 export function sanitizeTvStreamUrl(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   const cleaned = raw.replace(INVISIBLE_FORMAT_RE, '').trim();
   if (!cleaned || cleaned.length > 300) return '';
-  if (!resolveStreamEmbedUrl(cleaned)) return '';
-  return new URL(cleaned).toString();
+  const resolved = resolveStreamEmbedUrl(cleaned);
+  return resolved ? resolved.canonicalUrl : '';
 }
 
 function sanitizeTimeHHMM(raw: unknown): string | undefined {
@@ -474,7 +484,11 @@ export function defaultTvScenes(): TvScene[] {
   return [{ id: DEFAULT_TV_SCENE_ID, name: 'Map + Promo', type: 'map_promo' }];
 }
 
-function sanitizeSceneOptions(type: TvSceneType, rawOpts: unknown): TvSceneOptions | undefined {
+function isPublicWifiFreeText(raw: unknown): boolean {
+  return isWifiQrText(raw) || looksLikeWifiLabel(raw);
+}
+
+function sanitizeSceneOptions(type: TvSceneType, rawOpts: unknown, publicOnly = false): TvSceneOptions | undefined {
   if (!rawOpts || typeof rawOpts !== 'object' || Array.isArray(rawOpts)) return undefined;
   const src = rawOpts as Record<string, unknown>;
   const out: TvSceneOptions = {};
@@ -484,8 +498,10 @@ function sanitizeSceneOptions(type: TvSceneType, rawOpts: unknown): TvSceneOptio
     if (streamUrl) out.streamUrl = streamUrl;
     if (typeof src.muted === 'boolean') out.muted = src.muted;
   } else if (type === 'announcement') {
-    const title = typeof src.title === 'string' ? src.title.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 120) : '';
-    const body = typeof src.body === 'string' ? src.body.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 600) : '';
+    const rawTitle = typeof src.title === 'string' ? src.title : '';
+    const rawBody = typeof src.body === 'string' ? src.body : '';
+    const title = publicOnly && isPublicWifiFreeText(rawTitle) ? '' : rawTitle.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 120);
+    const body = publicOnly && isPublicWifiFreeText(rawBody) ? '' : rawBody.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 600);
     const severity: TvAnnouncementSeverity | undefined =
       src.severity === 'info' || src.severity === 'warn' || src.severity === 'urgent' ? src.severity : undefined;
     if (title) out.title = title;
@@ -512,7 +528,7 @@ function sanitizeSceneOptions(type: TvSceneType, rawOpts: unknown): TvSceneOptio
 }
 
 /** Normalizes `scenes[]` and migrates missing/empty arrays to a single default `map_promo` scene. */
-export function sanitizeScenes(rawScenes: unknown): TvScene[] {
+export function sanitizeScenes(rawScenes: unknown, publicOnly = false): TvScene[] {
   if (!Array.isArray(rawScenes) || rawScenes.length === 0) return defaultTvScenes();
   const usedIds = new Set<string>();
   const scenes: TvScene[] = [];
@@ -523,11 +539,11 @@ export function sanitizeScenes(rawScenes: unknown): TvScene[] {
     const rawType = rec.type;
     if (typeof rawType !== 'string' || !TV_SCENE_TYPES.includes(rawType as TvSceneType)) continue;
     const type = rawType as TvSceneType;
-    const id = cleanUniqueId(rec.id, usedIds, type).slice(0, 32);
+    const id = cleanUniqueId(rec.id, usedIds, type, 32);
     const nameRaw =
       typeof rec.name === 'string' ? rec.name.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 60) : '';
     const name = nameRaw || id;
-    const options = sanitizeSceneOptions(type, rec.options);
+    const options = sanitizeSceneOptions(type, rec.options, publicOnly);
     scenes.push({
       id,
       name,
@@ -594,16 +610,6 @@ export function validatePublicTvPayload(raw: unknown): TvPayloadValidationError 
     (typeof src.schemaVersion !== 'number' || !SUPPORTED_TV_SCHEMA_VERSIONS.includes(src.schemaVersion as 1 | 2 | 3))
   ) {
     return { code: 'bad_schema_version', message: 'Unsupported TV schema version', status: 400 };
-  }
-  for (const item of (Array.isArray(src.scenes) ? src.scenes : []).slice(0, TV_LIMITS.maxScenes)) {
-    if (!item || typeof item !== 'object') continue;
-    const opts = (item as Record<string, unknown>).options;
-    if (opts && typeof opts === 'object') {
-      const streamUrl = (opts as Record<string, unknown>).streamUrl;
-      if (typeof streamUrl === 'string' && streamUrl.trim() && !sanitizeTvStreamUrl(streamUrl)) {
-        return { code: 'bad_stream_url', message: 'Unsupported stream URL', status: 400 };
-      }
-    }
   }
   for (const item of (Array.isArray(src.slides) ? src.slides : []).slice(0, 64)) {
     if (!item || typeof item !== 'object') continue;
@@ -726,11 +732,9 @@ export function sanitizePublicTvConfig(raw: unknown, fallbackUpdatedAt?: number)
     Array.isArray(src.qrCards) ? src.qrCards : [],
     { isValidImage: isSafePublicTvCardImageRef, publicOnly: true },
   );
-  const scenes = sanitizeScenes(src.scenes);
+  const scenes = sanitizeScenes(src.scenes, true);
   const validSceneIds = new Set(scenes.map((s) => s.id));
   const fallbackSceneId = scenes[0]?.id ?? DEFAULT_TV_SCENE_ID;
-  // Scene names are editor labels: they stay in the LAN like screen names.
-  const publicScenes: PublicTvScene[] = scenes.map(({ name: _name, ...rest }) => rest);
   // Public payload: screen ids (the site's heartbeat allow-list), scene, schedule and theme only — names stay in the LAN.
   const screens: PublicTvScreenConfig[] = sanitizeScreens(src.screens, validSceneIds, fallbackSceneId).map(
     ({ id, sceneId, schedule, seasonalTheme: screenTheme }) => ({
@@ -740,6 +744,18 @@ export function sanitizePublicTvConfig(raw: unknown, fallbackUpdatedAt?: number)
       ...(screenTheme ? { seasonalTheme: screenTheme } : {}),
     }),
   );
+  // Publish only the default/fallback scene and scenes referenced by at least one screen or its schedule.
+  const referencedSceneIds = new Set<string>([fallbackSceneId]);
+  for (const scr of screens) {
+    referencedSceneIds.add(scr.sceneId);
+    for (const rule of scr.schedule ?? []) {
+      referencedSceneIds.add(rule.sceneId);
+    }
+  }
+  // Scene names are editor labels: they stay in the LAN like screen names.
+  const publicScenes: PublicTvScene[] = scenes
+    .filter((s) => referencedSceneIds.has(s.id))
+    .map(({ name: _name, ...rest }) => rest);
   const seasonalThemeRaw = sanitizeSeasonalTheme(src.seasonalTheme);
   const seasonalTheme = seasonalThemeRaw === 'snow' || seasonalThemeRaw === 'halloween' ? seasonalThemeRaw : undefined;
   const ticker = toPublicTicker(sanitizeTicker(src.ticker));
@@ -765,7 +781,31 @@ export function sanitizePublicTvConfig(raw: unknown, fallbackUpdatedAt?: number)
  */
 export function toPublicTvConfig(cfg: TvDisplayConfig): PublicTvDisplayConfig {
   const clean = sanitizeTvConfig(cfg);
-  return sanitizePublicTvConfig(clean, clean.updatedAt);
+  // Decide announcement text Wi-Fi drops on the RAW fields (before clipping) just like QR cards/slides.
+  const rawSceneOptsById = new Map<string, Record<string, unknown>>();
+  if (Array.isArray(cfg?.scenes)) {
+    for (const sc of cfg.scenes) {
+      if (sc && typeof sc === 'object' && typeof sc.id === 'string' && sc.options && typeof sc.options === 'object') {
+        rawSceneOptsById.set(sc.id.trim().slice(0, 32), sc.options as Record<string, unknown>);
+      }
+    }
+  }
+  const scenesWithRawOpts = clean.scenes.map((s) => {
+    const rawOpts = rawSceneOptsById.get(s.id);
+    if (s.type !== 'announcement' || !rawOpts || !s.options) return s;
+    const titleOk = !isPublicWifiFreeText(rawOpts.title);
+    const bodyOk = !isPublicWifiFreeText(rawOpts.body);
+    if (titleOk && bodyOk) return s;
+    return {
+      ...s,
+      options: {
+        ...s.options,
+        ...(titleOk ? {} : { title: rawOpts.title as string }),
+        ...(bodyOk ? {} : { body: rawOpts.body as string }),
+      },
+    };
+  });
+  return sanitizePublicTvConfig({ ...clean, scenes: scenesWithRawOpts }, clean.updatedAt);
 }
 
 /** Derives the club website TV config endpoint (/api/tv-config) from the configured site webhook URL. */

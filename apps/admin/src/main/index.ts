@@ -680,7 +680,8 @@ function start(): void {
   ipcMain.handle(IPC.tvConfigGet, () => tvStore.getHydratedConfig());
   ipcMain.handle(IPC.tvConfigSave, async (_e, cfg: TvDisplayConfig) => {
     role.requireOwner('tv.edit');
-    const prevEnabled = tvStore.getHydratedConfig().localServerEnabled;
+    const prevCfg = tvStore.getHydratedConfig();
+    const prevEnabled = prevCfg.localServerEnabled;
     const saved = tvStore.save(cfg);
     await tvServer.reconfigure();
     tvPublisher.notifyLocalChange();
@@ -689,10 +690,18 @@ function start(): void {
     } else {
       tvPublisher.cancelPending();
     }
+    const prevAssigns = new Map(prevCfg.screens.map((s) => [s.id, s.sceneId]));
+    let changedAssigns = 0;
+    for (const s of saved.screens) {
+      if (prevAssigns.get(s.id) !== s.sceneId) changedAssigns++;
+    }
+    for (const [id] of prevAssigns) {
+      if (!saved.screens.some((s) => s.id === id)) changedAssigns++;
+    }
     recordAudit(
       'tv.save',
       [],
-      `${saved.slides.filter((s) => s.enabled).length} slides, ${saved.qrCards.filter((c) => c.enabled).length} QR`,
+      `${saved.slides.filter((s) => s.enabled).length} slides, ${saved.qrCards.filter((c) => c.enabled).length} QR, ${saved.scenes.length} scenes, ${changedAssigns} screen assigns changed`,
     );
     if (prevEnabled !== saved.localServerEnabled) {
       recordAudit('tv.server_toggle', [], saved.localServerEnabled ? 'enabled' : 'disabled');

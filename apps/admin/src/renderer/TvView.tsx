@@ -1559,6 +1559,7 @@ export function TvView({ settings, onOpenSiteTab }: Props) {
       {/* TV Scenes Editor (Task 13) */}
       <TvScenesEditor
         scenes={draftScenes}
+        availableTags={Array.from(new Set(draft.slides.flatMap((s) => s.tags ?? [])))}
         tr={tr}
         mutateDraft={mutateDraft}
         onSelectPreview={(sceneId) => {

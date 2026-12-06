@@ -15,6 +15,9 @@ import type { KioskRenderState, KioskSceneModule } from './types';
 
 export function createMapPromoScene(): KioskSceneModule {
   let lastRightSig = '';
+  let lastLegendHtml = '';
+  let lastZonesHtml = '';
+  let lastMapSvgHtml = '';
   const carousel = createSlideCarousel(() => document.getElementById('tvBanners'));
 
   return {
@@ -41,7 +44,7 @@ export function createMapPromoScene(): KioskSceneModule {
       if (clockEl) clockEl.textContent = state.i18n.formatClubTime(state.now);
 
       if (legendEl) {
-        legendEl.innerHTML = [
+        const nextLegendHtml = [
           { cls: 'free', label: state.i18n.ui('availability.state.free') },
           { cls: 'busy', label: state.i18n.ui('availability.state.busy') },
           { cls: 'maint', label: state.i18n.ui('availability.state.maintenance') },
@@ -52,6 +55,10 @@ export function createMapPromoScene(): KioskSceneModule {
               `<span class="tv-key tv-key--${item.cls}"><i aria-hidden="true"></i><span>${esc(item.label)}</span></span>`,
           )
           .join('');
+        if (nextLegendHtml !== lastLegendHtml) {
+          lastLegendHtml = nextLegendHtml;
+          legendEl.innerHTML = nextLegendHtml;
+        }
       }
 
       if (zonesEl) {
@@ -65,6 +72,7 @@ export function createMapPromoScene(): KioskSceneModule {
           })
           .join('');
 
+        let nextZonesHtml = zonePillsHtml;
         if (state.scene.options?.largeCounters) {
           let freeCount = 0;
           let busyCount = 0;
@@ -80,19 +88,25 @@ export function createMapPromoScene(): KioskSceneModule {
               <span class="tv-kpi tv-kpi--free"><b>${hasPcs ? esc(freeCount) : '—'}</b><small>${esc(state.i18n.ui('availability.state.free'))}</small></span>
               <span class="tv-kpi tv-kpi--busy"><b>${hasPcs ? esc(busyCount) : '—'}</b><small>${esc(state.i18n.ui('availability.state.busy'))}</small></span>
             </div>`;
-          zonesEl.innerHTML = `${kpiHtml}${zonePillsHtml}`;
-        } else {
-          zonesEl.innerHTML = zonePillsHtml;
+          nextZonesHtml = `${kpiHtml}${zonePillsHtml}`;
+        }
+        if (nextZonesHtml !== lastZonesHtml) {
+          lastZonesHtml = nextZonesHtml;
+          zonesEl.innerHTML = nextZonesHtml;
         }
       }
 
       if (mapEl && state.mapReady) {
         const byNum = state.status ? state.mapRenderer.indexPcs(state.status.pcs) : new Map();
-        mapEl.innerHTML = state.mapRenderer.renderSvg(byNum, {
+        const nextMapSvg = state.mapRenderer.renderSvg(byNum, {
           interactive: false,
           svgClass: 'tv-map__svg',
           labels: state.mapLabels,
         });
+        if (nextMapSvg !== lastMapSvgHtml) {
+          lastMapSvgHtml = nextMapSvg;
+          mapEl.innerHTML = nextMapSvg;
+        }
       }
 
       if (updatedEl) {
@@ -202,6 +216,9 @@ export function createMapPromoScene(): KioskSceneModule {
     destroy() {
       carousel.stop();
       lastRightSig = '';
+      lastLegendHtml = '';
+      lastZonesHtml = '';
+      lastMapSvgHtml = '';
     },
   };
 }

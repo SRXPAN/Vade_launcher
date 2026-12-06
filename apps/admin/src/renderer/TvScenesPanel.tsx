@@ -28,6 +28,7 @@ const SCENE_TYPE_KEY: Record<TvSceneType, string> = {
 
 interface ScenesEditorProps {
   scenes: TvScene[];
+  availableTags?: string[];
   tr: TrFn;
   mutateDraft: (fn: (next: TvDisplayConfig) => void) => void;
   onSelectPreview: (sceneId: string) => void;
@@ -36,12 +37,14 @@ interface ScenesEditorProps {
 
 export function TvScenesEditor({
   scenes,
+  availableTags = [],
   tr,
   mutateDraft,
   onSelectPreview,
   nextSceneId,
 }: ScenesEditorProps) {
   const canAdd = scenes.length < TV_LIMITS.maxScenes;
+  const tagChoices = Array.from(new Set(['night', ...availableTags.map((t) => t.trim().toLowerCase()).filter(Boolean)]));
 
   const updateScene = (id: string, fn: (scene: TvScene) => void) => {
     mutateDraft((d) => {
@@ -169,6 +172,9 @@ export function TvScenesEditor({
                         {tr('tv.sceneOptStreamUrlInvalid')}
                       </span>
                     )}
+                    <span className="hint" style={{ marginTop: 4 }}>
+                      {tr('tv.sceneOptStreamTwitchLanHint')}
+                    </span>
                   </div>
                   <div className="field" style={{ justifyContent: 'flex-end' }}>
                     <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -259,6 +265,7 @@ export function TvScenesEditor({
                     <input
                       className="input mono"
                       maxLength={24}
+                      list={`tv-tags-${sc.id}`}
                       placeholder="night"
                       value={opts.slideTag ?? 'night'}
                       onChange={(e) =>
@@ -267,6 +274,29 @@ export function TvScenesEditor({
                         })
                       }
                     />
+                    <datalist id={`tv-tags-${sc.id}`}>
+                      {tagChoices.map((tag) => (
+                        <option key={tag} value={tag} />
+                      ))}
+                    </datalist>
+                    {tagChoices.length > 0 && (
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
+                        {tagChoices.map((tag) => (
+                          <button
+                            key={tag}
+                            type="button"
+                            className={`btn small ${(opts.slideTag ?? 'night') === tag ? 'primary' : ''}`}
+                            onClick={() =>
+                              updateScene(sc.id, (s) => {
+                                s.options = { ...(s.options ?? {}), slideTag: tag };
+                              })
+                            }
+                          >
+                            {tag}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -382,8 +412,8 @@ export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, re
                 </span>
               </>
             )}
-            <span className="pill" style={{ color: '#2ef2c4' }}>12 / 20</span>
-            <span className="pill" style={{ color: '#e040fb' }}>2 / 2</span>
+            <span className="pill" style={{ color: '#2ef2c4' }}>{tr('tv.scenePreviewSampleStdCount')}</span>
+            <span className="pill" style={{ color: '#e040fb' }}>{tr('tv.scenePreviewSampleStreamCount')}</span>
           </div>
         </div>
         <div
@@ -453,7 +483,7 @@ export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, re
               fontWeight: 700,
             }}
           >
-            18:00
+            {tr('tv.scenePreviewSampleClock')}
           </div>
         )}
       </div>
@@ -513,8 +543,8 @@ export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, re
           <div style={{ fontSize: 11, color: '#a4aab3', marginTop: 4 }}>{opts.streamUrl ? raw : tr('tv.sceneStreamFromSite')}</div>
         </div>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
-          <span className="pill">12 / 20</span>
-          <span className="pill">2 / 2</span>
+          <span className="pill">{tr('tv.scenePreviewSampleStdCount')}</span>
+          <span className="pill">{tr('tv.scenePreviewSampleStreamCount')}</span>
         </div>
       </div>
     );
@@ -535,7 +565,7 @@ export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, re
           }}
         >
           <div style={{ fontSize: 10, fontWeight: 800, color: borderCol }}>{tr(`tv.sceneSeverity.${sev}`)}</div>
-          <div style={{ fontSize: 15, fontWeight: 800, marginTop: 4 }}>{opts.title || scene.name}</div>
+          <div style={{ fontSize: 15, fontWeight: 800, marginTop: 4 }}>{opts.title || (scene.name === 'Map + Promo' ? tr('tv.sceneDefaultName') : scene.name)}</div>
           <div style={{ fontSize: 11.5, color: '#cbd5e1', marginTop: 4 }}>{opts.body || '—'}</div>
         </div>
       </div>
@@ -579,7 +609,7 @@ export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, re
       )}
       <div style={{ position: 'relative', zIndex: 1, textAlign: 'center' }}>
         <div style={{ fontSize: 10, letterSpacing: 2, color: '#2ef2c4' }}>{tr('tv.sceneType.night')}</div>
-        <div style={{ fontSize: 32, fontWeight: 800 }}>02:30</div>
+        <div style={{ fontSize: 32, fontWeight: 800 }}>{tr('tv.scenePreviewSampleNightClock')}</div>
       </div>
     </div>
   );

@@ -962,7 +962,8 @@ describe('@vade/kiosk TV scenes (task 13)', () => {
         { id: 'promo', name: 'Full Promo', type: 'promo_full', options: { showClock: true } },
         { id: 'price', name: 'Prices', type: 'prices', options: { showPackages: true } },
         { id: 'live', name: 'Stream', type: 'stream', options: { streamUrl: 'https://www.twitch.tv/vade_club', muted: true } },
-        { id: 'notice', name: 'Notice', type: 'announcement', options: { title: 'Tournament!', body: 'Starts at 18:00', severity: 'urgent' } },
+        { id: 'live-yt', name: 'YT Stream', type: 'stream', options: { streamUrl: 'https://youtu.be/dQw4w9WgXcQ?si=abc', muted: true } },
+        { id: 'notice', name: 'Notice', type: 'announcement', options: { title: 'Tournament! <img src=x onerror=alert(1)>', body: 'Starts at 18:00 <script>x</script>', severity: 'urgent' } },
         { id: 'night', name: 'Night', type: 'night', options: { dimOpacity: 0.7, slideTag: 'night' } },
       ],
       screens: [{ id: 'tv-1', name: 'Lobby', sceneId: 'main' }],
@@ -1079,14 +1080,24 @@ describe('@vade/kiosk TV scenes (task 13)', () => {
 
     pushScene('live');
     expect(stageEl.innerHTML).toContain('tv-scene--stream');
-    expect(stageEl.innerHTML).toContain('https://player.twitch.tv/?channel=vade_club');
-    expect(stageEl.innerHTML).toContain('parent=192.0.2.10');
+    // In LAN mode Twitch renders a friendly notice instead of a broken embed iframe
+    expect(stageEl.innerHTML).not.toContain('<iframe');
+    expect(stageEl.innerHTML).toContain('Twitch');
+    expect(stageEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
+
+    pushScene('live-yt');
+    expect(stageEl.innerHTML).toContain('tv-scene--stream');
+    expect(stageEl.innerHTML).toContain('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
+    expect(stageEl.innerHTML).toContain('sandbox="allow-scripts allow-same-origin allow-presentation"');
     expect(stageEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
 
     pushScene('notice');
     expect(stageEl.innerHTML).toContain('tv-scene--announcement');
     expect(stageEl.innerHTML).toContain('Tournament!');
     expect(stageEl.innerHTML).toContain('Starts at 18:00');
+    expect(stageEl.innerHTML).not.toContain('<img src=x onerror');
+    expect(stageEl.innerHTML).not.toContain('<script>');
+    expect(stageEl.innerHTML).toContain('&lt;img src=x onerror=alert(1)&gt;');
     expect(stageEl.innerHTML).toContain('Терміново'); // localized severity badge (lang uk)
     expect(stageEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
 

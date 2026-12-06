@@ -909,6 +909,12 @@ export const en: Record<I18nKey, string> = {
   'tv.sceneSeverity.urgent': 'Urgent',
   'tv.scenePreviewLive': 'LIVE',
   'tv.sceneStreamFromSite': 'Stream from Site content (while it is on)',
+  'tv.sceneOptStreamTwitchLanHint': 'Twitch player works on the website (https) only; use YouTube in the hall (LAN).',
+  'tv.sceneDefaultName': 'Map + Promo',
+  'tv.scenePreviewSampleClock': '18:00',
+  'tv.scenePreviewSampleNightClock': '02:30',
+  'tv.scenePreviewSampleStdCount': '12 / 20',
+  'tv.scenePreviewSampleStreamCount': '2 / 2',
 
   // TV Schedules & Visual Enhancements (tasks 14-15)
   'tv.screensColSchedule': 'Schedule',

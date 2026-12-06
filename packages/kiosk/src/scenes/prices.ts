@@ -20,6 +20,8 @@ function clip(text: string, max: number): string {
 }
 
 export function createPricesScene(): KioskSceneModule {
+  let lastSig = '';
+
   return {
     type: 'prices',
 
@@ -112,6 +114,15 @@ export function createPricesScene(): KioskSceneModule {
           </section>`
         : '';
 
+      const titleText = state.i18n.ui('availability.scenes.pricesTitle');
+      const sig = `${state.scene.id}|${site.logo || ''}|${site.name || ''}|${titleText}|${activeBadgeText}|${zonesHtml}|${packagesHtml}`;
+      if (sig === lastSig && stage.querySelector('.tv-scene--prices')) {
+        const clockEl = stage.querySelector('.tv-clock');
+        if (clockEl) clockEl.textContent = state.i18n.formatClubTime(state.now);
+        return;
+      }
+      lastSig = sig;
+
       stage.innerHTML = `
         <div class="tv-scene tv-scene--prices">
           <header class="tv-top">
@@ -119,7 +130,7 @@ export function createPricesScene(): KioskSceneModule {
               <img class="tv-brand__logo" src="${esc(site.logo || 'assets/logo.svg')}" alt="" width="54" height="54">
               <div class="tv-brand__text">
                 <span class="tv-brand__name">${esc(site.name || 'VADE')}</span>
-                <h1 class="tv-brand__title">${esc(state.i18n.ui('availability.scenes.pricesTitle'))}</h1>
+                <h1 class="tv-brand__title">${esc(titleText)}</h1>
               </div>
             </div>
             <div class="tv-active-tariff-pill">${esc(activeBadgeText)}</div>
@@ -133,6 +144,7 @@ export function createPricesScene(): KioskSceneModule {
     },
 
     destroy() {
+      lastSig = '';
       const stage = document.getElementById('tvSceneStage');
       if (stage) stage.innerHTML = '';
     },
