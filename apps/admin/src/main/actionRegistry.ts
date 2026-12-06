@@ -290,7 +290,7 @@ export class ActionRegistry {
           let pubMsg = '';
           if (args.publish !== false) {
             const pub = await ctx.publishTvConfig();
-            pubMsg = pub.ok ? ', опубліковано на сайт' : `, помилка публікації: ${pub.error ?? 'error'}`;
+            pubMsg = pub.ok ? ', опубліковано на сайт' : `, помилка публікації: ${pub.errorCode ?? 'error'}`;
           }
           return { action: step.action, ok: true, message: `Видалено прострочених банерів: ${removed}${pubMsg}` };
         }

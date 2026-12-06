@@ -177,7 +177,7 @@ export const DEFAULT_BACKUP: BackupSettings = {
   keepCount: 7,
 };
 
-/** Changes only + heartbeat every 10 min: fits Cloudflare KV Free (1000 writes/day). */
+/** Changes only + heartbeat every 10 min: saves Cloudflare D1 writes and site traffic. */
 export const DEFAULT_SITE: SiteSettings = {
   enabled: false,
   url: '',

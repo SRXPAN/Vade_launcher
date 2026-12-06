@@ -1,51 +1,46 @@
 # Vade Launcher
 
-Лаунчер адміністратора комп'ютерного клубу:
-**адмін-панель на головному ПК + легкий агент (служба Windows) на кожному ігровому ПК**.
-Працює повністю в локальній мережі, без хмари.
+Локальна панель адміністратора та мережеві агенти для ігрового клубу:
+**адмін-панель на головному ПК + агент `VadeAgent.exe` (Windows-служба) на ігрових ПК та дисплей-стіках**.
 
-* **Інтерактивна карта клубу** (вигляд за замовчуванням): кожен ПК на своєму реальному столі, колір за станом
-  (вільний / зайнятий / обслуговування / помилка / сон / offline / ще не доданий), картка при наведенні, меню дій по кліку,
-  Ctrl+клік і вибір рамкою, зум і перетягування. Режим «Редагувати карту»: ПК, стіни, рамки зон й орієнтири на сітці, Undo/Redo, збереження в `map_layout.json`. Єдина світла/темна/системна тема.
-* **Матриця ігор («Ігри в залі»):** інвентаризація Steam-бібліотек усіх ПК, позначення клубних ігор (`clubAppIds`), підсвітка чужих і відсутніх ігор, видалення чужої гри або доінсталяція через SteamCMD у один клік.
-* **Швидка діагностика без AnyDesk:** список процесів ПК із CPU/RAM і завершення завислого процесу (з блокуванням критичних системних процесів), перезапуск Провідника Windows, миттєвий скріншот активної сесії.
-* **Broadcast / Deploy + PIN-захист:** масове виконання PowerShell/CMD або роздача файлів по LAN (з перевіркою SHA-256) під захистом опціонального Admin PIN.
-* **Діагностика в ZIP та готова «флешка агента» (.zip):** збір знеособленої діагностики адмінки й агента в один `.zip` та генерація ZIP-інсталятора з `preconfig.json`.
-* **Автооновлення адмінки:** релізи GitHub Actions (`.github/workflows/release.yml`) + `electron-updater` у шапці та Налаштуваннях.
-* **Мультимовність (i18n):** українська, польська та англійська мови інтерфейсу.
-* **Нічний розклад, детектор зайнятості, швидке очищення після сесії, монітор здоров'я заліза, NTP-синхронізація, історія запусків та інтеграція із сайтом клубу.**
+* **Інтерактивна карта клубу**: стан ПК (`вільний / зайнятий / заброньовано / обслуговування / помилка / сон / offline`), редактор карти залу й публікація на сайт (`MapPublisher`).
+* **TV-кіоск і сцени (`@vade/kiosk` + `TvServer :7425`)**: єдиний кіоск для LAN та сайту (`/tv?screen=<id>`), 8 сцен (`map_promo`, `map_only`, `promo_full`, `prices`, `stream`, `announcement`, `night`, `tournament`), розклад сцен за часом/днями, сезонні ефекти, бігучий рядок, відео-банери, медіатека в Cloudflare R2 (`/api/media`), Wi-Fi QR-картки лише в LAN, екстрене оголошення та турнірні сітки.
+* **Контент сайту («Сайт → Контент»)**: керування годинами, винятками, цінами, `promoBar`, стрімом, іграми, відгуками, FAQ із версіонуванням і відкатом у Cloudflare D1 (`/api/site-content`).
+* **Дисплей-агент (`role: 'display'`)**: запуск Edge/Chrome `--kiosk` із вочдогом у сесії користувача та живлення TV через `cec-client` (HDMI-CEC) або fallback монітора.
+* **Рушій правил автоматизації**: `ClubEventBus`, `ActionRegistry`, `RulesEngine` (`rules.json`, `dryRun`, `cooldownMin`, ліміт 20 дій/хв, глобальний вимикач у шапці) та 5 вбудованих правил.
+* **Матриця ігор Steam, діагностика, Broadcast/Deploy, PIN-ролі, ZIP-бекап, автооновлення та i18n (`uk/pl/en`)**.
 
-Документація: [архітектура й обґрунтування стеку](docs/ARCHITECTURE.md) · [протокол обміну](docs/PROTOCOL.md) ·
-[інтеграція з сайтом + приклад Cloudflare Worker](docs/SITE_INTEGRATION.md).
+Документація: [архітектура](docs/ARCHITECTURE.md) · [протокол обміну](docs/PROTOCOL.md) · [інтеграція з сайтом (D1 + R2)](docs/SITE_INTEGRATION.md) · [чекліст деплою](docs/DEPLOY_CHECKLIST.md) · [тестування RC 0.7.0](TEST-0.7.0.md) · [CHANGELOG](CHANGELOG.md).
 
 ## Структура
 
-```
-packages/protocol   спільні типи, протокол, розклад, валідація, автентифікація
-apps/agent          агент → VadeAgent.exe + служба + install.cmd
-apps/admin          адмін-панель (Electron + React)
-.github/workflows   CI/CD збірка інсталятора та релізів GitHub
+```text
+packages/protocol   спільні типи, схеми, розклад сцен і правил, санітайзери, криптографія
+packages/kiosk      єдиний TV-кіоск (LAN + експорт у VADE_Cyber_Club/vade/tv.*)
+apps/agent          агент (gaming і display) → VadeAgent.exe + служба WinSW + install.cmd
+apps/admin          адмін-панель (Electron + React + Vite)
+.github/workflows   CI/CD збірка інсталятора, пакета агента та draft pre-release у GitHub
 ```
 
 ## Потрібно
 
-* Windows 10/11, [Node.js](https://nodejs.org) 22.12+ (перевірено на 26).
-* `npm install`: ставить усе й завантажує Electron.
+* Windows 10/11, [Node.js](https://nodejs.org) **26+** (потрібен `node --build-sea` для збірки `VadeAgent.exe`).
+* `npm install`: встановлює залежності та завантажує Electron.
 
 ## Команди
 
 | Команда | Що робить |
 |---|---|
 | `npm run dev` | адмінка в режимі розробки (гаряче перезавантаження UI) |
-| `npm run agent:dev` | агент локально на `127.0.0.1:7420` у **dry-run** (нічого не видаляє і не вимикає), ключ береться з налаштувань адмінки |
-| `npm test` | тести (77), зокрема черга `maxConcurrentUpdates`, перевірка sha256 у самооновленні, пороги дисків, очищення браузерів на справжніх файлах, наскрізний адмінка ↔ агент, безпека junction на справжньому NTFS, справжній запуск репортера сесії і вебхук на локальний HTTP-сервер |
-| `npm run typecheck` | перевірка типів усіх пакетів |
-| `npm run build:agent` | `apps/agent/dist/package/`: `VadeAgent.exe`, служба (WinSW), `install.cmd` |
-| `npm run build:admin` → `npm start` | зібрати й запустити адмінку без інсталятора |
-| `npm run dist` | інсталятор `apps/admin/release/VadeLauncher-Setup-<версія>.exe` (агент вшитий усередину) |
+| `npm run agent:dev` | фейковий **dry-run** агент (`--port 7421 --data .dev/pc-1 [--role display --screen lobby]`) |
+| `npm run typecheck` | перевірка типів у `packages/*` і `apps/*` |
+| `npm test` | збірка `@vade/kiosk` і повний прогін тестів Vitest |
+| `npm run build:agent` | `apps/agent/dist/package/`: `VadeAgent.exe`, служба (WinSW), `install.cmd` / `install.ps1` |
+| `npm run build` / `npm run dist` | повна збірка та інсталятор `apps/admin/release/VadeLauncher-Setup-<версія>.exe` |
+| `npm run schemas:generate` | генерація валідаторів/схем у `VADE_Cyber_Club/functions/_lib/*-schema.js` |
+| `npm run kiosk:export` | експорт зібраного `@vade/kiosk` у `VADE_Cyber_Club/vade/tv.{html,js,css}` |
 
-Щоб побачити «живий» ПК без клубу: запустіть `npm run dev`, потім `npm run agent:dev`
-і додайте в адмінці ПК з IP `127.0.0.1`.
+Локальний dev-стенд (кілька ПК + сайт): запустіть `npx wrangler pages dev --port 8788` у `VADE_Cyber_Club`, кілька процесів `npm run agent:dev -- --port 7421 --data .dev/pc-1` та `npm run dev`.
 
 ## Розгортання в клубі
 
@@ -174,9 +169,8 @@ signtool verify /pa "%LOCALAPPDATA%\Programs\Vade Launcher\resources\agent\VadeA
 (шляхи — для типової теки встановлення адмінки). Очікується `Successfully verified`. Без SDK: PowerShell `Get-AuthenticodeSignature <файл>` → `Status: Valid`
 (або «Властивості файлу → Цифрові підписи»). На ігровому ПК так само перевірте `C:\Program Files\VadeAgent\VadeAgent.exe`.
 
-## Подальші кроки
+## Подальші кроки (відкладено після 0.7.0)
 
-* Підпис коду: збірка готова, потрібні сертифікат або акаунт Azure Trusted Signing і секрети (див. «Підпис коду»).
-* Історія нічних запусків і звіт «що не оновилось» за ніч.
-* Розклад по зонах/днях тижня, кілька часових вікон.
-* Дані про бронювання з самого SENET (якщо він має API), щоб сайт показував і майбутні броні.
+* Сповіщення (Telegram / Discord) та шифрування локальних секретів через `safeStorage`, ранковий звіт.
+* Розклад по зонах/днях тижня, панель власника (`OWNER_TOKEN`), черга пропозицій та LLM-помічник.
+* Інтеграція з SENET API, якщо клуб відкриє до нього доступ.

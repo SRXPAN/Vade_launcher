@@ -131,7 +131,7 @@ function createHarness(initialNow = Date.parse('2026-12-05T10:00:00.000Z')) {
     ensureTvServer: async () => {
       tvRunning = true;
       calls.push({ op: 'ensureTvServer' });
-      return { enabled: true, running: tvRunning, port: 7425, urls: ['http://127.0.0.1:7425'], clients: 1, error: null, retryAttempt: 0, nextRetryAt: null, retryDelaySec: null };
+      return { enabled: true, running: tvRunning, port: 7425, urls: ['http://127.0.0.1:7425'], clients: 1, error: null, errorParams: null, retryAttempt: 0, nextRetryAt: null, retryDelaySec: null };
     },
     sendTvScreenCommand: (screenId, command) => {
       calls.push({ op: 'sendTvScreenCommand', args: { screenId, command } });
