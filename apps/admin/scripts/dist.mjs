@@ -10,7 +10,7 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { adminRoot } from './esbuild.mjs';
-import { dropEmptySigningEnv, refreshAgentMeta, resolveSigning } from './signing.mjs';
+import { distConfig, dropEmptySigningEnv } from './signing.mjs';
 
 const require = createRequire(import.meta.url);
 const builderRequire = createRequire(require.resolve('electron-builder'));
@@ -35,19 +35,9 @@ try {
 }
 
 dropEmptySigningEnv(process.env);
-const signing = resolveSigning(process.env);
-if (signing.mode === 'error') throw new Error(`code signing is only partly configured, missing: ${signing.missing.join(', ')}`);
+const { signing, config } = distConfig(adminRoot, process.env);
+if (signing.mode === 'error') throw new Error(`code signing: ${signing.message}`);
 console.log(signing.mode === 'none' ? '  • code signing not configured: building UNSIGNED' : `  • code signing: ${signing.mode}`);
 
-const config = {
-  extends: path.join(adminRoot, 'electron-builder.yml'),
-  ...signing.config,
-  // Signing changed resources/agent/VadeAgent.exe: keep agent-version.json (sha256 for the OTA update) in step.
-  afterSign: async (context) => {
-    if (context.electronPlatformName !== 'win32') return;
-    const r = refreshAgentMeta(path.join(context.appOutDir, 'resources', 'agent'));
-    if (r.changed) console.log(`  • agent-version.json updated for the signed VadeAgent.exe (sha256 ${r.sha256.slice(0, 16)}…)`);
-  },
-};
 const artifacts = await build({ projectDir: adminRoot, config, publish: 'never' });
 for (const a of artifacts) console.log(`✔ ${a}`);

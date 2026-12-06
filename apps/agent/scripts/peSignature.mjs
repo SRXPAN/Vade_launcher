@@ -63,10 +63,13 @@ export function stripStaleSignatureBytes(input) {
   const size = input.readUInt32LE(securityOffset + 4);
   if (at === 0 && size === 0) return { buf: input, stripped: false, removedBytes: 0 };
 
+  // Only ever cut bytes AFTER the last section's raw data and after the headers: a stale pointer into section data
+  // (where the embedded agent lives) must never truncate the file, whatever those bytes look like.
+  const safeToCut = (from) => from >= rawEnd && from > securityOffset + 8;
   let keep = input.length;
-  if (isCertificateTable(input, at, size)) keep = at; // a signature where it belongs: drop it
-  else if (input.length - rawEnd === size && isCertificateTable(input, rawEnd, size)) keep = rawEnd; // moved to the end by --build-sea
-  // Anything else past the sections is not ours to judge: keep the bytes, only drop the dangling pointer.
+  if (safeToCut(at) && isCertificateTable(input, at, size)) keep = at; // a signature where it belongs: drop it
+  else if (input.length - rawEnd === size && safeToCut(rawEnd) && isCertificateTable(input, rawEnd, size)) keep = rawEnd; // moved to the end by --build-sea
+  // Anything else is not ours to judge: keep the bytes, only drop the dangling pointer.
 
   const buf = Buffer.from(input.subarray(0, keep));
   buf.writeUInt32LE(0, securityOffset);
