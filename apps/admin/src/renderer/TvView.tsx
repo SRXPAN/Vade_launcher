@@ -215,7 +215,8 @@ function toWarsawDatetimeLocal(raw: string | null | undefined): string {
 function isClubWebsiteHttpUrl(qrText: string | undefined, siteUrl: string): boolean {
   const raw = (qrText ?? '').trim();
   if (!/^https?:\/\//i.test(raw)) return false;
-  if (!siteUrl.trim()) return true;
+  // Same rule as appendTvQrUtm: without a configured website URL no link gets UTM tags.
+  if (!siteUrl.trim()) return false;
   try {
     const qHost = new URL(raw).hostname.replace(/^www\./i, '').toLowerCase();
     const sHost = new URL(siteUrl.trim()).hostname.replace(/^www\./i, '').toLowerCase();

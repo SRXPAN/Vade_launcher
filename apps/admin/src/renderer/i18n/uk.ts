@@ -938,6 +938,7 @@ export const uk = {
   'tv.tickerTextPl': 'Текст (PL)',
   'tv.tickerTextUa': 'Текст (UA)',
   'tv.tickerTextEn': 'Текст (EN)',
+  'tv.tickerPublicHint': 'Тексти з Wi-Fi або паролем показуються лише в залі й не публікуються на сайт.',
   'tv.sceneOptLargeCounters': 'Великі лічильники «вільно / зайнято» у шапці',
   'tv.previewAtLabel': 'Що буде показано о',
   'tv.previewNowBtn': 'Зараз',

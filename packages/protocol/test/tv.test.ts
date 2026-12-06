@@ -13,13 +13,16 @@ import {
   isSafePublicTvImageRef,
   isSafeQrText,
   isSafeTvImageRef,
+  isSlideActiveAt,
   isSlideExpired,
+  isSlideInDateWindow,
   isValidTvScreenId,
   isWifiQrText,
   looksLikeWifiLabel,
   qrToSvg,
   qrToSvgDataUrl,
   resolveScreenState,
+  selectSceneSlides,
   resolveStreamEmbedUrl,
   sanitizePublicTvConfig,
   sanitizeQrText,
@@ -929,13 +932,135 @@ describe('Pure-TS ISO/IEC 18004 QR encoder', () => {
     expect(pub.screens?.[0]?.schedule).toEqual(clean.screens[0].schedule);
 
     // QR UTM appending (without duplication)
-    const first = appendTvQrUtm('https://vade.pl/#booking', 'lobby-1', 'https://www.vade.pl');
-    expect(first).toBe('https://vade.pl/?utm_source=tv&utm_medium=screen&utm_campaign=lobby-1#booking');
-    expect(appendTvQrUtm(first, 'lobby-1', 'https://vade.pl')).toBe(first);
-    expect(appendTvQrUtm('https://vade.pl/?utm_campaign=promo2026', 'lobby-1', 'https://vade.pl')).toBe(
-      'https://vade.pl/?utm_campaign=promo2026&utm_source=tv&utm_medium=screen',
+    const first = appendTvQrUtm('https://vade.example.test/#booking', 'lobby-1', 'https://www.vade.example.test');
+    expect(first).toBe('https://vade.example.test/?utm_source=tv&utm_medium=screen&utm_campaign=lobby-1#booking');
+    expect(appendTvQrUtm(first, 'lobby-1', 'https://vade.example.test')).toBe(first);
+    expect(appendTvQrUtm('https://vade.example.test/?utm_campaign=promo2026', 'lobby-1', 'https://vade.example.test')).toBe(
+      'https://vade.example.test/?utm_campaign=promo2026&utm_source=tv&utm_medium=screen',
     );
-    expect(appendTvQrUtm('https://instagram.com/vade', 'lobby-1', 'https://vade.pl')).toBe('https://instagram.com/vade');
-    expect(appendTvQrUtm('WIFI:T:WPA;S:VADE;P:123;;', 'lobby-1', 'https://vade.pl')).toBe('WIFI:T:WPA;S:VADE;P:123;;');
+    expect(appendTvQrUtm('https://instagram.com/vade', 'lobby-1', 'https://vade.example.test')).toBe('https://instagram.com/vade');
+    expect(appendTvQrUtm('WIFI:T:WPA;S:VADE;P:123;;', 'lobby-1', 'https://vade.example.test')).toBe('WIFI:T:WPA;S:VADE;P:123;;');
+  });
+});
+
+describe('TV scene schedule and banner timing (task 14)', () => {
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+  it('isSlideActiveAt: one rule for dates, weekdays and daily hours (Europe/Warsaw)', () => {
+    // 2026-12-04 is a Friday (5); Warsaw is UTC+1 in December, UTC+2 in summer.
+    const cases: Array<{ name: string; slide: Record<string, unknown>; iso: string; active: boolean }> = [
+      { name: 'banner without dates or hours', slide: {}, iso: '2026-12-04T12:00:00Z', active: true },
+      { name: 'startAt is inclusive', slide: { startAt: '2026-12-04T13:00' }, iso: '2026-12-04T12:00:00Z', active: true },
+      { name: 'before startAt', slide: { startAt: '2026-12-04T13:00' }, iso: '2026-12-04T11:59:59Z', active: false },
+      { name: 'endAt is exclusive', slide: { endAt: '2026-12-04T13:00' }, iso: '2026-12-04T12:00:00Z', active: false },
+      { name: 'just before endAt', slide: { endAt: '2026-12-04T13:00' }, iso: '2026-12-04T11:59:59Z', active: true },
+      { name: 'zoned endAt is respected', slide: { endAt: '2026-12-04T13:00:00Z' }, iso: '2026-12-04T12:30:00Z', active: true },
+      { name: 'weekday match', slide: { days: [5] }, iso: '2026-12-04T12:00:00Z', active: true },
+      { name: 'weekday mismatch', slide: { days: [1, 2] }, iso: '2026-12-04T12:00:00Z', active: false },
+      { name: 'weekday follows Warsaw, not UTC (Sat 00:30 local)', slide: { days: [6] }, iso: '2026-12-04T23:30:00Z', active: true },
+      { name: 'inside hours', slide: { timeFrom: '10:00', timeTo: '18:00' }, iso: '2026-12-04T16:59:00Z', active: true },
+      { name: 'timeTo is exclusive', slide: { timeFrom: '10:00', timeTo: '18:00' }, iso: '2026-12-04T17:00:00Z', active: false },
+      { name: 'across midnight, evening part', slide: { days: [5], timeFrom: '22:00', timeTo: '04:00' }, iso: '2026-12-04T22:30:00Z', active: true },
+      { name: 'across midnight, after midnight belongs to the start day', slide: { days: [5], timeFrom: '22:00', timeTo: '04:00' }, iso: '2026-12-05T02:00:00Z', active: true },
+      { name: 'across midnight, Saturday evening is not Friday', slide: { days: [5], timeFrom: '22:00', timeTo: '04:00' }, iso: '2026-12-05T22:30:00Z', active: false },
+      { name: 'only timeFrom: until midnight', slide: { timeFrom: '20:00' }, iso: '2026-12-04T22:59:00Z', active: true },
+      { name: 'only timeFrom: not the next morning', slide: { timeFrom: '20:00' }, iso: '2026-12-05T05:00:00Z', active: false },
+      { name: 'only timeTo: from midnight', slide: { timeTo: '09:00' }, iso: '2026-12-04T07:59:00Z', active: true },
+      { name: 'only timeTo: after it', slide: { timeTo: '09:00' }, iso: '2026-12-04T08:00:00Z', active: false },
+      { name: 'DST summer offset (UTC+2)', slide: { timeFrom: '10:00', timeTo: '11:00' }, iso: '2026-07-01T08:30:00Z', active: true },
+      { name: 'invalid hours are ignored', slide: { timeFrom: '25:00', timeTo: 'x' }, iso: '2026-12-04T03:00:00Z', active: true },
+    ];
+    for (const c of cases) {
+      expect(isSlideActiveAt(c.slide, new Date(c.iso)), c.name).toBe(c.active);
+    }
+    expect(isSlideInDateWindow({ startAt: '2026-12-04T13:00', endAt: '2026-12-04T14:00' }, Date.parse('2026-12-04T12:00:00Z'))).toBe(true);
+    // isSlideExpired agrees with the exclusive end: expired exactly when it stops being shown
+    expect(isSlideExpired({ endAt: '2026-12-04T13:00' }, new Date('2026-12-04T12:00:00Z'))).toBe(true);
+    expect(isSlideExpired({ endAt: '2026-12-04T13:00' }, new Date('2026-12-04T11:59:59Z'))).toBe(false);
+    expect(isSlideExpired({}, new Date())).toBe(false);
+  });
+
+  it('resolveScreenState table: first rule wins, empty days = every day, DST, unknown screen, public config', () => {
+    const cfg = sanitizeTvConfig({
+      seasonalTheme: 'snow',
+      scenes: [
+        { id: 'main', name: 'Main', type: 'map_promo' },
+        { id: 'happy', name: 'Happy hours', type: 'prices' },
+        { id: 'late', name: 'Late', type: 'night', options: { slideTag: 'late' } },
+      ],
+      screens: [
+        {
+          id: 'tv-1',
+          name: 'Hall',
+          sceneId: 'main',
+          schedule: [
+            { days: [], from: '23:00', to: '02:00', sceneId: 'late' },
+            { days: [], from: '16:00', to: '18:00', sceneId: 'happy' },
+            { days: [0], from: '00:00', to: '00:00', sceneId: 'happy' },
+          ],
+        },
+        // a spring-forward rule inside the skipped hour (02:00-03:00 does not exist on 2026-03-29)
+        { id: 'tv-dst', name: 'DST', sceneId: 'main', schedule: [{ days: [0], from: '02:15', to: '03:15', sceneId: 'happy' }] },
+      ],
+      slides: [
+        { id: 'plain', imageDataUrl: png, mode: 'image_only' },
+        { id: 'late-only', imageDataUrl: png, mode: 'image_only', tags: ['late'] },
+        { id: 'expired', imageDataUrl: png, mode: 'image_only', endAt: '2026-01-01T00:00' },
+        { id: 'off', enabled: false, imageDataUrl: png, mode: 'image_only' },
+      ],
+    });
+    const cases: Array<{ name: string; screen: string; iso: string; scene: string; slides: string[]; rule: string | null }> = [
+      { name: 'Fri 12:00: no rule -> default scene', screen: 'tv-1', iso: '2026-12-04T11:00:00Z', scene: 'main', slides: ['plain', 'late-only'], rule: null },
+      { name: 'Fri 16:30: empty days = every day', screen: 'tv-1', iso: '2026-12-04T15:30:00Z', scene: 'happy', slides: ['plain', 'late-only'], rule: '16:00' },
+      { name: 'Fri 23:30: overnight rule, night scene shows only its tag', screen: 'tv-1', iso: '2026-12-04T22:30:00Z', scene: 'late', slides: ['late-only'], rule: '23:00' },
+      { name: 'Sat 01:59: still the overnight rule after midnight', screen: 'tv-1', iso: '2026-12-05T00:59:00Z', scene: 'late', slides: ['late-only'], rule: '23:00' },
+      { name: 'Sat 02:00: overnight rule ended (to is exclusive)', screen: 'tv-1', iso: '2026-12-05T01:00:00Z', scene: 'main', slides: ['plain', 'late-only'], rule: null },
+      { name: 'Sun 00:30: earlier overnight rule wins over the whole-day Sunday rule', screen: 'tv-1', iso: '2026-12-05T23:30:00Z', scene: 'late', slides: ['late-only'], rule: '23:00' },
+      { name: 'Sun 12:00: from == to means the whole day', screen: 'tv-1', iso: '2026-12-06T11:00:00Z', scene: 'happy', slides: ['plain', 'late-only'], rule: '00:00' },
+      { name: 'DST spring 01:59 CET: before the rule', screen: 'tv-dst', iso: '2026-03-29T00:59:00Z', scene: 'main', slides: ['plain', 'late-only'], rule: null },
+      { name: 'DST spring 03:05 CEST: inside 02:15-03:15', screen: 'tv-dst', iso: '2026-03-29T01:05:00Z', scene: 'happy', slides: ['plain', 'late-only'], rule: '02:15' },
+      { name: 'DST spring 03:15 CEST: rule over', screen: 'tv-dst', iso: '2026-03-29T01:15:00Z', scene: 'main', slides: ['plain', 'late-only'], rule: null },
+      { name: 'DST autumn 02:30 CEST (first pass)', screen: 'tv-dst', iso: '2026-10-25T00:30:00Z', scene: 'happy', slides: ['plain', 'late-only'], rule: '02:15' },
+      { name: 'DST autumn 02:30 CET (repeated hour)', screen: 'tv-dst', iso: '2026-10-25T01:30:00Z', scene: 'happy', slides: ['plain', 'late-only'], rule: '02:15' },
+      { name: 'unknown screen -> first scene', screen: 'nope', iso: '2026-12-04T22:30:00Z', scene: 'main', slides: ['plain', 'late-only'], rule: null },
+    ];
+    const pub = toPublicTvConfig(cfg);
+    for (const c of cases) {
+      for (const [label, source] of [['local', cfg], ['public', pub]] as const) {
+        const r = resolveScreenState(source, c.screen, c.iso);
+        expect(r.scene.id, `${label}: ${c.name}`).toBe(c.scene);
+        expect(r.slides.map((s) => s.id), `${label}: ${c.name}`).toEqual(c.slides);
+        expect(r.matchedRule?.from ?? null, `${label}: ${c.name}`).toBe(c.rule);
+        expect(r.seasonalTheme, `${label}: ${c.name}`).toBe('snow');
+      }
+    }
+    // empty config: default map_promo scene, no slides, no theme
+    const empty = resolveScreenState({}, 'tv-1', '2026-12-04T12:00:00Z');
+    expect(empty).toMatchObject({ screenId: 'tv-1', scene: { id: DEFAULT_TV_SCENE_ID, type: 'map_promo' }, slides: [], seasonalTheme: 'none' });
+    // selectSceneSlides is the slide half of the same rule (used by the kiosk ?scene= preview)
+    expect(selectSceneSlides(cfg.slides, { type: 'night', options: { slideTag: 'late' } }, '2026-12-04T12:00:00Z').map((s) => s.id)).toEqual(['late-only']);
+  });
+
+  it('appendTvQrUtm: only club website links, never duplicated, existing UTM kept (any case)', () => {
+    const site = 'https://club.example.test';
+    expect(appendTvQrUtm('https://club.example.test/ceny', 'tv-1', site)).toBe(
+      'https://club.example.test/ceny?utm_source=tv&utm_medium=screen&utm_campaign=tv-1',
+    );
+    const once = appendTvQrUtm('https://www.club.example.test/?a=1#x', 'tv-1', site);
+    expect(once).toBe('https://www.club.example.test/?a=1&utm_source=tv&utm_medium=screen&utm_campaign=tv-1#x');
+    expect(appendTvQrUtm(once, 'tv-1', site)).toBe(once);
+    expect(appendTvQrUtm(once, 'other-screen', site)).toBe(once);
+    expect(appendTvQrUtm('https://club.example.test/?UTM_SOURCE=fb', 'tv-1', site)).toBe(
+      'https://club.example.test/?UTM_SOURCE=fb&utm_medium=screen&utm_campaign=tv-1',
+    );
+    // an invalid screen id never reaches the URL
+    expect(appendTvQrUtm('https://club.example.test/', '<x>', site)).toBe(
+      'https://club.example.test/?utm_source=tv&utm_medium=screen&utm_campaign=default',
+    );
+    // other hosts, unknown site, non-URL texts and Wi-Fi payloads stay untouched
+    expect(appendTvQrUtm('https://other.example.test/', 'tv-1', site)).toBe('https://other.example.test/');
+    expect(appendTvQrUtm('https://club.example.test/', 'tv-1', '')).toBe('https://club.example.test/');
+    expect(appendTvQrUtm('BEGIN:VCARD', 'tv-1', site)).toBe('BEGIN:VCARD');
+    expect(appendTvQrUtm('WIFI:T:WPA;S:x;P:https://club.example.test;;', 'tv-1', site)).toBe('WIFI:T:WPA;S:x;P:https://club.example.test;;');
   });
 });

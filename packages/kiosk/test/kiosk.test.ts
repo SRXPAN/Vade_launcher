@@ -1393,6 +1393,37 @@ describe('@vade/kiosk scene helpers and modules (task 13 port)', () => {
     expect(filterActiveSlides(slides, siteCfg, 'night', Date.parse('2026-12-24T19:30:00Z'))).toEqual([]);
   });
 
+  it('filterActiveSlides uses the same weekday / daily hours rule as resolveScreenState (task 14)', () => {
+    // 2026-12-25 is a Friday (5); Warsaw = UTC+1
+    const slides = [
+      { id: 'fri-night', imageDataUrl: PNG_DATA_URL, days: [5], timeFrom: '22:00', timeTo: '04:00' },
+      { id: 'weekday-day', imageDataUrl: PNG_DATA_URL, days: [1, 2, 3, 4, 5], timeFrom: '10:00', timeTo: '18:00' },
+      { id: 'always', imageDataUrl: PNG_DATA_URL },
+    ];
+    const ids = (iso: string) => filterActiveSlides(slides, siteCfg, undefined, Date.parse(iso)).map((s) => s.id);
+    expect(ids('2026-12-25T12:00:00Z')).toEqual(['weekday-day', 'always']); // Fri 13:00
+    expect(ids('2026-12-25T21:30:00Z')).toEqual(['fri-night', 'always']); // Fri 22:30
+    expect(ids('2026-12-26T02:00:00Z')).toEqual(['fri-night', 'always']); // Sat 03:00, still Friday's night
+    expect(ids('2026-12-26T12:00:00Z')).toEqual(['always']); // Sat 13:00
+  });
+
+  it('ticker: escaped text in the kiosk language, length-bounded speed, hidden when off or empty (task 15)', async () => {
+    const { pickTickerText, renderTicker } = await import('../src/ticker');
+    const ticker = { enabled: true, speed: 9999, text: { pl: 'PL <img src=x onerror=alert(1)>', ua: 'UA', en: '' } };
+    expect(pickTickerText(ticker, 'uk')).toBe('UA');
+    expect(pickTickerText(ticker, 'en')).toBe('PL <img src=x onerror=alert(1)>'); // falls back to another language
+    expect(pickTickerText({ ...ticker, enabled: false }, 'pl')).toBe('');
+    const el = makeMockElement('tvTicker') as unknown as HTMLElement;
+    renderTicker(el, ticker, 'pl');
+    expect(el.hidden).toBe(false);
+    expect(el.innerHTML).toContain('&lt;img');
+    expect(el.innerHTML).not.toContain('<img');
+    expect(el.innerHTML).not.toMatch(/\bstyle\s*=/i);
+    renderTicker(el, { enabled: true, speed: 50, text: {} }, 'pl');
+    expect(el.hidden).toBe(true);
+    expect(el.innerHTML).toBe('');
+  });
+
   it('stream scene: own https Twitch/YouTube URL or the club stream only while it is on; never an arbitrary iframe src', () => {
     const now = new Date('2026-12-24T17:30:00Z');
     const content = (liveStream: Record<string, unknown>) => ({ siteContent: { liveStream }, now }) as never;

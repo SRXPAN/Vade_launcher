@@ -940,6 +940,7 @@ export const pl: Record<I18nKey, string> = {
   'tv.tickerTextPl': 'Tekst (PL)',
   'tv.tickerTextUa': 'Tekst (UA)',
   'tv.tickerTextEn': 'Tekst (EN)',
+  'tv.tickerPublicHint': 'Teksty z Wi-Fi lub hasłem są pokazywane tylko w sali i nie trafiają na stronę.',
   'tv.sceneOptLargeCounters': 'Duże liczniki «wolne / zajęte» w nagłówku',
   'tv.previewAtLabel': 'Co będzie pokazane o',
   'tv.previewNowBtn': 'Teraz',

@@ -246,6 +246,71 @@ describe('public status for the website', () => {
     expect(fromRaw.scenes).toEqual([{ id: 'a', type: 'night', options: { dimOpacity: 0.9 } }]);
   });
 
+  it('publishes schedules, seasonal theme, crop and ticker without names, Wi-Fi texts or unknown fields (tasks 14-15)', () => {
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+    const local = {
+      ...defaultTvConfig(),
+      seasonalTheme: 'snow',
+      ticker: {
+        enabled: true,
+        speed: 90,
+        text: { pl: 'Turniej w sobotę <b>', ua: 'WIFI:T:WPA;S:VADE;P:TEST-secret-pass;;', en: 'Wi-Fi: VADE / TEST-secret-pass' },
+        note: 'Ivan 192.0.2.10',
+      },
+      scenes: [
+        { id: 'hall', name: 'Зал біля каси Івана', type: 'map_promo', options: { largeCounters: true } },
+        { id: 'night', name: 'Night for Ivan', type: 'night' },
+      ],
+      screens: [
+        {
+          id: 'lobby-1',
+          name: 'Фойє біля каси Івана',
+          sceneId: 'hall',
+          seasonalTheme: 'halloween',
+          schedule: [{ days: [5, 6], from: '22:00', to: '06:00', sceneId: 'night', name: 'Ivan rule', ip: '192.0.2.11' }],
+          ip: '192.0.2.12',
+        },
+      ],
+      slides: [
+        {
+          id: 's1',
+          enabled: true,
+          imageDataUrl: png,
+          mode: 'image_only',
+          focusX: 30,
+          focusY: 70,
+          zoom: 1.5,
+          days: [1, 2],
+          timeFrom: '10:00',
+          timeTo: '18:00',
+          note: 'Ivan 02:00:00:00:00:01',
+        },
+        // a LAN-only video asset never reaches the website (only /media/ videos do)
+        { id: 's2', enabled: true, imageDataUrl: '/tv-assets/0123456789abcdef.mp4', mode: 'image_only' },
+      ],
+    };
+    const pub = toPublicTvConfig(local as unknown as Parameters<typeof toPublicTvConfig>[0]);
+    const json = JSON.stringify(pub);
+    for (const secret of ['Фойє', 'Івана', 'Ivan', '192.0.2.', '02:00:00:00:00:01', 'TEST-secret-pass', 'WIFI:', '/tv-assets/']) {
+      expect(json, secret).not.toContain(secret);
+    }
+    expect(json).not.toMatch(/"name"|"ip"|"note"|localServer/);
+    expect(pub.seasonalTheme).toBe('snow');
+    expect(pub.ticker).toEqual({ enabled: true, speed: 90, text: { pl: 'Turniej w sobotę <b>' } });
+    expect(pub.screens).toEqual([
+      {
+        id: 'lobby-1',
+        sceneId: 'hall',
+        seasonalTheme: 'halloween',
+        schedule: [{ days: [5, 6], from: '22:00', to: '06:00', sceneId: 'night' }],
+      },
+    ]);
+    expect(pub.slides[0]).toMatchObject({ focusX: 30, focusY: 70, zoom: 1.5, days: [1, 2], timeFrom: '10:00', timeTo: '18:00' });
+    expect(pub.slides[1].imageDataUrl).toBe('');
+    // The site-side sanitizer (same function, generated) gives the same result from a raw POST.
+    expect(sanitizePublicTvConfig(JSON.parse(JSON.stringify(local)), pub.updatedAt)).toEqual(pub);
+  });
+
   it('strips IPs, MACs, PC names, and service notes from public map layout', () => {
     const res = toPublicMapLayout({
       version: 1,
@@ -620,6 +685,14 @@ describe('generated site schema bundles', () => {
             { id: 'w', qrText: 'WIFI:T:WPA;S:VADE;P:123;;', scope: 'public' },
             { id: 'p', qrText: 'https://vade.pl', bgColor: '#ABCDEF', qrImageDataUrl: png },
           ],
+        },
+        {
+          schemaVersion: 3,
+          seasonalTheme: 'halloween',
+          ticker: { enabled: true, speed: 999, text: { pl: ' Hej ', uk: 'WIFI:S:x;;', en: 'E'.repeat(900) } },
+          slides: [{ id: 's', imageDataUrl: png, focusX: -5, focusY: 'x', zoom: 9, days: [7, 0, 0], timeFrom: '9:00', timeTo: '24:00' }],
+          scenes: [{ id: 'n', name: 'Leak', type: 'night' }],
+          screens: [{ id: 'tv-1', name: 'Leak', sceneId: 'n', seasonalTheme: 'snow', schedule: [{ days: [1], from: '1:00', to: '2:00', sceneId: 'n' }, { from: 'x' }] }],
         },
       ];
       for (const payload of tvPayloads) {

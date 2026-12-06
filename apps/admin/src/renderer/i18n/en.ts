@@ -940,6 +940,7 @@ export const en: Record<I18nKey, string> = {
   'tv.tickerTextPl': 'Text (PL)',
   'tv.tickerTextUa': 'Text (UA)',
   'tv.tickerTextEn': 'Text (EN)',
+  'tv.tickerPublicHint': 'Texts that mention Wi-Fi or a password are shown in the hall only and are not published to the website.',
   'tv.sceneOptLargeCounters': 'Large Free / Occupied counters in header',
   'tv.previewAtLabel': 'Simulate at',
   'tv.previewNowBtn': 'Now',

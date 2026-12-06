@@ -330,13 +330,16 @@ function sanitizeTicker(raw: unknown): TvTickerConfig | undefined {
   return { enabled, speed, text };
 }
 
-/** Public ticker: same rules as slide titles — a text with a Wi-Fi payload never leaves the LAN. */
+/**
+ * Public ticker: a text with a Wi-Fi payload (`WIFI:`) or that mentions Wi-Fi / a password never leaves the LAN
+ * (the hall screens still show it); the website /tv page is public.
+ */
 function toPublicTicker(ticker: TvTickerConfig | undefined): TvTickerConfig | undefined {
   if (!ticker) return undefined;
   const text: TvTickerText = {};
   for (const key of ['pl', 'ua', 'en'] as const) {
     const v = ticker.text[key];
-    if (v && !isWifiQrText(v)) text[key] = v;
+    if (v && !isWifiQrText(v) && !looksLikeWifiLabel(v)) text[key] = v;
   }
   return { enabled: ticker.enabled, speed: ticker.speed, text };
 }

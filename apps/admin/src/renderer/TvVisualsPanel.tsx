@@ -106,6 +106,9 @@ export function TvVisualsPanel({ draft, tr, mutateDraft }: Props) {
           />
         </div>
       </div>
+      <div className="hint" style={{ marginTop: 6 }}>
+        {tr('tv.tickerPublicHint')}
+      </div>
     </section>
   );
 }
