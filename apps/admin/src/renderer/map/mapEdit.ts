@@ -272,6 +272,74 @@ export function resizeGrid(l: MapLayout, cols: number, rows: number): MapLayout 
   return c === l.cols && r === l.rows ? l : { ...l, cols: c, rows: r };
 }
 
+/** Whole-map transforms: clockwise rotations (screen coordinates, y down) and mirrors. */
+export type MapTransform = 'rot90' | 'rot180' | 'rot270' | 'flipH' | 'flipV';
+
+/**
+ * Landmarks whose glyph shows a direction (an arrow, a door, steps, the side a seat or a screen faces): they turn
+ * with the map. Symbols (WC, admin, bar, fridge, pouf, server, extinguisher) keep their rotation so they stay upright.
+ */
+const DIRECTIONAL_LANDMARKS: ReadonlySet<LandmarkKind> = new Set<LandmarkKind>(['entrance', 'exit', 'stairs', 'sofa', 'console', 'playstation']);
+
+/** True when the transform keeps the grid inside MAP_LIMITS (a quarter turn swaps columns and rows). */
+export function canTransformLayout(l: Pick<MapLayout, 'cols' | 'rows'>, op: MapTransform): boolean {
+  if (op !== 'rot90' && op !== 'rot270') return true;
+  return l.cols <= MAP_LIMITS.maxRows && l.rows <= MAP_LIMITS.maxCols && l.cols >= MAP_LIMITS.minRows && l.rows >= MAP_LIMITS.minCols;
+}
+
+/**
+ * Rotates or mirrors the whole map: PCs, walls, zone boxes, landmarks (directional ones turn with the map, symbols
+ * stay upright) and labels (moved, text stays readable). A quarter turn swaps columns and rows. Returns the layout unchanged when the
+ * rotated grid would not fit MAP_LIMITS.
+ */
+export function transformLayout(l: MapLayout, op: MapTransform): MapLayout {
+  if (!canTransformLayout(l, op)) return l;
+  const W = l.cols;
+  const H = l.rows;
+  const pt = (x: number, y: number): { x: number; y: number } => {
+    switch (op) {
+      case 'rot90':
+        return { x: H - y, y: x };
+      case 'rot180':
+        return { x: W - x, y: H - y };
+      case 'rot270':
+        return { x: y, y: W - x };
+      case 'flipH':
+        return { x: W - x, y };
+      case 'flipV':
+        return { x, y: H - y };
+    }
+  };
+  // Landmark glyphs point down at rot 0 and turn clockwise (SVG rotate).
+  const turn = (rot: Rotation): Rotation => {
+    const r =
+      op === 'rot90' ? rot + 90 : op === 'rot180' ? rot + 180 : op === 'rot270' ? rot + 270 : op === 'flipH' ? 360 - rot : 180 - rot;
+    return ((((r % 360) + 360) % 360) as Rotation);
+  };
+  const quarter = op === 'rot90' || op === 'rot270';
+  return {
+    ...l,
+    cols: quarter ? H : W,
+    rows: quarter ? W : H,
+    pcs: l.pcs.map((p) => {
+      const c = pt(p.x + 0.5, p.y + 0.5);
+      return { ...p, x: c.x - 0.5, y: c.y - 0.5 };
+    }),
+    walls: l.walls.map((w) => {
+      const a = pt(w.x1, w.y1);
+      const b = pt(w.x2, w.y2);
+      return a.x > b.x || a.y > b.y ? { x1: b.x, y1: b.y, x2: a.x, y2: a.y } : { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
+    }),
+    landmarks: l.landmarks.map((m) => ({ ...m, ...pt(m.x, m.y), rot: DIRECTIONAL_LANDMARKS.has(m.kind) ? turn(m.rot) : m.rot })),
+    labels: l.labels.map((t) => ({ ...t, ...pt(t.x, t.y) })),
+    zones: l.zones.map((z) => {
+      const a = pt(z.x, z.y);
+      const b = pt(z.x + z.w, z.y + z.h);
+      return { ...z, x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
+    }),
+  };
+}
+
 /** Table numbers whose cells intersect the rectangle (grid units, any corner order). */
 export function pcsInRect(l: MapLayout, ax: number, ay: number, bx: number, by: number): number[] {
   const [x0, x1] = ax < bx ? [ax, bx] : [bx, ax];

@@ -77,6 +77,11 @@ const ACTIONS: PcAction[] = ['wake', 'test', 'run', 'cancel', 'sleep', 'hibernat
 
 app.setName('Vade Launcher'); // userData = %APPDATA%\Vade Launcher
 app.setAppUserModelId('ua.vade.launcher');
+// The window is a local file:// page that embeds the LAN TV kiosk (http://127.0.0.1:<port>) in an iframe and shows
+// banner images from http://<LAN IP>:<port>. Chromium's Local Network Access checks (Electron 45 / Chromium 156)
+// treat those as local-network requests that need a permission an Electron file:// page cannot be granted, so the
+// TV live preview stayed blank. The renderer only ever loads the app's own local content, so the checks are off.
+app.commandLine.appendSwitch('disable-features', 'LocalNetworkAccessChecks,LocalNetworkAccessForSubframeNavigations');
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;

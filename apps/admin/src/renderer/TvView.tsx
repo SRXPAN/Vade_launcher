@@ -6,9 +6,12 @@ import {
   Calendar,
   Camera,
   Check,
+  ChevronDown,
   CircleCheck,
   CircleX,
+  Clock,
   Copy,
+  Crop,
   Crosshair,
   ExternalLink,
   Film,
@@ -16,9 +19,11 @@ import {
   Globe,
   ImagePlus,
   Layers,
+  LayoutGrid,
   LoaderCircle,
   Lock,
   Monitor,
+  Palette,
   Pencil,
   Plus,
   Power,
@@ -28,6 +33,7 @@ import {
   RotateCcw,
   Send,
   Settings,
+  Share2,
   Sparkles,
   Trash2,
   Tv,
@@ -138,10 +144,22 @@ const STUDIO_SCENE_TYPE_KEY: Record<TvSceneType, string> = {
   tournament: 'tv.sceneType.tournament',
 };
 
-function LayoutMiniWireframe({ type }: { type: TvSceneType }) {
+const STUDIO_SCENE_DESC_KEY: Record<TvSceneType, string> = {
+  map_promo: 'tv.layoutDesc.map_promo',
+  map_only: 'tv.layoutDesc.map_only',
+  promo_full: 'tv.layoutDesc.promo_full',
+  prices: 'tv.layoutDesc.prices',
+  stream: 'tv.layoutDesc.stream',
+  announcement: 'tv.layoutDesc.announcement',
+  night: 'tv.layoutDesc.night',
+  tournament: 'tv.layoutDesc.tournament',
+};
+
+function LayoutMiniWireframe({ type, large }: { type: TvSceneType; large?: boolean }) {
+  const cls = large ? 'tv-mini-wire tv-mini-wire-lg' : 'tv-mini-wire';
   if (type === 'map_promo') {
     return (
-      <div className="tv-mini-wire wire-map-promo" aria-hidden="true">
+      <div className={`${cls} wire-map-promo`} aria-hidden="true">
         <span className="wire-box wire-map" />
         <span className="wire-side">
           <span className="wire-box wire-slide" />
@@ -152,28 +170,28 @@ function LayoutMiniWireframe({ type }: { type: TvSceneType }) {
   }
   if (type === 'map_only') {
     return (
-      <div className="tv-mini-wire wire-single" aria-hidden="true">
+      <div className={`${cls} wire-single`} aria-hidden="true">
         <span className="wire-box wire-map" />
       </div>
     );
   }
   if (type === 'promo_full') {
     return (
-      <div className="tv-mini-wire wire-single" aria-hidden="true">
+      <div className={`${cls} wire-single`} aria-hidden="true">
         <span className="wire-box wire-slide" />
       </div>
     );
   }
   if (type === 'night') {
     return (
-      <div className="tv-mini-wire wire-single" aria-hidden="true">
+      <div className={`${cls} wire-single`} aria-hidden="true">
         <span className="wire-box wire-night" />
       </div>
     );
   }
   if (type === 'prices') {
     return (
-      <div className="tv-mini-wire wire-cols-3" aria-hidden="true">
+      <div className={`${cls} wire-cols-3`} aria-hidden="true">
         <span className="wire-box" />
         <span className="wire-box" />
         <span className="wire-box" />
@@ -182,14 +200,14 @@ function LayoutMiniWireframe({ type }: { type: TvSceneType }) {
   }
   if (type === 'tournament') {
     return (
-      <div className="tv-mini-wire wire-rows-2" aria-hidden="true">
+      <div className={`${cls} wire-rows-2`} aria-hidden="true">
         <span className="wire-box wire-accent" />
         <span className="wire-box" />
       </div>
     );
   }
   return (
-    <div className="tv-mini-wire wire-single" aria-hidden="true">
+    <div className={`${cls} wire-single`} aria-hidden="true">
       <span className={`wire-box ${type === 'announcement' ? 'wire-warn' : 'wire-accent'}`} />
     </div>
   );
@@ -432,9 +450,43 @@ function QrCardPreview({ card, emptyText, compact }: { card: TvQrCard; emptyText
   );
 }
 
-function LiveTvPreviewFrame({ url, title, reloadKey }: { url: string; title: string; reloadKey: string }) {
+/** How long the live preview waits for the kiosk's `vade-kiosk-ready` message before falling back to the built-in preview. */
+const LIVE_PREVIEW_READY_TIMEOUT_MS = 10_000;
+
+function LiveTvPreviewFrame({
+  url,
+  title,
+  reloadKey,
+  onFailed,
+}: {
+  url: string;
+  title: string;
+  reloadKey: string;
+  /** Called when the kiosk never reports that it rendered: the frame failed to load (a blank page) or its script did not run. */
+  onFailed: () => void;
+}) {
   const wrapRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const onFailedRef = useRef(onFailed);
+  onFailedRef.current = onFailed;
   const [scale, setScale] = useState(0.5);
+
+  useEffect(() => {
+    let ready = false;
+    const onMessage = (e: MessageEvent) => {
+      if (!frameRef.current || e.source !== frameRef.current.contentWindow) return;
+      const data = e.data as { type?: unknown } | null;
+      if (data && typeof data === 'object' && data.type === 'vade-kiosk-ready') ready = true;
+    };
+    window.addEventListener('message', onMessage);
+    const timer = setTimeout(() => {
+      if (!ready) onFailedRef.current();
+    }, LIVE_PREVIEW_READY_TIMEOUT_MS);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      clearTimeout(timer);
+    };
+  }, [reloadKey]);
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -453,8 +505,10 @@ function LiveTvPreviewFrame({ url, title, reloadKey }: { url: string; title: str
   return (
     <div ref={wrapRef} className="tv-live-frame-wrap">
       <iframe
+        ref={frameRef}
         key={reloadKey}
         src={url}
+        allow="local-network-access; local-network; loopback-network"
         title={title}
         className="tv-live-frame"
         style={{ transform: `scale(${scale})` }}
@@ -474,6 +528,12 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
   const [inspector, setInspector] = useState<InspectorTab>('slides');
   const [setupTab, setSetupTab] = useState<SetupTab>('lan');
   const [addScreenOpen, setAddScreenOpen] = useState(false);
+  const [layoutPickerOpen, setLayoutPickerOpen] = useState(false);
+  const [renamingScreen, setRenamingScreen] = useState(false);
+  const [previewTimeOpen, setPreviewTimeOpen] = useState(false);
+  const [dropActive, setDropActive] = useState(false);
+  const [slideSpoiler, setSlideSpoiler] = useState<Record<string, 'crop' | 'schedule' | null>>({});
+  const [qrStyleOpen, setQrStyleOpen] = useState<Record<string, boolean>>({});
 
   const [saved, setSaved] = useState<TvDisplayConfig | null>(null);
   const [draft, setDraft] = useState<TvDisplayConfig | null>(null);
@@ -498,6 +558,8 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
   const [previewAtInput, setPreviewAtInput] = useState<string>('');
   const [previewManualScene, setPreviewManualScene] = useState(false);
   const [previewSeq, setPreviewSeq] = useState(0);
+  /** reloadKey of the live preview frame that never reported ready (then the built-in preview is shown). */
+  const [livePreviewFailedKey, setLivePreviewFailedKey] = useState<string | null>(null);
   const [expandedScheduleScreenId, setExpandedScheduleScreenId] = useState<string | null>(null);
   const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
   const [mediaPickerItems, setMediaPickerItems] = useState<MediaItem[]>([]);
@@ -1213,6 +1275,49 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
     }));
   };
 
+  const handleAddQrPreset = (preset: 'wifi' | 'site' | 'social' | 'upload') => {
+    requireOwner(tr('tv.unlockHint'), () => {
+      if (!draft || draft.qrCards.length >= TV_LIMITS.maxQrCards) return;
+      const id = nextUniqueId(
+        'qr',
+        draft.qrCards.map((c) => c.id),
+      );
+      const isWifi = preset === 'wifi';
+      const isSite = preset === 'site';
+      const isSocial = preset === 'social';
+      const isUpload = preset === 'upload';
+      const label =
+        isWifi
+          ? tr('tv.qrPresetWifi')
+          : isSite
+            ? tr('tv.qrPresetSite')
+            : isSocial
+              ? tr('tv.qrPresetSocial')
+              : tr('tv.qrPresetUpload');
+      const bgColor = isWifi ? '#132238' : isSite ? '#0f242c' : isSocial ? '#221536' : '#161b26';
+      mutateDraft((next) => {
+        if (next.qrCards.length >= TV_LIMITS.maxQrCards) return;
+        next.qrCards.push({
+          id,
+          enabled: true,
+          label,
+          sublabel: '',
+          qrSource: isUpload ? 'upload' : 'generate',
+          qrText: isSite ? settings.site.url.trim() : '',
+          bgType: 'color',
+          bgColor,
+          scope: isWifi || isUpload ? 'lan' : 'both',
+        });
+      });
+      if (isWifi) {
+        patchWifiDraft(id, { open: true });
+      }
+    });
+  };
+
+  const screenDisplayName = (scr: { id: string; name?: string }) =>
+    scr.name?.trim() || (scr.id === DEFAULT_TV_SCREEN_ID ? tr('tv.defaultScreenName') : scr.id);
+
   if (!draft) {
     return <div className="loading">...</div>;
   }
@@ -1257,6 +1362,8 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
     return `http://127.0.0.1:${serverStatus.port}/?${params.toString()}`;
   })();
   const livePreviewReloadKey = `${livePreviewUrl}|${previewSeq}`;
+  const livePreviewFailed = livePreviewFailedKey === livePreviewReloadKey;
+  const showLivePreview = serverRunning && Boolean(livePreviewUrl) && !livePreviewFailed;
 
   const studioScreens: TvScreenStatus[] =
     displayedScreens.length > 0
@@ -1276,7 +1383,7 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
         ];
   const activeScreenStatus = studioScreens.find((s) => s.id === previewScreenId) ?? studioScreens[0];
   const activeCfgScreen = (draft.screens ?? []).find((s) => s.id === previewScreenId);
-  const activeScreenLabel = activeScreenStatus?.name || previewScreenId;
+  const activeScreenLabel = activeScreenStatus ? screenDisplayName(activeScreenStatus) : tr('tv.defaultScreenName');
   const activeScreenCanControl = Boolean(serverRunning && isValidTvScreenId(previewScreenId));
   const slideLayoutSupportsSlides =
     activePreviewScene.type === 'map_promo' || activePreviewScene.type === 'promo_full' || activePreviewScene.type === 'night';
@@ -1351,11 +1458,12 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                   onClick={() => {
                     setPreviewScreenId(scr.id);
                     setPreviewManualScene(false);
+                    setRenamingScreen(false);
                     if (mode === 'setup') setMode('studio');
                   }}
                 >
                   <span className={`tv-screen-dot ${scr.online ? 'on' : 'off'}`} />
-                  <span>{scr.name || scr.id}</span>
+                  <span>{screenDisplayName(scr)}</span>
                   <span className="tv-screen-layout-tag">{tr(STUDIO_SCENE_TYPE_KEY[scrScene.type])}</span>
                 </button>
               );
@@ -1825,7 +1933,54 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
       )}
 
       {/* Registered TV Screens table (LAN SSE + remote site heartbeats + saved screen names) */}
-      {setupTab === 'displays' && (
+      {setupTab === 'displays' && (() => {
+        const connectUrl =
+          resolveDisplayKioskUrl(DEFAULT_TV_SCREEN_ID) ??
+          (serverUrls[0] ? `${serverUrls[0].replace(/\/$/, '')}/` : `http://127.0.0.1:${draft.localServerPort}/`);
+        const connectQr = safeQrDataUrl(connectUrl);
+        return (
+          <>
+            <section className="section tv-connect-card">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+                <h2 style={{ margin: 0 }}>
+                  <Tv size={17} /> {tr('tv.connectGuideTitle')}
+                </h2>
+                <span className="spacer" />
+                <button type="button" className="btn small primary" onClick={() => setMode('studio')}>
+                  <LayoutGrid size={13} /> {tr('tv.backToStudioBtn')}
+                </button>
+              </div>
+              <div className="tv-connect-steps">
+                <div className="tv-connect-step">
+                  <strong>{tr('tv.connectStep1Title')}</strong>
+                  <p className="hint" style={{ margin: 0 }}>{tr('tv.connectStep1Desc')}</p>
+                  <div className="tv-connect-url-row">
+                    <code className="mono">{connectUrl}</code>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => handleCopyUrl(connectUrl)}
+                      title={tr('tv.copyUrl')}
+                    >
+                      {copiedUrl === connectUrl ? <Check size={13} color="var(--ok)" /> : <Copy size={13} />}
+                    </button>
+                  </div>
+                  {connectQr.dataUrl && (
+                    <div className="tv-connect-qr">
+                      <img src={connectQr.dataUrl} alt="TV QR" />
+                    </div>
+                  )}
+                </div>
+                <div className="tv-connect-step">
+                  <strong>{tr('tv.connectStep2Title')}</strong>
+                  <p className="hint" style={{ margin: 0 }}>{tr('tv.connectStep2Desc')}</p>
+                </div>
+                <div className="tv-connect-step">
+                  <strong>{tr('tv.connectStep3Title')}</strong>
+                  <p className="hint" style={{ margin: 0 }}>{tr('tv.connectStep3Desc')}</p>
+                </div>
+              </div>
+            </section>
       <section className="section">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 4 }}>
           <h2 style={{ margin: 0 }}>
@@ -2234,7 +2389,9 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
           )}
         </div>
       </section>
-      )}
+          </>
+        );
+      })()}
 
       {/* TV Scenes Editor (all scenes in setup view) */}
       {setupTab === 'scenes' && (
@@ -2255,79 +2412,109 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
         </div>
       )}
 
-      {/* Studio view: Visual Layout Strip + Interactive Live Canvas + Contextual Inspector */}
+      {/* Studio view: 3-step Flow Bar + Interactive Live Canvas + Contextual Inspector */}
       {mode === 'studio' && (
       <div className="tv-studio-body">
-        <div className="tv-layout-strip">
-          <div className="tv-layout-strip-head">
-            <span>
-              {tr('tv.layoutLabel')} <strong>{activeScreenLabel}</strong>
-            </span>
-            <span className="dim">{tr('tv.subtitle')}</span>
-            <span className="spacer" />
-            {dirty && (
-              <div className="tv-dirty-banner">
-                <span>{tr('tv.unsavedPreviewHint')}</span>
-                <button type="button" className="btn small primary" disabled={saving} onClick={handleSave}>
-                  {tr('tv.saveApplyBtn')}
-                </button>
-              </div>
-            )}
+        <div className="tv-flow-bar">
+          <div className="tv-flow-step">
+            <span className="tv-flow-step-num">{tr('tv.step1Label')}</span>
+            <div className="tv-flow-step-body">
+              <span className={`tv-screen-dot ${activeScreenStatus?.online ? 'on' : 'off'}`} />
+              {renamingScreen ? (
+                <input
+                  autoFocus
+                  className="input"
+                  style={{ height: 28, minWidth: 130, maxWidth: 190 }}
+                  maxLength={60}
+                  value={activeScreenStatus?.name ?? ''}
+                  placeholder={tr('tv.defaultScreenName')}
+                  onChange={(e) => handleScreenNameChange(previewScreenId, e.target.value)}
+                  onBlur={() => setRenamingScreen(false)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === 'Escape') setRenamingScreen(false);
+                  }}
+                />
+              ) : (
+                <>
+                  <strong>{activeScreenLabel}</strong>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 24, height: 24 }}
+                    title={tr('tv.renameScreenTitle')}
+                    onClick={() => setRenamingScreen(true)}
+                  >
+                    <Pencil size={12} />
+                  </button>
+                </>
+              )}
+            </div>
           </div>
-          <div className="tv-layout-grid">
-            {TV_SCENE_TYPES.map((typeKey) => {
-              const isAct = activePreviewScene.type === typeKey;
-              return (
+
+          <ArrowRight size={15} className="tv-flow-arrow" />
+
+          <div className="tv-flow-step">
+            <span className="tv-flow-step-num">{tr('tv.step2Label')}</span>
+            <div className="tv-flow-step-body">
+              <LayoutMiniWireframe type={activePreviewScene.type} />
+              <strong>{tr(STUDIO_SCENE_TYPE_KEY[activePreviewScene.type])}</strong>
+              <button type="button" className="btn small" onClick={() => setLayoutPickerOpen(true)}>
+                <LayoutGrid size={13} /> {tr('tv.changeLayoutBtn')}
+              </button>
+            </div>
+          </div>
+
+          <ArrowRight size={15} className="tv-flow-arrow" />
+
+          <div className="tv-flow-step tv-flow-step-grow">
+            <span className="tv-flow-step-num">{tr('tv.step3Label')}</span>
+            <div className="tv-flow-step-body">
+              <span className="dim" style={{ fontSize: 12 }}>
+                {tr('tv.previewSummary', { slides: effectivePreviewSlides.length, cards: enabledCards.length })}
+              </span>
+              <span className="spacer" />
+              {dirty ? (
                 <button
-                  key={typeKey}
                   type="button"
-                  className={`tv-layout-tile ${isAct ? 'active' : ''}`}
-                  onClick={() => applyLayoutToActiveScreen(typeKey)}
+                  className="btn small primary tv-apply-pulse"
+                  title={tr('tv.unsavedPreviewHint')}
+                  disabled={saving}
+                  onClick={handleSave}
                 >
-                  <LayoutMiniWireframe type={typeKey} />
-                  <span>{tr(STUDIO_SCENE_TYPE_KEY[typeKey])}</span>
+                  <Check size={13} /> {tr('tv.saveApplyBtn')}
                 </button>
-              );
-            })}
+              ) : (
+                <span className="tv-saved-pill">
+                  <CircleCheck size={13} /> {tr('tv.savedReadyBadge')}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
         <div className="tv-studio-stage">
           <div className="tv-canvas-col" ref={previewCardRef}>
       <section className="section">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
           <h2 style={{ margin: 0 }}>
-            <Monitor size={17} /> {tr('tv.previewTitle')} · {activeScreenLabel}
+            <Monitor size={17} /> {activeScreenLabel}
           </h2>
-          <span className="pill">{tr(STUDIO_SCENE_TYPE_KEY[activePreviewScene.type])}</span>
-          <span className="hint" style={{ margin: 0 }}>
-            {tr('tv.previewSummary', { slides: effectivePreviewSlides.length, cards: enabledCards.length })}
-          </span>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-            <span className="muted">{tr('tv.previewAtLabel')}:</span>
-            <input
-              type="datetime-local"
-              className="input mono"
-              style={{ width: 175 }}
-              value={previewAtInput}
-              onChange={(e) => {
-                setPreviewAtInput(e.target.value);
-                setPreviewManualScene(false);
-              }}
-            />
-          </label>
-          {previewAtInput && (
-            <button
-              type="button"
-              className="btn small"
-              onClick={() => {
-                setPreviewAtInput('');
-                setPreviewManualScene(false);
-              }}
-            >
-              {tr('tv.previewNowBtn')}
-            </button>
-          )}
+          <button
+            type="button"
+            className="pill tv-layout-pill-btn"
+            onClick={() => setLayoutPickerOpen(true)}
+            title={tr('tv.changeLayoutBtn')}
+          >
+            {tr(STUDIO_SCENE_TYPE_KEY[activePreviewScene.type])}
+          </button>
+          <span className="spacer" />
+          <button
+            type="button"
+            className={`btn small${previewTimeOpen || previewAtInput ? ' primary' : ''}`}
+            onClick={() => setPreviewTimeOpen((v) => !v)}
+          >
+            <Clock size={13} /> {tr('tv.previewTimeToggle')}
+          </button>
           <button
             type="button"
             className="btn small"
@@ -2341,7 +2528,6 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
           >
             <ExternalLink size={13} /> {tr('tv.previewOpenScene')}
           </button>
-          <span className="spacer" />
           {effectivePreviewSlides.length > 1 && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               {effectivePreviewSlides.map((s, idx) => (
@@ -2364,6 +2550,35 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
             </div>
           )}
         </div>
+        {(previewTimeOpen || previewAtInput) && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+              <span className="muted">{tr('tv.previewAtLabel')}:</span>
+              <input
+                type="datetime-local"
+                className="input mono"
+                style={{ width: 175 }}
+                value={previewAtInput}
+                onChange={(e) => {
+                  setPreviewAtInput(e.target.value);
+                  setPreviewManualScene(false);
+                }}
+              />
+            </label>
+            {previewAtInput && (
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => {
+                  setPreviewAtInput('');
+                  setPreviewManualScene(false);
+                }}
+              >
+                {tr('tv.previewNowBtn')}
+              </button>
+            )}
+          </div>
+        )}
         <div className="hint" style={{ marginBottom: 10 }}>
           {tr('tv.previewResolvedSummary', {
             scene: resolvedPreviewSceneName,
@@ -2374,10 +2589,24 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
           })}
         </div>
 
+        {serverRunning && livePreviewFailed && (
+          <div className="notice warn" style={{ marginBottom: 10, alignItems: 'center', justifyContent: 'space-between' }}>
+            <span>{tr('tv.livePreviewFailed')}</span>
+            <button type="button" className="btn small" onClick={() => setPreviewSeq((n) => n + 1)}>
+              <RefreshCw size={13} /> {tr('tv.livePreviewRetry')}
+            </button>
+          </div>
+        )}
+
         {/* Live 16:9 TV viewport with clickable zone hotspots */}
         <div className="tv-canvas-box">
-          {serverRunning && livePreviewUrl ? (
-            <LiveTvPreviewFrame url={livePreviewUrl} title={tr('tv.previewTitle')} reloadKey={livePreviewReloadKey} />
+          {showLivePreview ? (
+            <LiveTvPreviewFrame
+              url={livePreviewUrl}
+              title={tr('tv.previewTitle')}
+              reloadKey={livePreviewReloadKey}
+              onFailed={() => setLivePreviewFailedKey(livePreviewReloadKey)}
+            />
           ) : activePreviewScene.type !== 'map_promo' ? (
             <TvSceneMiniPreview
               scene={activePreviewScene}
@@ -2612,6 +2841,7 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                 <button
                   type="button"
                   className={`tv-zone-btn zone-map ${inspector === 'schedule' ? 'active' : ''}`}
+                  title={tr('tv.zoneClickHint')}
                   onClick={() => setInspector('schedule')}
                 >
                   <span className="tv-zone-pill">{tr('tv.zoneMap')}</span>
@@ -2619,46 +2849,43 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                 <button
                   type="button"
                   className={`tv-zone-btn zone-slides ${inspector === 'slides' ? 'active' : ''}`}
+                  title={tr('tv.zoneClickHint')}
                   onClick={() => setInspector('slides')}
                 >
-                  <span className="tv-zone-pill">
-                    {tr('tv.zoneSlides', { count: enabledSlides.length })} · {tr('tv.zoneClickHint')}
-                  </span>
+                  <span className="tv-zone-pill">{tr('tv.zoneSlides', { count: enabledSlides.length })}</span>
                 </button>
                 <button
                   type="button"
                   className={`tv-zone-btn zone-qr ${inspector === 'qr' ? 'active' : ''}`}
+                  title={tr('tv.zoneClickHint')}
                   onClick={() => setInspector('qr')}
                 >
-                  <span className="tv-zone-pill">
-                    {tr('tv.zoneQr', { count: enabledCards.length })} · {tr('tv.zoneClickHint')}
-                  </span>
+                  <span className="tv-zone-pill">{tr('tv.zoneQr', { count: enabledCards.length })}</span>
                 </button>
               </>
             ) : activePreviewScene.type === 'promo_full' || activePreviewScene.type === 'night' ? (
               <button
                 type="button"
                 className={`tv-zone-btn zone-full ${inspector === 'slides' ? 'active' : ''}`}
+                title={tr('tv.zoneClickHint')}
                 onClick={() => setInspector('slides')}
               >
-                <span className="tv-zone-pill">
-                  {tr('tv.zoneSlides', { count: enabledSlides.length })} · {tr('tv.zoneClickHint')}
-                </span>
+                <span className="tv-zone-pill">{tr('tv.zoneSlides', { count: enabledSlides.length })}</span>
               </button>
             ) : (
               <button
                 type="button"
                 className={`tv-zone-btn zone-full ${inspector === 'visuals' ? 'active' : ''}`}
+                title={tr('tv.zoneClickHint')}
                 onClick={() => setInspector('visuals')}
               >
-                <span className="tv-zone-pill">
-                  {tr(STUDIO_SCENE_TYPE_KEY[activePreviewScene.type])} · {tr('tv.zoneClickHint')}
-                </span>
+                <span className="tv-zone-pill">{tr(STUDIO_SCENE_TYPE_KEY[activePreviewScene.type])}</span>
               </button>
             )}
             <button
               type="button"
               className={`tv-zone-btn zone-ticker ${inspector === 'visuals' ? 'active' : ''}`}
+              title={tr('tv.zoneClickHint')}
               onClick={() => setInspector('visuals')}
             >
               <span className="tv-zone-pill">{tr('tv.zoneTicker')}</span>
@@ -2762,33 +2989,60 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
               <Trash2 size={13} /> {tr('tv.removeExpiredSlides', { count: expiredSlidesCount })}
             </button>
           )}
-          <button
-            type="button"
-            className="btn small"
-            disabled={optimizing || draft.slides.length >= TV_LIMITS.maxSlides}
-            onClick={handlePickVideoSlide}
-          >
-            <Film size={14} /> {tr('tv.addVideoSlide')}
-          </button>
-          <button
-            type="button"
-            className="btn small"
-            disabled={optimizing || draft.slides.length >= TV_LIMITS.maxSlides}
-            onClick={handleOpenMediaPicker}
-          >
-            <FolderOpen size={14} /> {tr('tv.pickFromMedia')}
-          </button>
-          <button
-            type="button"
-            className="btn small primary"
-            disabled={optimizing || draft.slides.length >= TV_LIMITS.maxSlides}
-            onClick={() => requireOwner(tr('tv.unlockHint'), () => addSlideInputRef.current?.click())}
-          >
-            {optimizing ? <LoaderCircle size={14} className="spin" /> : <Plus size={14} />}
-            {tr('tv.addSlide')}
-          </button>
         </div>
         <div className="hint">{tr('tv.slidesHint')}</div>
+
+        {draft.slides.length < TV_LIMITS.maxSlides && (
+          <div
+            className={`tv-dropzone${dropActive ? ' is-drag' : ''}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!dropActive) setDropActive(true);
+            }}
+            onDragLeave={() => setDropActive(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDropActive(false);
+              const files = e.dataTransfer?.files;
+              if (files && files.length > 0) {
+                requireOwner(tr('tv.unlockHint'), () => void handleAddSlidesFiles(files));
+              }
+            }}
+          >
+            <Upload size={20} color="var(--accent)" />
+            <div className="tv-dropzone-text">
+              <strong>{tr('tv.dropzoneTitle')}</strong>
+              <span className="hint" style={{ margin: 0 }}>{tr('tv.dropzoneHint')}</span>
+            </div>
+            <div className="tv-dropzone-actions">
+              <button
+                type="button"
+                className="btn small primary"
+                disabled={optimizing}
+                onClick={() => requireOwner(tr('tv.unlockHint'), () => addSlideInputRef.current?.click())}
+              >
+                {optimizing ? <LoaderCircle size={14} className="spin" /> : <Plus size={14} />}
+                {tr('tv.addSlide')}
+              </button>
+              <button
+                type="button"
+                className="btn small"
+                disabled={optimizing}
+                onClick={handlePickVideoSlide}
+              >
+                <Film size={14} /> {tr('tv.addVideoSlide')}
+              </button>
+              <button
+                type="button"
+                className="btn small"
+                disabled={optimizing}
+                onClick={handleOpenMediaPicker}
+              >
+                <FolderOpen size={14} /> {tr('tv.pickFromMedia')}
+              </button>
+            </div>
+          </div>
+        )}
 
         {mediaPickerOpen && (
           <div className="tv-media-picker">
@@ -2855,33 +3109,79 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
               const fx = slide.focusX ?? 50;
               const fy = slide.focusY ?? 50;
               const zoom = slide.zoom ?? 1;
+              const openSpoiler = slideSpoiler[slide.id] ?? null;
+              const hasCropCustom = fx !== 50 || fy !== 50 || zoom !== 1;
+              const hasScheduleCustom = Boolean(
+                slide.startAt ||
+                  slide.endAt ||
+                  (slide.days?.length ?? 0) > 0 ||
+                  slide.timeFrom ||
+                  slide.timeTo ||
+                  (slide.tags ?? []).includes('night'),
+              );
               return (
                 <div
                   key={slide.id}
-                  className={expired ? 'tv-slide-expired' : undefined}
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'minmax(210px, 260px) minmax(0, 1fr)',
-                    gap: 14,
-                    padding: 12,
-                    borderRadius: 'var(--radius-sm)',
-                    background: 'var(--panel-2)',
-                    border: '1px solid var(--border)',
-                    opacity: slide.enabled ? 1 : 0.72,
-                  }}
+                  className={`tv-slide-card${expired ? ' tv-slide-expired' : ''}`}
+                  style={{ opacity: slide.enabled ? 1 : 0.72 }}
                 >
-                  <div>
-                    <div
-                      style={{
-                        position: 'relative',
-                        aspectRatio: '16 / 9',
-                        width: '100%',
-                        borderRadius: 'var(--radius-sm)',
-                        overflow: 'hidden',
-                        border: '1px solid var(--border-2)',
-                        background: 'var(--bg-2)',
-                      }}
+                  <div className="tv-card-head">
+                    <strong>{tr('tv.slideNum', { num: idx + 1 })}</strong>
+                    {expired && slide.endAt && (
+                      <span className="pill" style={{ borderColor: 'var(--border-2)', color: 'var(--text-3)' }}>
+                        {tr('tv.slideExpiredBadge', { date: toWarsawDatetimeLocal(slide.endAt).replace('T', ' ') })}
+                      </span>
+                    )}
+                    {isVid && (
+                      <span className="pill" style={{ color: 'var(--accent)' }}>
+                        {tr('tv.slideVideoBadge')}
+                      </span>
+                    )}
+                    <span className="spacer" />
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-2)' }}>
+                      <span>{tr('tv.slideEnabled')}</span>
+                      <Switch
+                        on={slide.enabled}
+                        label={tr('tv.slideEnabled')}
+                        onChange={(v) =>
+                          mutateDraft((d) => {
+                            const item = d.slides.find((x) => x.id === slide.id);
+                            if (item) item.enabled = v;
+                          })
+                        }
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      disabled={idx === 0}
+                      title={tr('tv.slideMoveUp')}
+                      onClick={() => mutateDraft((d) => void (d.slides = moveItem(d.slides, idx, idx - 1)))}
                     >
+                      <ArrowUp size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      disabled={idx === draft.slides.length - 1}
+                      title={tr('tv.slideMoveDown')}
+                      onClick={() => mutateDraft((d) => void (d.slides = moveItem(d.slides, idx, idx + 1)))}
+                    >
+                      <ArrowDown size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ color: 'var(--err)' }}
+                      title={tr('tv.slideDelete')}
+                      onClick={() => mutateDraft((d) => void (d.slides = d.slides.filter((x) => x.id !== slide.id)))}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+
+                  <div className="tv-slide-media-wrap">
+                    <div className="tv-slide-media-box">
                       {slide.imageDataUrl && (
                         isVid ? (
                           <video
@@ -2938,7 +3238,7 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                         </div>
                       )}
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 8, gap: 6 }}>
+                    <div className="tv-slide-media-bar">
                       <span className="badge mono" style={{ background: 'var(--panel)', border: '1px solid var(--border)', color: 'var(--text-2)' }}>
                         {isVid ? tr('tv.slideVideoShort') : tr('tv.imageSizeKb', { kb: sizeKb })}
                       </span>
@@ -2956,152 +3256,11 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                         <RefreshCw size={13} /> {tr('tv.slideReplaceImage')}
                       </button>
                     </div>
-
-                    {/* Crop Focus X / Y + Zoom controls (Task 15) */}
-                    <div className="tv-crop-controls">
-                      <label className="tv-crop-slider">
-                        <span>{tr('tv.slideCropFocusX', { val: fx })}</span>
-                        <input
-                          type="range"
-                          min={TV_LIMITS.minFocus}
-                          max={TV_LIMITS.maxFocus}
-                          step={1}
-                          value={fx}
-                          onChange={(e) =>
-                            mutateDraft((d) => {
-                              const item = d.slides.find((x) => x.id === slide.id);
-                              if (item) item.focusX = Number(e.target.value);
-                            })
-                          }
-                        />
-                      </label>
-                      <label className="tv-crop-slider">
-                        <span>{tr('tv.slideCropFocusY', { val: fy })}</span>
-                        <input
-                          type="range"
-                          min={TV_LIMITS.minFocus}
-                          max={TV_LIMITS.maxFocus}
-                          step={1}
-                          value={fy}
-                          onChange={(e) =>
-                            mutateDraft((d) => {
-                              const item = d.slides.find((x) => x.id === slide.id);
-                              if (item) item.focusY = Number(e.target.value);
-                            })
-                          }
-                        />
-                      </label>
-                      <label className="tv-crop-slider">
-                        <span>{tr('tv.slideCropZoom', { val: zoom.toFixed(2) })}</span>
-                        <input
-                          type="range"
-                          min={TV_LIMITS.minZoom}
-                          max={TV_LIMITS.maxZoom}
-                          step={0.05}
-                          value={zoom}
-                          onChange={(e) =>
-                            mutateDraft((d) => {
-                              const item = d.slides.find((x) => x.id === slide.id);
-                              if (item) item.zoom = Number(e.target.value);
-                            })
-                          }
-                        />
-                      </label>
-                      {(fx !== 50 || fy !== 50 || zoom !== 1) && (
-                        <button
-                          type="button"
-                          className="btn small"
-                          style={{ alignSelf: 'flex-start' }}
-                          onClick={() =>
-                            mutateDraft((d) => {
-                              const item = d.slides.find((x) => x.id === slide.id);
-                              if (!item) return;
-                              delete item.focusX;
-                              delete item.focusY;
-                              delete item.zoom;
-                            })
-                          }
-                        >
-                          <RotateCcw size={11} /> {tr('tv.slideCropReset')}
-                        </button>
-                      )}
-                    </div>
                   </div>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <strong>{tr('tv.slideNum', { num: idx + 1 })}</strong>
-                      {expired && slide.endAt && (
-                        <span className="pill" style={{ borderColor: 'var(--border-2)', color: 'var(--text-3)' }}>
-                          {tr('tv.slideExpiredBadge', { date: toWarsawDatetimeLocal(slide.endAt).replace('T', ' ') })}
-                        </span>
-                      )}
-                      {isVid && (
-                        <span className="pill" style={{ color: 'var(--accent)' }}>
-                          {tr('tv.slideVideoBadge')}
-                        </span>
-                      )}
-                      <span className="spacer" />
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-2)' }}>
-                        <span>{tr('tv.slideEnabled')}</span>
-                        <Switch
-                          on={slide.enabled}
-                          label={tr('tv.slideEnabled')}
-                          onChange={(v) =>
-                            mutateDraft((d) => {
-                              const item = d.slides.find((x) => x.id === slide.id);
-                              if (item) item.enabled = v;
-                            })
-                          }
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        className={`tv-tag-chip${(slide.tags ?? []).includes('night') ? ' is-on' : ''}`}
-                        onClick={() =>
-                          mutateDraft((d) => {
-                            const item = d.slides.find((x) => x.id === slide.id);
-                            if (!item) return;
-                            const tags = new Set(item.tags ?? []);
-                            if (tags.has('night')) tags.delete('night');
-                            else tags.add('night');
-                            item.tags = tags.size ? [...tags] : undefined;
-                          })
-                        }
-                      >
-                        {tr('tv.slideTagNight')}
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        disabled={idx === 0}
-                        title={tr('tv.slideMoveUp')}
-                        onClick={() => mutateDraft((d) => void (d.slides = moveItem(d.slides, idx, idx - 1)))}
-                      >
-                        <ArrowUp size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        disabled={idx === draft.slides.length - 1}
-                        title={tr('tv.slideMoveDown')}
-                        onClick={() => mutateDraft((d) => void (d.slides = moveItem(d.slides, idx, idx + 1)))}
-                      >
-                        <ArrowDown size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        style={{ color: 'var(--err)' }}
-                        title={tr('tv.slideDelete')}
-                        onClick={() => mutateDraft((d) => void (d.slides = d.slides.filter((x) => x.id !== slide.id)))}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-
-                    <div className="form-grid">
-                      <div className="field">
+                  <div className="tv-slide-core">
+                    <div className="tv-slide-mode-row">
+                      <div className="field" style={{ flex: '1 1 190px', minWidth: 0 }}>
                         <label>{tr('tv.slideMode')}</label>
                         <div>
                           <Segmented<TvSlideMode>
@@ -3110,22 +3269,22 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                               { value: 'image_only', label: tr('tv.slideModeImageOnly') },
                               { value: 'with_text', label: tr('tv.slideModeWithText') },
                             ]}
-                            onChange={(mode) =>
+                            onChange={(modeVal) =>
                               mutateDraft((d) => {
                                 const item = d.slides.find((x) => x.id === slide.id);
-                                if (item) item.mode = mode;
+                                if (item) item.mode = modeVal;
                               })
                             }
                           />
                         </div>
                       </div>
 
-                      <div className="field">
+                      <div className="field" style={{ flex: '0 0 auto' }}>
                         <label>{tr('tv.slideDuration')}</label>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <input
                             className="input mono"
-                            style={{ width: 96 }}
+                            style={{ width: 78 }}
                             type="number"
                             min={TV_LIMITS.minDurationSec}
                             max={TV_LIMITS.maxDurationSec}
@@ -3159,103 +3318,236 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                           <span className="muted">{tr('tv.secondsUnit')}</span>
                         </div>
                       </div>
+                    </div>
 
-                      <div className="field">
-                        <label>{tr('tv.slideTitle')}</label>
-                        <input
-                          className="input"
-                          maxLength={120}
-                          disabled={slide.mode !== 'with_text'}
-                          placeholder={tr('tv.slideTitlePlaceholder')}
-                          value={slide.title ?? ''}
-                          onChange={(e) =>
-                            mutateDraft((d) => {
-                              const item = d.slides.find((x) => x.id === slide.id);
-                              if (item) item.title = e.target.value;
-                            })
-                          }
-                        />
+                    {slide.mode === 'with_text' && (
+                      <div className="tv-slide-texts">
+                        <div className="field">
+                          <label>{tr('tv.slideTitle')}</label>
+                          <input
+                            className="input"
+                            maxLength={120}
+                            placeholder={tr('tv.slideTitlePlaceholder')}
+                            value={slide.title ?? ''}
+                            onChange={(e) =>
+                              mutateDraft((d) => {
+                                const item = d.slides.find((x) => x.id === slide.id);
+                                if (item) item.title = e.target.value;
+                              })
+                            }
+                          />
+                        </div>
+                        <div className="field">
+                          <label>{tr('tv.slideSubtitle')}</label>
+                          <input
+                            className="input"
+                            maxLength={220}
+                            placeholder={tr('tv.slideSubtitlePlaceholder')}
+                            value={slide.subtitle ?? ''}
+                            onChange={(e) =>
+                              mutateDraft((d) => {
+                                const item = d.slides.find((x) => x.id === slide.id);
+                                if (item) item.subtitle = e.target.value;
+                              })
+                            }
+                          />
+                        </div>
                       </div>
+                    )}
+                  </div>
 
-                      <div className="field">
-                        <label>{tr('tv.slideSubtitle')}</label>
-                        <input
-                          className="input"
-                          maxLength={220}
-                          disabled={slide.mode !== 'with_text'}
-                          placeholder={tr('tv.slideSubtitlePlaceholder')}
-                          value={slide.subtitle ?? ''}
-                          onChange={(e) =>
-                            mutateDraft((d) => {
-                              const item = d.slides.find((x) => x.id === slide.id);
-                              if (item) item.subtitle = e.target.value;
-                            })
-                          }
-                        />
+                  <div className="tv-spoiler-bar">
+                    <button
+                      type="button"
+                      className={`tv-spoiler-btn${openSpoiler === 'crop' ? ' open' : ''}`}
+                      onClick={() =>
+                        setSlideSpoiler((prev) => ({
+                          ...prev,
+                          [slide.id]: prev[slide.id] === 'crop' ? null : 'crop',
+                        }))
+                      }
+                    >
+                      <Crop size={13} />
+                      <span>{tr('tv.slideSpoilerCrop')}</span>
+                      {hasCropCustom && <span className="tv-spoiler-dot" />}
+                      <ChevronDown size={13} className="tv-spoiler-chev" />
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`tv-spoiler-btn${openSpoiler === 'schedule' ? ' open' : ''}`}
+                      onClick={() =>
+                        setSlideSpoiler((prev) => ({
+                          ...prev,
+                          [slide.id]: prev[slide.id] === 'schedule' ? null : 'schedule',
+                        }))
+                      }
+                    >
+                      <Calendar size={13} />
+                      <span>{tr('tv.slideSpoilerSchedule')}</span>
+                      {hasScheduleCustom && <span className="tv-spoiler-dot" />}
+                      <ChevronDown size={13} className="tv-spoiler-chev" />
+                    </button>
+                  </div>
+
+                  {openSpoiler === 'crop' && (
+                    <div className="tv-spoiler-panel">
+                      <div className="tv-crop-controls" style={{ marginTop: 0 }}>
+                        <label className="tv-crop-slider">
+                          <span>{tr('tv.slideCropFocusX', { val: fx })}</span>
+                          <input
+                            type="range"
+                            min={TV_LIMITS.minFocus}
+                            max={TV_LIMITS.maxFocus}
+                            step={1}
+                            value={fx}
+                            onChange={(e) =>
+                              mutateDraft((d) => {
+                                const item = d.slides.find((x) => x.id === slide.id);
+                                if (item) item.focusX = Number(e.target.value);
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="tv-crop-slider">
+                          <span>{tr('tv.slideCropFocusY', { val: fy })}</span>
+                          <input
+                            type="range"
+                            min={TV_LIMITS.minFocus}
+                            max={TV_LIMITS.maxFocus}
+                            step={1}
+                            value={fy}
+                            onChange={(e) =>
+                              mutateDraft((d) => {
+                                const item = d.slides.find((x) => x.id === slide.id);
+                                if (item) item.focusY = Number(e.target.value);
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="tv-crop-slider">
+                          <span>{tr('tv.slideCropZoom', { val: zoom.toFixed(2) })}</span>
+                          <input
+                            type="range"
+                            min={TV_LIMITS.minZoom}
+                            max={TV_LIMITS.maxZoom}
+                            step={0.05}
+                            value={zoom}
+                            onChange={(e) =>
+                              mutateDraft((d) => {
+                                const item = d.slides.find((x) => x.id === slide.id);
+                                if (item) item.zoom = Number(e.target.value);
+                              })
+                            }
+                          />
+                        </label>
+                        {hasCropCustom && (
+                          <button
+                            type="button"
+                            className="btn small"
+                            style={{ alignSelf: 'flex-start' }}
+                            onClick={() =>
+                              mutateDraft((d) => {
+                                const item = d.slides.find((x) => x.id === slide.id);
+                                if (!item) return;
+                                delete item.focusX;
+                                delete item.focusY;
+                                delete item.zoom;
+                              })
+                            }
+                          >
+                            <RotateCcw size={11} /> {tr('tv.slideCropReset')}
+                          </button>
+                        )}
                       </div>
+                    </div>
+                  )}
 
-                      {/* Slide date bounds + day/time visibility window (Task 14) */}
-                      <div className="field">
-                        <label>{tr('tv.slideStartAt')}</label>
-                        <input
-                          type="datetime-local"
-                          className="input mono"
-                          value={toWarsawDatetimeLocal(slide.startAt)}
-                          onChange={(e) =>
+                  {openSpoiler === 'schedule' && (
+                    <div className="tv-spoiler-panel">
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                        <span className="hint" style={{ margin: 0 }}>{tr('tv.slideScheduleDates')}</span>
+                        <button
+                          type="button"
+                          className={`tv-tag-chip${(slide.tags ?? []).includes('night') ? ' is-on' : ''}`}
+                          onClick={() =>
                             mutateDraft((d) => {
                               const item = d.slides.find((x) => x.id === slide.id);
                               if (!item) return;
-                              item.startAt = e.target.value ? e.target.value : undefined;
+                              const tags = new Set(item.tags ?? []);
+                              if (tags.has('night')) tags.delete('night');
+                              else tags.add('night');
+                              item.tags = tags.size ? [...tags] : undefined;
                             })
                           }
-                        />
+                        >
+                          {tr('tv.slideTagNight')}
+                        </button>
                       </div>
-                      <div className="field">
-                        <label>{tr('tv.slideEndAt')}</label>
-                        <input
-                          type="datetime-local"
-                          className="input mono"
-                          value={toWarsawDatetimeLocal(slide.endAt)}
-                          onChange={(e) =>
-                            mutateDraft((d) => {
-                              const item = d.slides.find((x) => x.id === slide.id);
-                              if (!item) return;
-                              item.endAt = e.target.value ? e.target.value : undefined;
-                            })
-                          }
-                        />
+
+                      <div className="tv-schedule-dates-stack">
+                        <div className="field">
+                          <label>{tr('tv.slideStartAt')}</label>
+                          <input
+                            type="datetime-local"
+                            className="input mono"
+                            value={toWarsawDatetimeLocal(slide.startAt)}
+                            onChange={(e) =>
+                              mutateDraft((d) => {
+                                const item = d.slides.find((x) => x.id === slide.id);
+                                if (!item) return;
+                                item.startAt = e.target.value ? e.target.value : undefined;
+                              })
+                            }
+                          />
+                        </div>
+                        <div className="field">
+                          <label>{tr('tv.slideEndAt')}</label>
+                          <input
+                            type="datetime-local"
+                            className="input mono"
+                            value={toWarsawDatetimeLocal(slide.endAt)}
+                            onChange={(e) =>
+                              mutateDraft((d) => {
+                                const item = d.slides.find((x) => x.id === slide.id);
+                                if (!item) return;
+                                item.endAt = e.target.value ? e.target.value : undefined;
+                              })
+                            }
+                          />
+                        </div>
                       </div>
-                      <div className="field full">
-                        <label>{tr('tv.slideScheduleDates')}</label>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          <div className="tv-day-chips">
-                            {TV_DAY_ORDER.map((dayNum) => {
-                              const active = (slide.days ?? []).includes(dayNum);
-                              return (
-                                <button
-                                  key={dayNum}
-                                  type="button"
-                                  className={`tv-day-chip${active ? ' is-on' : ''}`}
-                                  onClick={() =>
-                                    mutateDraft((d) => {
-                                      const item = d.slides.find((x) => x.id === slide.id);
-                                      if (!item) return;
-                                      const set = new Set(item.days ?? []);
-                                      if (set.has(dayNum)) set.delete(dayNum);
-                                      else set.add(dayNum);
-                                      item.days = set.size > 0 ? [...set].sort((a, b) => a - b) : undefined;
-                                    })
-                                  }
-                                >
-                                  {tr(TV_DAY_KEY[dayNum])}
-                                </button>
-                              );
-                            })}
-                          </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <div className="tv-day-chips">
+                          {TV_DAY_ORDER.map((dayNum) => {
+                            const active = (slide.days ?? []).includes(dayNum);
+                            return (
+                              <button
+                                key={dayNum}
+                                type="button"
+                                className={`tv-day-chip${active ? ' is-on' : ''}`}
+                                onClick={() =>
+                                  mutateDraft((d) => {
+                                    const item = d.slides.find((x) => x.id === slide.id);
+                                    if (!item) return;
+                                    const set = new Set(item.days ?? []);
+                                    if (set.has(dayNum)) set.delete(dayNum);
+                                    else set.add(dayNum);
+                                    item.days = set.size > 0 ? [...set].sort((a, b) => a - b) : undefined;
+                                  })
+                                }
+                              >
+                                {tr(TV_DAY_KEY[dayNum])}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <span className="tv-time-range">
                           <input
                             type="time"
                             className="input mono"
-                            style={{ width: 96 }}
+                            style={{ width: 112 }}
                             value={slide.timeFrom ?? ''}
                             onChange={(e) =>
                               mutateDraft((d) => {
@@ -3268,7 +3560,7 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                           <input
                             type="time"
                             className="input mono"
-                            style={{ width: 96 }}
+                            style={{ width: 112 }}
                             value={slide.timeTo ?? ''}
                             onChange={(e) =>
                               mutateDraft((d) => {
@@ -3277,10 +3569,10 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                               })
                             }
                           />
-                        </div>
+                        </span>
                       </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               );
             })}
@@ -3302,7 +3594,7 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
           <span className="spacer" />
           <button
             type="button"
-            className="btn small primary"
+            className="btn small"
             disabled={draft.qrCards.length >= TV_LIMITS.maxQrCards}
             onClick={handleAddQrCard}
           >
@@ -3310,6 +3602,42 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
           </button>
         </div>
         <div className="hint">{tr('tv.qrHint')}</div>
+
+        {draft.qrCards.length < TV_LIMITS.maxQrCards && (
+          <div className="tv-qr-presets">
+            <span className="hint" style={{ margin: 0 }}>{tr('tv.qrPresetsTitle')}</span>
+            <div className="tv-qr-presets-grid">
+              <button type="button" className="tv-qr-preset-btn" onClick={() => handleAddQrPreset('wifi')}>
+                <Wifi size={16} color="var(--accent)" />
+                <div>
+                  <strong>{tr('tv.qrPresetWifi')}</strong>
+                  <span>{tr('tv.qrPresetWifiDesc')}</span>
+                </div>
+              </button>
+              <button type="button" className="tv-qr-preset-btn" onClick={() => handleAddQrPreset('site')}>
+                <Globe size={16} color="var(--accent)" />
+                <div>
+                  <strong>{tr('tv.qrPresetSite')}</strong>
+                  <span>{tr('tv.qrPresetSiteDesc')}</span>
+                </div>
+              </button>
+              <button type="button" className="tv-qr-preset-btn" onClick={() => handleAddQrPreset('social')}>
+                <Share2 size={16} color="var(--accent)" />
+                <div>
+                  <strong>{tr('tv.qrPresetSocial')}</strong>
+                  <span>{tr('tv.qrPresetSocialDesc')}</span>
+                </div>
+              </button>
+              <button type="button" className="tv-qr-preset-btn" onClick={() => handleAddQrPreset('upload')}>
+                <Upload size={16} color="var(--accent)" />
+                <div>
+                  <strong>{tr('tv.qrPresetUpload')}</strong>
+                  <span>{tr('tv.qrPresetUploadDesc')}</span>
+                </div>
+              </button>
+            </div>
+          </div>
+        )}
 
         {draft.qrCards.length === 0 ? (
           <div
@@ -3328,70 +3656,63 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
             {draft.qrCards.map((card, idx) => {
               const wifi = getWifiDraft(card.id);
               const qrStatus = card.qrSource === 'generate' ? safeQrDataUrl(card.qrText ?? '') : { dataUrl: card.qrImageDataUrl ?? null, tooLong: false };
+              const styleOpen = Boolean(qrStyleOpen[card.id]);
               return (
                 <div
                   key={card.id}
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: '148px minmax(0, 1fr)',
-                    gap: 16,
-                    padding: 12,
-                    borderRadius: 'var(--radius-sm)',
-                    background: 'var(--panel-2)',
-                    border: '1px solid var(--border)',
-                    opacity: card.enabled ? 1 : 0.72,
-                    alignItems: 'start',
-                  }}
+                  className="tv-qr-card"
+                  style={{ opacity: card.enabled ? 1 : 0.72 }}
                 >
-                  <QrCardPreview card={card} emptyText={tr('tv.qrPreviewEmpty')} />
+                  <div className="tv-card-head">
+                    <strong>{tr('tv.qrCardNum', { num: idx + 1 })}</strong>
+                    <span className="spacer" />
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-2)' }}>
+                      <span>{tr('tv.qrEnabled')}</span>
+                      <Switch
+                        on={card.enabled}
+                        label={tr('tv.qrEnabled')}
+                        onChange={(v) =>
+                          mutateDraft((d) => {
+                            const item = d.qrCards.find((x) => x.id === card.id);
+                            if (item) item.enabled = v;
+                          })
+                        }
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      disabled={idx === 0}
+                      title={tr('tv.qrMovePrev')}
+                      onClick={() => mutateDraft((d) => void (d.qrCards = moveItem(d.qrCards, idx, idx - 1)))}
+                    >
+                      <ArrowLeft size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      disabled={idx === draft.qrCards.length - 1}
+                      title={tr('tv.qrMoveNext')}
+                      onClick={() => mutateDraft((d) => void (d.qrCards = moveItem(d.qrCards, idx, idx + 1)))}
+                    >
+                      <ArrowRight size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ color: 'var(--err)' }}
+                      title={tr('tv.qrDelete')}
+                      onClick={() => mutateDraft((d) => void (d.qrCards = d.qrCards.filter((x) => x.id !== card.id)))}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <strong>{tr('tv.qrCardNum', { num: idx + 1 })}</strong>
-                      <span className="spacer" />
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-2)' }}>
-                        <span>{tr('tv.qrEnabled')}</span>
-                        <Switch
-                          on={card.enabled}
-                          label={tr('tv.qrEnabled')}
-                          onChange={(v) =>
-                            mutateDraft((d) => {
-                              const item = d.qrCards.find((x) => x.id === card.id);
-                              if (item) item.enabled = v;
-                            })
-                          }
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        disabled={idx === 0}
-                        title={tr('tv.qrMovePrev')}
-                        onClick={() => mutateDraft((d) => void (d.qrCards = moveItem(d.qrCards, idx, idx - 1)))}
-                      >
-                        <ArrowLeft size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        disabled={idx === draft.qrCards.length - 1}
-                        title={tr('tv.qrMoveNext')}
-                        onClick={() => mutateDraft((d) => void (d.qrCards = moveItem(d.qrCards, idx, idx + 1)))}
-                      >
-                        <ArrowRight size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        style={{ color: 'var(--err)' }}
-                        title={tr('tv.qrDelete')}
-                        onClick={() => mutateDraft((d) => void (d.qrCards = d.qrCards.filter((x) => x.id !== card.id)))}
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                  <div className="tv-qr-card-top">
+                    <div className="tv-qr-thumb">
+                      <QrCardPreview card={card} emptyText={tr('tv.qrPreviewEmpty')} compact />
                     </div>
-
-                    <div className="form-grid">
+                    <div className="tv-qr-top-fields">
                       <div className="field">
                         <label>{tr('tv.qrLabel')}</label>
                         <input
@@ -3407,7 +3728,6 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                           }
                         />
                       </div>
-
                       <div className="field">
                         <label>{tr('tv.qrSublabel')}</label>
                         <input
@@ -3423,163 +3743,181 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                           }
                         />
                       </div>
+                    </div>
+                  </div>
 
-                      <div className="field full">
-                        <label>{tr('tv.qrSource')}</label>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                          <Segmented<TvQrSource>
-                            value={card.qrSource}
-                            options={[
-                              { value: 'generate', label: tr('tv.qrSourceGenerate') },
-                              { value: 'upload', label: tr('tv.qrSourceUpload') },
-                            ]}
-                            onChange={(src) =>
-                              mutateDraft((d) => {
-                                const item = d.qrCards.find((x) => x.id === card.id);
-                                if (item) item.qrSource = src;
-                              })
-                            }
-                          />
+                  <div className="field">
+                    <label>{tr('tv.qrSource')}</label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <Segmented<TvQrSource>
+                        value={card.qrSource}
+                        options={[
+                          { value: 'generate', label: tr('tv.qrSourceGenerate') },
+                          { value: 'upload', label: tr('tv.qrSourceUpload') },
+                        ]}
+                        onChange={(src) =>
+                          mutateDraft((d) => {
+                            const item = d.qrCards.find((x) => x.id === card.id);
+                            if (item) item.qrSource = src;
+                          })
+                        }
+                      />
 
-                          {card.qrSource === 'generate' && (
+                      {card.qrSource === 'generate' && (
+                        <button
+                          type="button"
+                          className={`btn small${wifi.open ? ' primary' : ''}`}
+                          onClick={() => patchWifiDraft(card.id, { open: !wifi.open })}
+                        >
+                          <Wifi size={14} /> {tr('tv.wifiToggle')}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {card.qrSource === 'generate' ? (
+                    <div className="field">
+                      <label>{tr('tv.qrText')}</label>
+                      <input
+                        className="input mono"
+                        maxLength={500}
+                        spellCheck={false}
+                        placeholder={tr('tv.qrTextPlaceholder')}
+                        value={card.qrText ?? ''}
+                        onChange={(e) =>
+                          mutateDraft((d) => {
+                            const item = d.qrCards.find((x) => x.id === card.id);
+                            if (!item) return;
+                            item.qrText = e.target.value;
+                            // Wi-Fi payloads carry the password: keep such cards in the hall only.
+                            if (item.qrSource === 'generate' && isWifiQrText(item.qrText)) item.scope = 'lan';
+                          })
+                        }
+                      />
+                      {qrStatus.tooLong && (
+                        <span className="hint" style={{ color: 'var(--err)' }}>
+                          {tr('tv.qrTooLong')}
+                        </span>
+                      )}
+                      {isClubWebsiteHttpUrl(card.qrText, settings.site.url) && (
+                        <span className="hint" style={{ color: 'var(--accent)' }}>
+                          {tr('tv.qrUtmNote')}
+                        </span>
+                      )}
+
+                      {wifi.open && (
+                        <div className="tv-spoiler-panel" style={{ marginTop: 6 }}>
+                          <div className="field">
+                            <label>{tr('tv.wifiSsid')}</label>
+                            <input
+                              className="input"
+                              placeholder={tr('tv.wifiSsidPlaceholder')}
+                              value={wifi.ssid}
+                              onChange={(e) => patchWifiDraft(card.id, { ssid: e.target.value })}
+                            />
+                          </div>
+                          <div className="field">
+                            <label>{tr('tv.wifiPassword')}</label>
+                            <input
+                              className="input"
+                              disabled={wifi.security === 'nopass'}
+                              placeholder={tr('tv.wifiPasswordPlaceholder')}
+                              value={wifi.password}
+                              onChange={(e) => patchWifiDraft(card.id, { password: e.target.value })}
+                            />
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                              <span className="hint" style={{ margin: 0 }}>{tr('tv.wifiSecurity')}:</span>
+                              <Segmented<WifiSecurity>
+                                value={wifi.security}
+                                options={[
+                                  { value: 'WPA', label: tr('tv.wifiSecWpa') },
+                                  { value: 'WEP', label: tr('tv.wifiSecWep') },
+                                  { value: 'nopass', label: tr('tv.wifiSecNopass') },
+                                ]}
+                                onChange={(security) => patchWifiDraft(card.id, { security })}
+                              />
+                            </div>
                             <button
                               type="button"
-                              className="btn small"
-                              onClick={() => patchWifiDraft(card.id, { open: !wifi.open })}
-                            >
-                              <Wifi size={14} /> {tr('tv.wifiToggle')}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      {card.qrSource === 'generate' ? (
-                        <div className="field full">
-                          <label>{tr('tv.qrText')}</label>
-                          <input
-                            className="input mono"
-                            maxLength={500}
-                            spellCheck={false}
-                            placeholder={tr('tv.qrTextPlaceholder')}
-                            value={card.qrText ?? ''}
-                            onChange={(e) =>
-                              mutateDraft((d) => {
-                                const item = d.qrCards.find((x) => x.id === card.id);
-                                if (!item) return;
-                                item.qrText = e.target.value;
-                                // Wi-Fi payloads carry the password: keep such cards in the hall only.
-                                if (item.qrSource === 'generate' && isWifiQrText(item.qrText)) item.scope = 'lan';
-                              })
-                            }
-                          />
-                          {qrStatus.tooLong && (
-                            <span className="hint" style={{ color: 'var(--err)' }}>
-                              {tr('tv.qrTooLong')}
-                            </span>
-                          )}
-                          {isClubWebsiteHttpUrl(card.qrText, settings.site.url) && (
-                            <span className="hint" style={{ color: 'var(--accent)' }}>
-                              {tr('tv.qrUtmNote')}
-                            </span>
-                          )}
-
-                          {wifi.open && (
-                            <div
-                              style={{
-                                marginTop: 8,
-                                padding: 10,
-                                borderRadius: 'var(--radius-sm)',
-                                background: 'var(--panel)',
-                                border: '1px solid var(--border-2)',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: 10,
+                              className="btn small primary"
+                              disabled={!wifi.ssid.trim()}
+                              onClick={() => {
+                                const payload = buildWifiQrString(wifi.ssid.trim(), wifi.password, wifi.security);
+                                mutateDraft((d) => {
+                                  const item = d.qrCards.find((x) => x.id === card.id);
+                                  if (!item) return;
+                                  item.qrSource = 'generate';
+                                  item.qrText = payload;
+                                  item.scope = 'lan';
+                                });
+                                patchWifiDraft(card.id, { open: false });
                               }}
                             >
-                              <div className="form-grid">
-                                <div className="field">
-                                  <label>{tr('tv.wifiSsid')}</label>
-                                  <input
-                                    className="input"
-                                    placeholder={tr('tv.wifiSsidPlaceholder')}
-                                    value={wifi.ssid}
-                                    onChange={(e) => patchWifiDraft(card.id, { ssid: e.target.value })}
-                                  />
-                                </div>
-                                <div className="field">
-                                  <label>{tr('tv.wifiPassword')}</label>
-                                  <input
-                                    className="input"
-                                    disabled={wifi.security === 'nopass'}
-                                    placeholder={tr('tv.wifiPasswordPlaceholder')}
-                                    value={wifi.password}
-                                    onChange={(e) => patchWifiDraft(card.id, { password: e.target.value })}
-                                  />
-                                </div>
-                              </div>
-                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                  <span className="hint">{tr('tv.wifiSecurity')}:</span>
-                                  <Segmented<WifiSecurity>
-                                    value={wifi.security}
-                                    options={[
-                                      { value: 'WPA', label: tr('tv.wifiSecWpa') },
-                                      { value: 'WEP', label: tr('tv.wifiSecWep') },
-                                      { value: 'nopass', label: tr('tv.wifiSecNopass') },
-                                    ]}
-                                    onChange={(security) => patchWifiDraft(card.id, { security })}
-                                  />
-                                </div>
-                                <button
-                                  type="button"
-                                  className="btn small primary"
-                                  disabled={!wifi.ssid.trim()}
-                                  onClick={() => {
-                                    const payload = buildWifiQrString(wifi.ssid.trim(), wifi.password, wifi.security);
-                                    mutateDraft((d) => {
-                                      const item = d.qrCards.find((x) => x.id === card.id);
-                                      if (!item) return;
-                                      item.qrSource = 'generate';
-                                      item.qrText = payload;
-                                      item.scope = 'lan';
-                                    });
-                                    patchWifiDraft(card.id, { open: false });
-                                  }}
-                                >
-                                  {tr('tv.wifiApply')}
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="field full">
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                            <button
-                              type="button"
-                              className="btn small"
-                              disabled={optimizing}
-                              onClick={() =>
-                                requireOwner(tr('tv.unlockHint'), () => {
-                                  qrCodeCardIdRef.current = card.id;
-                                  qrCodeInputRef.current?.click();
-                                })
-                              }
-                            >
-                              <Upload size={14} /> {tr('tv.qrUploadBtn')}
+                              {tr('tv.wifiApply')}
                             </button>
-                            {card.qrImageDataUrl ? (
-                              <span className="badge mono" style={{ background: 'var(--panel)', border: '1px solid var(--border)', color: 'var(--text-2)' }}>
-                                {tr('tv.imageSizeKb', { kb: kbOf(card.qrImageDataUrl) })}
-                              </span>
-                            ) : (
-                              <span className="hint">{tr('tv.qrNoImage')}</span>
-                            )}
                           </div>
                         </div>
                       )}
+                    </div>
+                  ) : (
+                    <div className="field">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn small"
+                          disabled={optimizing}
+                          onClick={() =>
+                            requireOwner(tr('tv.unlockHint'), () => {
+                              qrCodeCardIdRef.current = card.id;
+                              qrCodeInputRef.current?.click();
+                            })
+                          }
+                        >
+                          <Upload size={14} /> {tr('tv.qrUploadBtn')}
+                        </button>
+                        {card.qrImageDataUrl ? (
+                          <span className="badge mono" style={{ background: 'var(--panel)', border: '1px solid var(--border)', color: 'var(--text-2)' }}>
+                            {tr('tv.imageSizeKb', { kb: kbOf(card.qrImageDataUrl) })}
+                          </span>
+                        ) : (
+                          <span className="hint">{tr('tv.qrNoImage')}</span>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
-                      <div className="field full">
+                  <div className="tv-spoiler-bar">
+                    <button
+                      type="button"
+                      className={`tv-spoiler-btn${styleOpen ? ' open' : ''}`}
+                      onClick={() =>
+                        setQrStyleOpen((prev) => ({
+                          ...prev,
+                          [card.id]: !prev[card.id],
+                        }))
+                      }
+                    >
+                      <Palette size={13} />
+                      <span>{tr('tv.qrSpoilerStyle')}</span>
+                      <span
+                        style={{
+                          width: 11,
+                          height: 11,
+                          borderRadius: 3,
+                          background: card.bgColor || '#161b26',
+                          border: '1px solid var(--border-2)',
+                          display: 'inline-block',
+                        }}
+                      />
+                      <ChevronDown size={13} className="tv-spoiler-chev" />
+                    </button>
+                  </div>
+
+                  {styleOpen && (
+                    <div className="tv-spoiler-panel">
+                      <div className="field">
                         <label>{tr('tv.qrScope')}</label>
                         <div>
                           <Segmented<TvQrScope>
@@ -3607,7 +3945,7 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                         )}
                       </div>
 
-                      <div className="field full">
+                      <div className="field">
                         <label>{tr('tv.qrBgType')}</label>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                           <Segmented<TvQrBgType>
@@ -3696,7 +4034,7 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                         </div>
                       </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               );
             })}
@@ -3875,6 +4213,46 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
             setDisplayEditor(null);
           }}
         />
+      )}
+
+      {layoutPickerOpen && (
+        <Modal
+          wide
+          title={tr('tv.layoutModalTitle')}
+          icon={<LayoutGrid size={18} color="var(--accent)" />}
+          onClose={() => setLayoutPickerOpen(false)}
+        >
+          <p className="hint" style={{ marginTop: 0, marginBottom: 12 }}>
+            {tr('tv.layoutModalHint')}
+          </p>
+          <div className="tv-layout-showcase">
+            {TV_SCENE_TYPES.map((typeKey) => {
+              const isAct = activePreviewScene.type === typeKey;
+              return (
+                <button
+                  key={typeKey}
+                  type="button"
+                  className={`tv-layout-card${isAct ? ' active' : ''}`}
+                  onClick={() => {
+                    applyLayoutToActiveScreen(typeKey);
+                    setLayoutPickerOpen(false);
+                  }}
+                >
+                  <LayoutMiniWireframe type={typeKey} large />
+                  <div className="tv-layout-card-title">
+                    <span>{tr(STUDIO_SCENE_TYPE_KEY[typeKey])}</span>
+                    {isAct && (
+                      <span className="tv-layout-card-badge">
+                        <Check size={11} /> {tr('tv.layoutCurrentBadge')}
+                      </span>
+                    )}
+                  </div>
+                  <span className="tv-layout-card-desc">{tr(STUDIO_SCENE_DESC_KEY[typeKey])}</span>
+                </button>
+              );
+            })}
+          </div>
+        </Modal>
       )}
     </div>
   );

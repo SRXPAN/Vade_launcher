@@ -3,11 +3,14 @@ import {
   ArrowBigDown,
   ConciergeBell,
   CupSoda,
+  Cylinder,
   DoorOpen,
   FireExtinguisher,
   Gamepad2,
+  Refrigerator,
   Server,
   Sofa,
+  TvMinimalPlay,
 } from 'lucide-react';
 import { memo } from 'react';
 import type { DiskLevel, LandmarkKind, MapLabel, MapLandmark, MapZoneBox } from '@vade/protocol';
@@ -162,7 +165,21 @@ const LANDMARK_COLOR: Record<LandmarkKind, string> = {
   console: 'var(--sleep)',
   server: 'var(--accent)',
   extinguisher: 'var(--err)',
+  stairs: 'var(--map-lm-icon)',
+  playstation: 'var(--sleep)',
+  pouf: 'var(--upd)',
+  fridge: 'var(--accent)',
 };
+
+/** Steps seen from above, in a 24×24 box like the lucide icons (lucide has no stairs icon). */
+export function StairsIcon({ x, y, size, color }: { x: number; y: number; size: number; color: string }) {
+  return (
+    <svg x={x} y={y} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 21h5v-5h5v-5h5V6h3" />
+      <path d="M3 21V3h18" strokeOpacity={0.35} />
+    </svg>
+  );
+}
 
 const LANDMARK_CAPTION_KEY: Record<LandmarkKind, string> = {
   entrance: 'mapui.lmCapEntrance',
@@ -174,14 +191,18 @@ const LANDMARK_CAPTION_KEY: Record<LandmarkKind, string> = {
   console: '',
   server: 'mapui.lmCapServer',
   extinguisher: '',
+  stairs: 'mapui.lmCapStairs',
+  playstation: '',
+  pouf: '',
+  fridge: '',
 };
 
 export function LandmarkGlyph({ m, ghost, editSelected }: { m: MapLandmark; ghost?: boolean; editSelected?: boolean }) {
   const { t } = useI18n();
   const captionKey = LANDMARK_CAPTION_KEY[m.kind];
-  const caption = captionKey ? t(captionKey as never) : m.kind === 'console' ? 'PS5' : '';
+  const caption = captionKey ? t(captionKey as never) : m.kind === 'console' ? 'PS5' : m.kind === 'playstation' ? 'PS' : '';
   const color = LANDMARK_COLOR[m.kind];
-  const small = m.kind === 'extinguisher';
+  const small = m.kind === 'extinguisher' || m.kind === 'pouf';
   const r = small ? 12 : 16;
   return (
     <g
@@ -214,6 +235,10 @@ export function LandmarkGlyph({ m, ghost, editSelected }: { m: MapLandmark; ghos
           {m.kind === 'console' && <Gamepad2 x={-10} y={-10} width={20} height={20} color={color} strokeWidth={2} />}
           {m.kind === 'server' && <Server x={-10} y={-10} width={20} height={20} color={color} strokeWidth={2} />}
           {m.kind === 'extinguisher' && <FireExtinguisher x={-8} y={-8} width={16} height={16} color={color} strokeWidth={2} />}
+          {m.kind === 'stairs' && <StairsIcon x={-10} y={-10} size={20} color={color} />}
+          {m.kind === 'playstation' && <TvMinimalPlay x={-10} y={-10} width={20} height={20} color={color} strokeWidth={2} />}
+          {m.kind === 'pouf' && <Cylinder x={-8} y={-8} width={16} height={16} color={color} strokeWidth={2} />}
+          {m.kind === 'fridge' && <Refrigerator x={-10} y={-10} width={20} height={20} color={color} strokeWidth={2} />}
         </g>
       )}
       {caption && (

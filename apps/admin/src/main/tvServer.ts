@@ -941,6 +941,7 @@ export class TvServer extends EventEmitter<{
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      'Access-Control-Allow-Private-Network': 'true',
     });
     res.end(method === 'HEAD' ? undefined : body);
   }
@@ -955,6 +956,7 @@ export class TvServer extends EventEmitter<{
     res.writeHead(200, {
       'Content-Type': contentType,
       'Cache-Control': cacheControl,
+      'Access-Control-Allow-Private-Network': 'true',
     });
     res.end(method === 'HEAD' ? undefined : body);
   }
@@ -982,6 +984,7 @@ export class TvServer extends EventEmitter<{
         'Content-Type': contentType,
         'Content-Length': String(bytes.length),
         'Cache-Control': cacheControl,
+        'Access-Control-Allow-Private-Network': 'true',
       });
       res.end(method === 'HEAD' ? undefined : bytes);
     } catch {

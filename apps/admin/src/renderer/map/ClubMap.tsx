@@ -12,10 +12,13 @@ import {
   CircleX,
   ConciergeBell,
   CupSoda,
+  Cylinder,
   DoorOpen,
   Download,
   Eraser,
   FireExtinguisher,
+  FlipHorizontal2,
+  FlipVertical2,
   Gamepad2,
   Globe,
   Info,
@@ -28,6 +31,7 @@ import {
   Plus,
   PlusSquare,
   Redo2,
+  Refrigerator,
   RotateCcw,
   RotateCw,
   Save,
@@ -37,6 +41,7 @@ import {
   SquareDashed,
   Trash2,
   TriangleAlert,
+  TvMinimalPlay,
   Type,
   Undo2,
   Upload,
@@ -105,6 +110,9 @@ import {
   resizeGrid,
   resizeZone,
   resizeZoneRect,
+  canTransformLayout,
+  transformLayout,
+  type MapTransform,
   rotateLandmark,
   rotateLandmarks,
   snapCell,
@@ -230,6 +238,14 @@ const LANDMARK_ICON: Record<LandmarkKind, ReactNode> = {
   console: <Gamepad2 size={15} />,
   server: <Server size={15} />,
   extinguisher: <FireExtinguisher size={15} />,
+  stairs: (
+    <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 21h5v-5h5v-5h5V6h3" />
+    </svg>
+  ),
+  playstation: <TvMinimalPlay size={15} />,
+  pouf: <Cylinder size={15} />,
+  fridge: <Refrigerator size={15} />,
 };
 
 const TOOL_HINT_KEY: Record<Tool, string> = {
@@ -248,6 +264,10 @@ const LANDMARK_TITLE_KEY: Record<LandmarkKind, string> = {
   console: 'mapui.landmark.console',
   server: 'mapui.landmark.server',
   extinguisher: 'mapui.landmark.extinguisher',
+  stairs: 'mapui.landmark.stairs',
+  playstation: 'mapui.landmark.playstation',
+  pouf: 'mapui.landmark.pouf',
+  fridge: 'mapui.landmark.fridge',
 };
 
 function hitOf(target: EventTarget | null): Hit {
@@ -1577,6 +1597,47 @@ export function ClubMap(props: Props) {
                       {LANDMARK_ICON[k]} <span>{tr(LANDMARK_TITLE_KEY[k])}</span>
                     </button>
                   ))}
+                </div>
+              )}
+            </Menu>
+
+            <Menu
+              down
+              trigger={(open) => (
+                <button className="btn small" onClick={open} title={tr('mapui.transformHint')}>
+                  <RotateCw size={14} /> {tr('mapui.transformMenuBtn')} <ChevronDown size={13} />
+                </button>
+              )}
+            >
+              {(close) => (
+                <div className="meb-menu">
+                  {(
+                    [
+                      ['rot180', <RotateCw size={15} key="i" />, tr('mapui.transformRot180')],
+                      ['rot90', <RotateCw size={15} key="i" />, tr('mapui.transformRot90')],
+                      ['rot270', <RotateCcw size={15} key="i" />, tr('mapui.transformRot270')],
+                      ['flipH', <FlipHorizontal2 size={15} key="i" />, tr('mapui.transformFlipH')],
+                      ['flipV', <FlipVertical2 size={15} key="i" />, tr('mapui.transformFlipV')],
+                    ] as Array<[MapTransform, ReactNode, string]>
+                  ).map(([op, icon, label]) => (
+                    <button
+                      key={op}
+                      onClick={() => {
+                        close();
+                        const cur = draftRef.current;
+                        if (!cur) return;
+                        if (!canTransformLayout(cur, op)) {
+                          toast('warn', tr('mapui.transformTooBig', { rows: cur.cols, max: MAP_LIMITS.maxRows }));
+                          return;
+                        }
+                        autoFit.current = true;
+                        commit(transformLayout(cur, op));
+                      }}
+                    >
+                      {icon} <span>{label}</span>
+                    </button>
+                  ))}
+                  <div className="meb-menu-note">{tr('mapui.transformHint')}</div>
                 </div>
               )}
             </Menu>

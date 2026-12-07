@@ -19,7 +19,11 @@ export type LandmarkKind =
   | 'sofa'
   | 'console'
   | 'server'
-  | 'exit';
+  | 'exit'
+  | 'stairs'
+  | 'playstation'
+  | 'pouf'
+  | 'fridge';
 export type Rotation = 0 | 90 | 180 | 270;
 
 export interface MapPcSlot {
@@ -80,9 +84,13 @@ export const LANDMARK_KINDS: LandmarkKind[] = [
   'exit',
   'reception',
   'wc',
+  'stairs',
   'bar',
+  'fridge',
   'sofa',
+  'pouf',
   'console',
+  'playstation',
   'server',
   'extinguisher',
 ];
@@ -92,7 +100,11 @@ export const LANDMARK_TITLES: Record<LandmarkKind, string> = {
   exit: 'Вихід / Двері',
   reception: 'Рецепція / адмін',
   wc: 'Туалет (WC)',
-  bar: 'Бар / Холодильник',
+  bar: 'Бар',
+  fridge: 'Холодильник',
+  stairs: 'Сходи',
+  pouf: 'Пуфік',
+  playstation: 'PlayStation',
   sofa: 'Диван / Зона очікування',
   console: 'Консольна зона (PS5)',
   server: 'Серверна / Роутер',

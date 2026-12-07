@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   defaultMapLayout,
   LANDMARK_KINDS,
+  MAP_LIMITS,
   minGridSize,
   parseDiscoveryBeacon,
   sanitizeMapLayout,
@@ -34,6 +35,8 @@ import {
   resizeZoneRect,
   rotateLandmark,
   rotateLandmarks,
+  transformLayout,
+  canTransformLayout,
   updateZone,
   wallTo,
   zoneBoxAt,
@@ -366,6 +369,79 @@ describe('map editing', () => {
     expect(pos(bound, 35)).toEqual({ id: 35, x: pos(l, 8).x, y: pos(l, 8).y });
     // Cannot bind to an ID that is already on the map
     expect(replaceSlotId(l, 8, 1)).toBe(l);
+  });
+});
+
+describe('whole-map rotate / mirror', () => {
+  const base = (): MapLayout => ({
+    version: 1,
+    cols: 10,
+    rows: 6,
+    pcs: [{ id: 1, x: 0, y: 0 }, { id: 2, x: 9, y: 5 }],
+    walls: [{ x1: 0, y1: 2, x2: 4, y2: 2 }],
+    landmarks: [{ id: 'entrance', kind: 'entrance', x: 1.5, y: 0.5, rot: 0 }, { id: 'stairs', kind: 'stairs', x: 8.5, y: 3, rot: 90 }],
+    labels: [{ id: 'l', text: 'Regular', x: 3, y: 4.5 }],
+    zones: [{ id: 'z', name: 'VIP', x: 1, y: 1, w: 3, h: 2, color: '#eab308' }],
+  });
+
+  it('turns 180°: everything ends up opposite, arrows flip, the result is still a valid layout', () => {
+    const l = transformLayout(base(), 'rot180');
+    expect([l.cols, l.rows]).toEqual([10, 6]);
+    expect(l.pcs).toEqual([{ id: 1, x: 9, y: 5 }, { id: 2, x: 0, y: 0 }]);
+    expect(l.walls).toEqual([{ x1: 6, y1: 4, x2: 10, y2: 4 }]);
+    expect(l.landmarks.map((m) => [m.x, m.y, m.rot])).toEqual([[8.5, 5.5, 180], [1.5, 3, 270]]);
+    expect(l.labels[0]).toMatchObject({ x: 7, y: 1.5, text: 'Regular' });
+    expect(l.zones[0]).toMatchObject({ x: 6, y: 3, w: 3, h: 2 });
+    expect(sanitizeMapLayout(l)).toEqual(l);
+    expect(transformLayout(l, 'rot180')).toEqual(base());
+  });
+
+  it('turns 90° clockwise and swaps the grid; four turns give the original map', () => {
+    const l = transformLayout(base(), 'rot90');
+    expect([l.cols, l.rows]).toEqual([6, 10]);
+    expect(l.pcs).toEqual([{ id: 1, x: 5, y: 0 }, { id: 2, x: 0, y: 9 }]);
+    expect(l.walls).toEqual([{ x1: 4, y1: 0, x2: 4, y2: 4 }]);
+    expect(l.zones[0]).toMatchObject({ x: 3, y: 1, w: 2, h: 3 });
+    expect(l.landmarks[0].rot).toBe(90);
+    expect(sanitizeMapLayout(l)).toEqual(l);
+    let back = l;
+    for (let i = 0; i < 3; i++) back = transformLayout(back, 'rot90');
+    expect(back).toEqual(base());
+    expect(transformLayout(l, 'rot270')).toEqual(base());
+  });
+
+  it('mirrors left-right and top-bottom; mirroring twice restores the map', () => {
+    const h = transformLayout(base(), 'flipH');
+    expect(h.pcs).toEqual([{ id: 1, x: 9, y: 0 }, { id: 2, x: 0, y: 5 }]);
+    expect(h.landmarks.map((m) => m.rot)).toEqual([0, 270]);
+    expect(transformLayout(h, 'flipH')).toEqual(base());
+    const v = transformLayout(base(), 'flipV');
+    expect(v.pcs).toEqual([{ id: 1, x: 0, y: 5 }, { id: 2, x: 9, y: 0 }]);
+    expect(v.landmarks.map((m) => m.rot)).toEqual([180, 90]);
+    expect(transformLayout(v, 'flipV')).toEqual(base());
+  });
+
+  it('keeps symbols (WC, admin, fridge) upright while moving them', () => {
+    const l = transformLayout(
+      { ...base(), landmarks: [{ id: 'wc', kind: 'wc', x: 1.5, y: 1.5, rot: 0 }, { id: 'f', kind: 'fridge', x: 2.5, y: 1.5, rot: 90 }] },
+      'rot180',
+    );
+    expect(l.landmarks.map((m) => [m.x, m.y, m.rot])).toEqual([[8.5, 4.5, 0], [7.5, 4.5, 90]]);
+  });
+
+  it('refuses a quarter turn whose grid would not fit the limits', () => {
+    const wide = { ...base(), cols: MAP_LIMITS.maxRows + 1 };
+    expect(canTransformLayout(wide, 'rot90')).toBe(false);
+    expect(transformLayout(wide, 'rot90')).toBe(wide);
+    expect(canTransformLayout(wide, 'rot180')).toBe(true);
+  });
+
+  it('keeps the new landmark kinds through the sanitizers', () => {
+    const l = sanitizeMapLayout({
+      ...base(),
+      landmarks: (['stairs', 'playstation', 'pouf', 'fridge'] as const).map((kind, i) => ({ id: kind, kind, x: i + 0.5, y: 0.5, rot: 0 })),
+    });
+    expect(l.landmarks.map((m) => m.kind)).toEqual(['stairs', 'playstation', 'pouf', 'fridge']);
   });
 });
 

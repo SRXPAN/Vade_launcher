@@ -92,6 +92,9 @@ import { renderTicker } from './ticker';
       bar: i18n.ui('availability.map.bar'),
       lounge: i18n.ui('availability.map.lounge'),
       console: i18n.ui('availability.map.console'),
+      stairs: i18n.ui('availability.map.stairs'),
+      playstation: i18n.ui('availability.map.playstation'),
+      fridge: i18n.ui('availability.map.fridge'),
       regular: i18n.ui('availability.map.regular'),
       stream: i18n.ui('availability.map.stream'),
       mapAria: i18n.ui('availability.map.label'),
@@ -223,6 +226,25 @@ import { renderTicker } from './ticker';
       mapReady: mapLayoutSettled,
       qrApi: QR,
     });
+    notifyEmbedderReady();
+  }
+
+  let embedderNotified = false;
+  /**
+   * Tells the launcher's live-preview iframe that the kiosk has rendered: the launcher shows its built-in preview
+   * instead of a blank frame when this message never arrives (the frame failed to load or the script did not run).
+   */
+  function notifyEmbedderReady(): void {
+    if (embedderNotified) return;
+    embedderNotified = true;
+    try {
+      const parentWin = typeof window !== 'undefined' ? window.parent : null;
+      if (parentWin && parentWin !== window && typeof parentWin.postMessage === 'function') {
+        parentWin.postMessage({ type: 'vade-kiosk-ready', screen: screenId }, '*');
+      }
+    } catch {
+      // no embedder to tell
+    }
   }
 
   function applyTvConfig(cfg: TvConfigPayload): void {

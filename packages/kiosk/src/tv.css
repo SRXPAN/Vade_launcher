@@ -313,6 +313,14 @@ body {
   stroke-linejoin: round;
 }
 
+.map-landmark--fridge .map-landmark__ico {
+  stroke: rgba(56, 189, 248, 0.85);
+}
+
+.map-landmark--playstation .map-landmark__ico {
+  stroke: rgba(192, 132, 252, 0.88);
+}
+
 .map-landmark__label {
   fill: rgba(164, 175, 192, 0.82);
   font: 700 10.5px/1 var(--font-body);

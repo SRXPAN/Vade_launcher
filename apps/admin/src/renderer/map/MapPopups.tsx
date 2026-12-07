@@ -75,6 +75,10 @@ const LANDMARK_TITLE_KEY: Record<LandmarkKind, string> = {
   console: 'mapui.landmark.console',
   server: 'mapui.landmark.server',
   extinguisher: 'mapui.landmark.extinguisher',
+  stairs: 'mapui.landmark.stairs',
+  playstation: 'mapui.landmark.playstation',
+  pouf: 'mapui.landmark.pouf',
+  fridge: 'mapui.landmark.fridge',
 };
 
 export interface Anchor {
