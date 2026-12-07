@@ -1,0 +1,254 @@
+/* ---------- Visual v2: shared building blocks (hall mini-map, before → after, risk cards) ----------
+   One look for every "what will this do?" screen. Screens keep their own styles in their own
+   viz/<screen>.css and build on these classes instead of restyling them. */
+
+/* Hall mini-map */
+.viz-hall {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+}
+.viz-hall .map-zone,
+.viz-hall .map-label,
+.viz-hall .map-landmark {
+  pointer-events: none;
+}
+.viz-hall-loading {
+  display: grid;
+  place-items: center;
+  min-height: 180px;
+  color: var(--text-3);
+  font-size: 13px;
+}
+.viz-hall-pc.pickable {
+  cursor: pointer;
+}
+.viz-hall-pc.pickable:hover rect:not(.viz-hall-sel) {
+  stroke-width: 3;
+}
+.viz-hall-pc:focus-visible {
+  outline: none;
+}
+.viz-hall-pc:focus-visible .viz-hall-sel,
+.viz-hall-pc.pickable:focus-visible rect {
+  stroke: var(--accent);
+}
+.viz-hall-sel {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+.viz-hall-num {
+  font-size: 17px;
+  font-weight: 800;
+  fill: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.viz-hall-badge text {
+  font-size: 13.5px;
+  font-weight: 800;
+  fill: #0b0e14;
+}
+.viz-legend {
+  display: flex;
+  gap: 6px 14px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.viz-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.viz-legend i {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  border: 1.5px solid transparent;
+  box-sizing: border-box;
+}
+.viz-legend i.dashed {
+  border-style: dashed;
+}
+
+/* Cards */
+.viz-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  min-width: 0;
+}
+.viz-card-cap {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-2);
+  margin-bottom: 6px;
+}
+.viz-card-title {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+/* Before → after: two sides with an arrow between them */
+.viz-ba {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+.viz-ba-side {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.viz-ba-side .viz-ba-cap {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.viz-ba-side.after .viz-ba-cap {
+  color: var(--accent);
+  font-weight: 700;
+}
+.viz-ba-value {
+  font-size: 20px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.viz-ba-side:not(.after) .viz-ba-value {
+  color: var(--text-2);
+}
+.viz-ba-arrow {
+  justify-self: center;
+  color: var(--accent);
+}
+.viz-delta.good {
+  color: var(--ok);
+  font-weight: 800;
+}
+.viz-delta.bad {
+  color: var(--warn);
+  font-weight: 800;
+}
+
+/* Risk / outcome card under a preview */
+.viz-risk {
+  border-radius: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.viz-risk-title {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.viz-risk.ok .viz-risk-title {
+  color: var(--ok);
+}
+.viz-risk.warn {
+  border-color: color-mix(in srgb, var(--warn) 50%, transparent);
+  background: var(--warn-soft);
+}
+.viz-risk.warn .viz-risk-title {
+  color: var(--warn);
+}
+.viz-risk.err {
+  border-color: color-mix(in srgb, var(--err) 50%, transparent);
+  background: var(--err-soft);
+}
+.viz-risk.err .viz-risk-title {
+  color: var(--err);
+}
+.viz-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.viz-actions > .btn {
+  flex: 1 1 140px;
+  justify-content: center;
+}
+
+/* Selectable option cards and chips */
+.viz-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.viz-option:hover {
+  border-color: var(--border-2);
+}
+.viz-option.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.viz-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1.5px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.viz-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.viz-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: var(--panel-3);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.viz-tag.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.viz-tag.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.viz-tag.err {
+  background: var(--err-soft);
+  color: var(--err);
+}
+@media (max-width: 760px) {
+  .viz-ba {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .viz-ba-arrow {
+    transform: rotate(90deg);
+  }
+}
