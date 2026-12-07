@@ -1,4 +1,4 @@
-import { Check, Download, Grid3x3, List, LoaderCircle, Plus, RefreshCw, Search, Star, Trash2, X } from 'lucide-react';
+import { Check, Download, Grid3x3, HardDrive, List, LoaderCircle, Plus, RefreshCw, Search, Star, Trash2, TriangleAlert, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AppSettings, InstalledSteamGame, PcRecord, PcRuntime } from '@vade/protocol';
 import type { PcGamesResult } from '../shared/api';
@@ -27,6 +27,24 @@ interface GameRow {
   missingCount: number;
 }
 
+const AUTO_MAX_FREE = '__auto_max_free__';
+
+function normLibKey(p: string): string {
+  return p.replace(/[\\/]+$/, '').toLowerCase();
+}
+
+function driveOfPath(p: string): string {
+  const m = /^([a-zA-Z]:)/.exec(p.trim());
+  return m ? m[1].toUpperCase() : '';
+}
+
+function freeBytesForDrive(rt: PcRuntime | undefined, drive: string): number | null {
+  const clean = drive.replace(/:$/, '').toUpperCase();
+  if (!clean) return null;
+  const hit = rt?.status?.disks?.find((d) => d.drive.replace(/:$/, '').toUpperCase() === clean);
+  return hit ? hit.freeBytes : null;
+}
+
 export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
   const { t } = useI18n();
   const toast = useToast();
@@ -39,7 +57,13 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
   const [newClubId, setNewClubId] = useState('');
   const [confirmUninstall, setConfirmUninstall] = useState<{ pcId: number; game: InstalledSteamGame } | null>(null);
   const [bulkAlienRow, setBulkAlienRow] = useState<GameRow | null>(null);
-  const [installModal, setInstallModal] = useState<{ appId: number; name: string; selectedPcs: Set<number> } | null>(null);
+  const [installModal, setInstallModal] = useState<{
+    appId: number;
+    name: string;
+    avgBytes: number;
+    selectedPcs: Set<number>;
+    targetLibrary: string;
+  } | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const zones = useMemo(() => zonesOf(pcs), [pcs]);
@@ -81,6 +105,47 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
   }, []);
 
   const clubSet = useMemo(() => new Set(settings.clubAppIds), [settings.clubAppIds]);
+
+  const pcLibrariesOf = useCallback(
+    (pcId: number): string[] => {
+      const r = byPc[pcId];
+      if (!r?.ok) return [];
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const raw of [...(r.libraries ?? []), ...r.games.map((g) => g.libraryPath)]) {
+        const clean = raw.replace(/[\\/]+$/, '');
+        if (!clean) continue;
+        const k = normLibKey(clean);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push(clean);
+      }
+      return out;
+    },
+    [byPc],
+  );
+
+  const pickBestAutoLibrary = useCallback(
+    (pcId: number): string | undefined => {
+      const libs = pcLibrariesOf(pcId);
+      if (libs.length === 0) return undefined;
+      let best = libs[0];
+      let bestFree = -1;
+      let bestNonC = -1;
+      for (const lib of libs) {
+        const drv = driveOfPath(lib);
+        const free = drv ? (freeBytesForDrive(runtimes[pcId], drv) ?? -1) : -1;
+        const nonC = drv && drv !== 'C:' ? 1 : 0;
+        if (free > bestFree || (free === bestFree && nonC > bestNonC)) {
+          best = lib;
+          bestFree = free;
+          bestNonC = nonC;
+        }
+      }
+      return best;
+    },
+    [pcLibrariesOf, runtimes],
+  );
 
   const rows = useMemo<GameRow[]>(() => {
     const map = new Map<number, { name: string; installedOn: Map<number, InstalledSteamGame> }>();
@@ -215,14 +280,15 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
 
   const startInstallOnSelected = async () => {
     if (!installModal) return;
-    const { appId, name, selectedPcs } = installModal;
+    const { appId, name, selectedPcs, targetLibrary } = installModal;
     const ids = [...selectedPcs];
     setInstallModal(null);
     setBusyKey(`in:${appId}`);
     let ok = 0;
     for (const pcId of ids) {
       try {
-        const res = await api.installGame(pcId, appId);
+        const libToSend = targetLibrary === AUTO_MAX_FREE ? pickBestAutoLibrary(pcId) : targetLibrary;
+        const res = await api.installGame(pcId, appId, libToSend);
         if (res.ok) ok++;
         else toast('error', `${t('common.pcNum', { id: pcId })} (${name}): ${res.message}`);
       } catch (e) {
@@ -239,7 +305,47 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
       singlePcId != null
         ? new Set([singlePcId])
         : new Set(onlinePcs.filter((p) => !row.installedOn.has(p.id)).map((p) => p.id));
-    setInstallModal({ appId: row.appId, name: row.name, selectedPcs: targets });
+
+    // Collect candidate library paths and existing installs to preselect the safest target drive.
+    const existingCounts = new Map<string, { path: string; count: number }>();
+    for (const inst of row.installedOn.values()) {
+      const clean = inst.libraryPath.replace(/[\\/]+$/, '');
+      if (!clean) continue;
+      const k = normLibKey(clean);
+      const cur = existingCounts.get(k);
+      if (cur) cur.count++;
+      else existingCounts.set(k, { path: clean, count: 1 });
+    }
+
+    let defaultTarget = AUTO_MAX_FREE;
+    if (existingCounts.size > 0) {
+      defaultTarget = [...existingCounts.values()].sort((a, b) => b.count - a.count)[0].path;
+    } else {
+      const targetIds = targets.size > 0 ? [...targets] : onlinePcs.map((p) => p.id);
+      const libStats = new Map<string, { path: string; count: number; minFree: number; nonC: number }>();
+      for (const pcId of targetIds) {
+        for (const lib of pcLibrariesOf(pcId)) {
+          const k = normLibKey(lib);
+          const drv = driveOfPath(lib);
+          const free = drv ? (freeBytesForDrive(runtimes[pcId], drv) ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER;
+          const nonC = drv && drv !== 'C:' ? 1 : 0;
+          const entry = libStats.get(k);
+          if (!entry) libStats.set(k, { path: lib, count: 1, minFree: free, nonC });
+          else {
+            entry.count++;
+            entry.minFree = Math.min(entry.minFree, free);
+          }
+        }
+      }
+      const candidates = [...libStats.values()].filter((x) => x.count === targetIds.length);
+      const pool = candidates.length > 0 ? candidates : [];
+      if (pool.length > 0) {
+        pool.sort((a, b) => b.nonC - a.nonC || b.minFree - a.minFree);
+        defaultTarget = pool[0].path;
+      }
+    }
+
+    setInstallModal({ appId: row.appId, name: row.name, avgBytes: row.avgBytes, selectedPcs: targets, targetLibrary: defaultTarget });
   };
 
   const renderListRow = (row: GameRow) => {
@@ -247,6 +353,7 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
     const pct = polledCount > 0 ? Math.min(100, Math.round((row.installedOn.size / polledCount) * 100)) : 0;
     const installedEntries = [...row.installedOn.entries()].sort((a, b) => a[0] - b[0]);
     const missingPcs = row.isClub ? polledOnlinePcs.filter((p) => !row.installedOn.has(p.id)) : [];
+    const drives = [...new Set([...row.installedOn.values()].map((g) => driveOfPath(g.libraryPath)).filter(Boolean))].sort();
 
     return (
       <div key={row.appId} className={`games-list-row ${row.isClub ? 'is-club' : 'is-alien'}`}>
@@ -268,7 +375,15 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
                 {row.isClub ? t('games.badgeClub') : t('games.badgeAlien')}
               </span>
             </div>
-            <div className="matrix-game-meta mono">AppID {row.appId}</div>
+            <div className="matrix-game-meta mono" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <span>AppID {row.appId}</span>
+              {drives.length === 1 && (
+                <span className="games-drive-pill">{t('games.driveBadge', { drive: drives[0] })}</span>
+              )}
+              {drives.length > 1 && (
+                <span className="games-drive-pill mixed">{t('games.drivesMixedBadge', { drives: drives.join(', ') })}</span>
+              )}
+            </div>
           </div>
         </div>
 
@@ -629,8 +744,78 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
         />
       )}
 
-      {installModal && (
+      {installModal && (() => {
+        const libMap = new Map<
+          string,
+          { path: string; normKey: string; drive: string; haveCount: number; freeValues: number[]; installedHereCount: number }
+        >();
+        for (const p of onlinePcs) {
+          const libs = pcLibrariesOf(p.id);
+          const existing = byPc[p.id]?.games.find((g) => g.appId === installModal.appId);
+          for (const lib of libs) {
+            const k = normLibKey(lib);
+            const drv = driveOfPath(lib);
+            const free = drv ? freeBytesForDrive(runtimes[p.id], drv) : null;
+            let entry = libMap.get(k);
+            if (!entry) {
+              entry = { path: lib, normKey: k, drive: drv || '?', haveCount: 0, freeValues: [], installedHereCount: 0 };
+              libMap.set(k, entry);
+            }
+            entry.haveCount++;
+            if (free !== null) entry.freeValues.push(free);
+            if (existing && normLibKey(existing.libraryPath) === k) entry.installedHereCount++;
+          }
+        }
+        const libOptions = [...libMap.values()].sort((a, b) => {
+          if (b.installedHereCount !== a.installedHereCount) return b.installedHereCount - a.installedHereCount;
+          const aNonC = a.drive !== 'C:' ? 1 : 0;
+          const bNonC = b.drive !== 'C:' ? 1 : 0;
+          if (bNonC !== aNonC) return bNonC - aNonC;
+          if (b.haveCount !== a.haveCount) return b.haveCount - a.haveCount;
+          const aMin = a.freeValues.length ? Math.min(...a.freeValues) : -1;
+          const bMin = b.freeValues.length ? Math.min(...b.freeValues) : -1;
+          return bMin - aMin;
+        });
+
+        const neededBytes = installModal.avgBytes > 0 ? installModal.avgBytes + 5 * 1024 ** 3 : 10 * 1024 ** 3;
+        const pcRows = onlinePcs.map((p) => {
+          const checked = installModal.selectedPcs.has(p.id);
+          const pcLibs = pcLibrariesOf(p.id);
+          const targetKey = normLibKey(installModal.targetLibrary);
+          const resolvedLib =
+            installModal.targetLibrary === AUTO_MAX_FREE
+              ? pickBestAutoLibrary(p.id)
+              : pcLibs.length === 0
+                ? installModal.targetLibrary
+                : pcLibs.find((l) => normLibKey(l) === targetKey);
+          const missingLib = installModal.targetLibrary !== AUTO_MAX_FREE && pcLibs.length > 0 && !resolvedLib;
+          const existing = byPc[p.id]?.games.find((g) => g.appId === installModal.appId);
+          const otherDriveConflict = Boolean(
+            existing && resolvedLib && normLibKey(existing.libraryPath) !== normLibKey(resolvedLib),
+          );
+          const alreadyOnDrive = Boolean(existing && (!resolvedLib || normLibKey(existing.libraryPath) === normLibKey(resolvedLib)));
+          const targetDrive = resolvedLib ? driveOfPath(resolvedLib) : driveOfPath(installModal.targetLibrary);
+          const freeBytes = targetDrive ? freeBytesForDrive(runtimes[p.id], targetDrive) : null;
+          const lowSpace = !existing && freeBytes !== null && freeBytes < neededBytes;
+          return {
+            p,
+            checked,
+            resolvedLib,
+            missingLib,
+            existing,
+            otherDriveConflict,
+            alreadyOnDrive,
+            targetDrive,
+            freeBytes,
+            lowSpace,
+          };
+        });
+        const blockedSelectedCount = pcRows.filter((r) => r.checked && (r.missingLib || r.otherDriveConflict)).length;
+        const topRecommendedKey = libOptions.length > 0 ? libOptions[0].normKey : '';
+
+        return (
         <Modal
+          wide
           title={t('games.installModalTitle', { name: installModal.name, appId: installModal.appId })}
           icon={<Download size={18} color="var(--accent)" />}
           onClose={() => setInstallModal(null)}
@@ -641,7 +826,7 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
               </button>
               <button
                 className="btn primary"
-                disabled={installModal.selectedPcs.size === 0}
+                disabled={installModal.selectedPcs.size === 0 || blockedSelectedCount > 0}
                 onClick={() => void startInstallOnSelected()}
               >
                 {t('games.installStart', { count: installModal.selectedPcs.size })}
@@ -649,30 +834,123 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
             </>
           }
         >
-          <div className="radio-row" style={{ flexDirection: 'column', gap: 6, maxHeight: 320, overflow: 'auto' }}>
-            {onlinePcs.map((p) => {
-              const checked = installModal.selectedPcs.has(p.id);
-              const already = !!byPc[p.id]?.games.some((g) => g.appId === installModal.appId);
+          <div className="games-lib-picker">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <strong style={{ fontSize: 13 }}>{t('games.targetLibraryLabel')}</strong>
+              <span className="hint" style={{ margin: 0 }}>{t('games.targetLibraryHint')}</span>
+            </div>
+
+            <div className="games-lib-list">
+              {libOptions.map((opt) => {
+                const selected = normLibKey(installModal.targetLibrary) === opt.normKey;
+                const minFree = opt.freeValues.length ? Math.min(...opt.freeValues) : null;
+                const maxFree = opt.freeValues.length ? Math.max(...opt.freeValues) : null;
+                const freeText =
+                  minFree === null || maxFree === null
+                    ? null
+                    : maxFree - minFree < 2 * 1024 ** 3
+                      ? t('games.libFreeSingle', { val: fmtBytes(minFree) })
+                      : t('games.libFreeRange', { min: fmtBytes(minFree), max: fmtBytes(maxFree) });
+                return (
+                  <label key={opt.normKey} className={`games-lib-opt${selected ? ' active' : ''}`}>
+                    <input
+                      type="radio"
+                      name="targetLibrary"
+                      checked={selected}
+                      onChange={() => setInstallModal({ ...installModal, targetLibrary: opt.path })}
+                    />
+                    <span className="games-lib-drive mono">
+                      <HardDrive size={13} /> {opt.drive}
+                    </span>
+                    <span className="games-lib-path mono">{opt.path}</span>
+                    <span className="games-lib-meta">
+                      <span className="pill">{t('games.libCoverage', { have: opt.haveCount, total: onlinePcs.length })}</span>
+                      {freeText && <span className="pill mono">{freeText}</span>}
+                      {opt.installedHereCount > 0 ? (
+                        <span className="pill" style={{ color: 'var(--ok)' }}>
+                          {t('games.libMajorityBadge', { count: opt.installedHereCount })}
+                        </span>
+                      ) : opt.normKey === topRecommendedKey ? (
+                        <span className="pill" style={{ color: 'var(--accent)' }}>
+                          {t('games.libRecommendedBadge')}
+                        </span>
+                      ) : null}
+                    </span>
+                  </label>
+                );
+              })}
+
+              <label className={`games-lib-opt${installModal.targetLibrary === AUTO_MAX_FREE ? ' active' : ''}`}>
+                <input
+                  type="radio"
+                  name="targetLibrary"
+                  checked={installModal.targetLibrary === AUTO_MAX_FREE}
+                  onChange={() => setInstallModal({ ...installModal, targetLibrary: AUTO_MAX_FREE })}
+                />
+                <span className="games-lib-drive">
+                  <HardDrive size={13} />
+                </span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+                  <strong style={{ fontSize: 12.5 }}>{t('games.libAutoMaxFree')}</strong>
+                  <span className="dim" style={{ fontSize: 11.5 }}>{t('games.libAutoMaxFreeDesc')}</span>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          {blockedSelectedCount > 0 && (
+            <div className="notice warn" style={{ marginTop: 10, marginBottom: 10 }}>
+              <TriangleAlert size={16} />
+              <span>{t('games.installBlockedWarn')}</span>
+            </div>
+          )}
+
+          <div className="games-pc-install-list">
+            {pcRows.map((row) => {
+              const hasWarn = row.missingLib || row.otherDriveConflict || row.lowSpace;
+              const existingDrive = row.existing ? driveOfPath(row.existing.libraryPath) || row.existing.libraryPath : '';
               return (
-                <label key={p.id}>
+                <label key={row.p.id} className={`games-pc-install-row${row.checked && hasWarn ? ' has-warn' : ''}`}>
                   <input
                     type="checkbox"
-                    checked={checked}
+                    checked={row.checked}
                     onChange={(e) => {
                       const next = new Set(installModal.selectedPcs);
-                      if (e.target.checked) next.add(p.id);
-                      else next.delete(p.id);
+                      if (e.target.checked) next.add(row.p.id);
+                      else next.delete(row.p.id);
                       setInstallModal({ ...installModal, selectedPcs: next });
                     }}
-                  />{' '}
-                  <strong>{t('common.pcNum', { id: p.id })}</strong> ({p.zone}){' '}
-                  {already ? <span className="dim">{t('games.alreadyInstalled')}</span> : <span className="s-warn">{t('games.missingLabel')}</span>}
+                  />
+                  <strong>{t('common.pcNum', { id: row.p.id })}</strong>
+                  <span className="dim">({row.p.zone})</span>
+                  {row.freeBytes !== null && row.targetDrive && (
+                    <span className="pill mono">{t('games.pcFreeSpace', { drive: row.targetDrive, free: fmtBytes(row.freeBytes) })}</span>
+                  )}
+                  <span className="spacer" />
+                  {row.missingLib ? (
+                    <span className="pill" style={{ color: 'var(--err)' }}>{t('games.pcNoLibraryWarn')}</span>
+                  ) : row.otherDriveConflict ? (
+                    <span className="pill" style={{ color: 'var(--err)' }}>
+                      {t('games.pcOtherDriveWarn', { drive: existingDrive })}
+                    </span>
+                  ) : row.alreadyOnDrive ? (
+                    <span className="dim">
+                      {existingDrive ? t('games.pcAlreadyOnDrive', { drive: existingDrive }) : t('games.alreadyInstalled')}
+                    </span>
+                  ) : row.lowSpace ? (
+                    <span className="pill" style={{ color: 'var(--warn)' }}>
+                      {t('games.pcLowSpaceWarn', { need: fmtBytes(neededBytes) })}
+                    </span>
+                  ) : (
+                    <span className="s-warn">{t('games.missingLabel')}</span>
+                  )}
                 </label>
               );
             })}
           </div>
         </Modal>
-      )}
+        );
+      })()}
     </div>
   );
 }

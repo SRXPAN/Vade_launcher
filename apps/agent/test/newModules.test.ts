@@ -6,9 +6,9 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ERR_HASH, PROTOCOL_VERSION } from '@vade/protocol';
 import { downloadDeployFile, execDeployCommand, validateDeployTargetPath } from '../src/jobs/deploy';
-import { resolveSafeGamePaths, uninstallSteamGame } from '../src/jobs/games';
+import { installSteamGame, resolveSafeGamePaths, uninstallSteamGame } from '../src/jobs/games';
 import { Logger } from '../src/logger';
-import { installedApps, listInstalledGames } from '../src/steam/libraries';
+import { findLibraries, installedApps, listInstalledGames } from '../src/steam/libraries';
 import { AgentStore } from '../src/store';
 import { Sys } from '../src/sys';
 import { collectAgentDiagnostics, isProtectedProcessName, killProcessSafe } from '../src/win/diagnostics';
@@ -92,6 +92,38 @@ describe('Stage 1: Steam games inventory & safe uninstall', () => {
     expect(realRes.ok).toBe(true);
     expect(fs.existsSync(commonGame)).toBe(false);
     expect(fs.existsSync(path.join(steam, 'steamapps', 'appmanifest_999.acf'))).toBe(false);
+  });
+
+  it('discovers empty Steam libraries, validates target libraryPath, and blocks duplicate installs across drives', async () => {
+    const steam = path.join(tmp, 'SteamC');
+    const secondLib = path.join(tmp, 'GamesD');
+    fs.mkdirSync(path.join(steam, 'steamapps'), { recursive: true });
+    fs.mkdirSync(path.join(secondLib, 'steamapps'), { recursive: true });
+    fs.writeFileSync(
+      path.join(steam, 'steamapps', 'libraryfolders.vdf'),
+      `"libraryfolders" { "0" { "path" "${steam.replace(/\\/g, '\\\\')}" } "1" { "path" "${secondLib.replace(/\\/g, '\\\\')}" } }`,
+    );
+    fs.writeFileSync(
+      path.join(steam, 'steamapps', 'appmanifest_730.acf'),
+      '"AppState" { "appid" "730" "name" "CS2" "installdir" "Counter-Strike Global Offensive" "SizeOnDisk" "100" }',
+    );
+
+    const libs = findLibraries(steam);
+    expect(libs).toEqual([steam, secondLib]);
+
+    const sys = new Sys(true, log);
+    const baseDeps = { sys, log, dataDir: tmp, steamPath: steam, steamcmdDir: path.join(tmp, 'steamcmd'), steamUser: 'anonymous' };
+
+    const okTarget = await installSteamGame(baseDeps, { appId: 570, libraryPath: secondLib });
+    expect(okTarget.ok).toBe(true);
+    expect(okTarget.message).toContain(secondLib);
+
+    await expect(installSteamGame(baseDeps, { appId: 570, libraryPath: path.join(tmp, 'UnknownLib') })).rejects.toThrow(/Бібліотеку Steam/);
+
+    const dup = await installSteamGame(baseDeps, { appId: 730, libraryPath: secondLib });
+    expect(dup.ok).toBe(false);
+    expect(dup.status).toBe('error');
+    expect(dup.message).toContain(steam);
   });
 });
 

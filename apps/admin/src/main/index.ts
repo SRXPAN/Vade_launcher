@@ -739,8 +739,9 @@ function start(): void {
     return r;
   });
   ipcMain.handle(IPC.gamesInstall, async (_e, pcId: number, appId: number, libraryPath?: string) => {
-    const r = await hub.installGame(Number(pcId), Number(appId), typeof libraryPath === 'string' && libraryPath ? libraryPath : undefined);
-    if (r.ok) recordAudit('games.install', [Number(pcId)], String(appId));
+    const lib = typeof libraryPath === 'string' && libraryPath ? libraryPath : undefined;
+    const r = await hub.installGame(Number(pcId), Number(appId), lib);
+    if (r.ok) recordAudit('games.install', [Number(pcId)], lib ? `${appId} -> ${lib}` : String(appId));
     return r;
   });
   ipcMain.handle(IPC.diagProcesses, (_e, pcId: number) => hub.diagProcesses(Number(pcId)));
@@ -922,7 +923,7 @@ function start(): void {
       ...(remoteRes.error ? { remoteError: remoteRes.error } : {}),
     };
   });
-  ipcMain.handle(IPC.tvScreenCommand, (_e, screenId: string, command: TvScreenCommand, opts?: { durationMs?: number }) => {
+  ipcMain.handle(IPC.tvScreenCommand, (_e, screenId: string, command: TvScreenCommand, opts?: { durationMs?: number; name?: string }) => {
     role.requireOwner('tv.edit');
     const cmd: TvScreenCommand = command === 'identify' ? 'identify' : 'reload';
     if (!isValidTvScreenId(screenId)) {
@@ -930,9 +931,12 @@ function start(): void {
     }
     const cleanId = screenId.trim();
     const configured = tvStore.getHydratedConfig().screens.find((s) => s.id === cleanId);
+    // The launcher sends the label it shows for this TV ("Телевізор 2" when it has no name yet), so the TV shows
+    // the same caption; the saved name wins when the renderer sends none.
+    const label = typeof opts?.name === 'string' ? opts.name.trim().slice(0, 60) : '';
     const res = tvServer.sendScreenCommand(cleanId, cmd, {
       durationMs: opts?.durationMs,
-      name: configured?.name,
+      name: label || configured?.name,
     });
     recordAudit('tv.screen_command', [cleanId], `${cmd}${res.ok ? ` (${res.delivered} tab)` : ' (offline)'}`);
     return res;

@@ -154,9 +154,19 @@ export async function installSteamGame(
     targetLib = libraries[0];
   }
 
+  // Duplicate guard: refuse installing into targetLib if the game already lives in another library on this PC.
+  const otherLib = libraries.find(
+    (l) => normWin(l) !== normWin(targetLib) && fs.existsSync(path.join(l, 'steamapps', `appmanifest_${appId}.acf`)),
+  );
+  if (otherLib) {
+    const message = `Гра AppID ${appId} вже встановлена в іншій бібліотеці (${otherLib}). Виберіть її або спершу видаліть гру, щоб не створювати дублікат.`;
+    log.warn(message);
+    return { ok: false, appId, status: 'error', message };
+  }
+
   log.info(`Встановлення/перевірка гри AppID ${appId} у ${targetLib}…`);
   if (sys.dryRun) {
-    return { ok: true, appId, status: 'ok', message: '[dry-run] Встановлення через SteamCMD пропущено' };
+    return { ok: true, appId, status: 'ok', message: `[dry-run] Встановлення через SteamCMD у ${targetLib} пропущено` };
   }
 
   await killSteam(sys);

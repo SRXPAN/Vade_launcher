@@ -468,8 +468,8 @@ describe('@vade/kiosk config & dual status parsing (R3)', () => {
       fn({ data: JSON.stringify({ screen: 'lobby-1', name: 'Main Lobby', durationMs: 5000 }) });
     }
     expect(lanElements.tvIdentify.hidden).toBe(false);
-    expect(lanElements.tvIdentifyId.textContent).toBe('lobby-1');
-    expect(lanElements.tvIdentifyMeta.textContent).toBe('Main Lobby · 1920×1080');
+    expect(lanElements.tvIdentifyId.textContent).toBe('Main Lobby');
+    expect(lanElements.tvIdentifyMeta.textContent).toBe('ID: lobby-1 · 1920×1080');
 
     // Reload only triggers for matching screen
     for (const fn of sseHandlers.get('reload') ?? []) {

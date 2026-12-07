@@ -208,6 +208,7 @@ export interface PcGamesResult {
   pcId: number;
   ok: boolean;
   games: InstalledSteamGame[];
+  libraries?: string[];
   error?: string;
 }
 
@@ -712,7 +713,7 @@ export interface VadeApi {
   restartTvServer(): Promise<TvServerStatus>;
   getTvServerLogs(): Promise<TvServerLogEntry[]>;
   listTvScreens(includeRemote?: boolean): Promise<TvScreensListResult>;
-  sendTvScreenCommand(screenId: string, command: TvScreenCommand, opts?: { durationMs?: number }): Promise<TvScreenCommandResult>;
+  sendTvScreenCommand(screenId: string, command: TvScreenCommand, opts?: { durationMs?: number; name?: string }): Promise<TvScreenCommandResult>;
   onTvServerStatus(cb: (s: TvServerStatus) => void): () => void;
   onTvServerLogs(cb: (logs: TvServerLogEntry[]) => void): () => void;
   onTvScreens(cb: (screens: TvScreenStatus[]) => void): () => void;

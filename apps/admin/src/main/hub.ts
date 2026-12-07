@@ -326,10 +326,24 @@ export class AgentHub extends EventEmitter<HubEvents> {
     return Promise.all(
       pcIds.map(async (pcId): Promise<PcGamesResult> => {
         try {
-          const games = await this.onlineLink(pcId).request('games.list', {}, 20_000);
-          return { pcId, ok: true, games };
+          const link = this.onlineLink(pcId);
+          const [games, libs] = await Promise.all([
+            link.request('games.list', {}, 20_000),
+            link.request('games.libraries', {}, 10_000).catch(() => [] as string[]),
+          ]);
+          const seen = new Set<string>();
+          const libraries: string[] = [];
+          for (const raw of [...libs, ...games.map((g) => g.libraryPath)]) {
+            const clean = typeof raw === 'string' ? raw.replace(/[\\/]+$/, '') : '';
+            if (!clean) continue;
+            const key = clean.toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            libraries.push(clean);
+          }
+          return { pcId, ok: true, games, libraries };
         } catch (e) {
-          return { pcId, ok: false, games: [], error: errMsg(e) };
+          return { pcId, ok: false, games: [], libraries: [], error: errMsg(e) };
         }
       }),
     );
@@ -342,7 +356,13 @@ export class AgentHub extends EventEmitter<HubEvents> {
   }
 
   async installGame(pcId: number, appId: number, libraryPath?: string): Promise<GamesInstallResult> {
-    this.adminLog(pcId, 'info', `Запуск інсталяції гри AppID ${appId} через SteamCMD…`);
+    this.adminLog(
+      pcId,
+      'info',
+      libraryPath
+        ? `Запуск інсталяції гри AppID ${appId} у ${libraryPath} через SteamCMD…`
+        : `Запуск інсталяції гри AppID ${appId} через SteamCMD…`,
+    );
     const res = await this.onlineLink(pcId).request('games.install', libraryPath ? { appId, libraryPath } : { appId }, 4 * 3600_000);
     this.adminLog(pcId, res.ok ? 'info' : 'error', `AppID ${appId}: ${res.message}`);
     return res;

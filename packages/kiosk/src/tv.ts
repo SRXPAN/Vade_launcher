@@ -115,16 +115,18 @@ import { renderTicker } from './ticker';
       clearTimeout(identifyTimer);
       identifyTimer = null;
     }
-    identifyIdEl.textContent = screenId;
+    const configuredName =
+      explicitName.trim() ||
+      (Array.isArray(lastTvConfig.screens)
+        ? lastTvConfig.screens.find((s) => s && s.id === screenId)?.name || ''
+        : '');
+    // The name the launcher shows for this TV ("Телевізор 2" or the admin's own name) is the big caption, so the
+    // admin finds the same label on the wall; the technical screen id goes to the small line under it.
+    identifyIdEl.textContent = configuredName || screenId;
     if (identifyMetaEl) {
-      const configuredName =
-        explicitName.trim() ||
-        (Array.isArray(lastTvConfig.screens)
-          ? lastTvConfig.screens.find((s) => s && s.id === screenId)?.name || ''
-          : '');
       const { width, height } = getScreenDimensions();
       const resLabel = width > 0 && height > 0 ? `${width}×${height}` : '';
-      identifyMetaEl.textContent = [configuredName, resLabel].filter(Boolean).join(' · ');
+      identifyMetaEl.textContent = [configuredName ? `ID: ${screenId}` : '', resLabel].filter(Boolean).join(' · ');
     }
     identifyEl.hidden = false;
     const ms = Math.min(30_000, Math.max(1_000, Number(durationMs) || 10_000));

@@ -124,6 +124,7 @@ export interface Commands {
   /** Start w32time if stopped and run `w32tm /resync /force`. */
   'time.sync': { args: Record<string, never>; result: { ok: boolean; agentTimeMs: number; message: string } };
   'games.list': { args: Record<string, never>; result: InstalledSteamGame[] };
+  'games.libraries': { args: Record<string, never>; result: string[] };
   'games.uninstall': { args: { appId: number; libraryPath: string }; result: GamesUninstallResult };
   'games.install': { args: { appId: number; libraryPath?: string }; result: GamesInstallResult };
   'diag.processes': { args: Record<string, never>; result: DiagProcess[] };

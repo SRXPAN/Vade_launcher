@@ -23,6 +23,7 @@ import {
   LoaderCircle,
   Lock,
   Monitor,
+  MonitorPlay,
   Palette,
   Pencil,
   Plus,
@@ -64,6 +65,7 @@ import {
   type PcRuntime,
   type SiteContent,
   type TvDisplayConfig,
+  type TvScene,
   type TvLang,
   type TvQrBgType,
   type TvQrCard,
@@ -85,6 +87,7 @@ import {
 import { PcEditor } from './PcEditor';
 import { GuideCard } from './GuideCard';
 import { TvSceneMiniPreview, TvScenesEditor } from './TvScenesPanel';
+import { TvActionPreview, TvMapPromoMini, TvNumberBadge, type TvActionRequest, type TvLayoutFacts } from './TvActionPreview';
 import { TV_DAY_KEY, TV_DAY_ORDER, TvScheduleEditor } from './TvScheduleEditor';
 import { TvVisualsPanel } from './TvVisualsPanel';
 import { api, errorText } from './api';
@@ -508,7 +511,7 @@ function LiveTvPreviewFrame({
         ref={frameRef}
         key={reloadKey}
         src={url}
-        allow="local-network-access; local-network; loopback-network"
+        allow="local-network; loopback-network"
         title={title}
         className="tv-live-frame"
         style={{ transform: `scale(${scale})` }}
@@ -530,6 +533,9 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
   const [addScreenOpen, setAddScreenOpen] = useState(false);
   const [layoutPickerOpen, setLayoutPickerOpen] = useState(false);
   const [renamingScreen, setRenamingScreen] = useState(false);
+  /** Open "before → after" panel for the selected TV, with the action it starts on. */
+  const [actionPreview, setActionPreview] = useState<TvActionRequest | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
   const [previewTimeOpen, setPreviewTimeOpen] = useState(false);
   const [dropActive, setDropActive] = useState(false);
   const [slideSpoiler, setSlideSpoiler] = useState<Record<string, 'crop' | 'schedule' | null>>({});
@@ -702,6 +708,19 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
       return a.id.localeCompare(b.id);
     });
   }, [liveScreens, draft?.screens]);
+
+  /**
+   * Stable TV numbers ("Телевізор 1, 2, 3…"): configured screens in their saved order, then screens only seen on
+   * the network, by id. Unlike the list above they never move when a TV goes online or offline.
+   */
+  const screenNumbers = useMemo(() => {
+    const order: string[] = [];
+    for (const s of draft?.screens ?? []) if (!order.includes(s.id)) order.push(s.id);
+    for (const s of [...displayedScreens].sort((a, b) => a.id.localeCompare(b.id))) if (!order.includes(s.id)) order.push(s.id);
+    if (order.length === 0) order.push(DEFAULT_TV_SCREEN_ID);
+    return new Map(order.map((id, i) => [id, i + 1]));
+  }, [draft?.screens, displayedScreens]);
+  const screenNumberOf = (id: string) => screenNumbers.get(id) ?? screenNumbers.size + 1;
 
   const dirty = useMemo(() => {
     if (!draft || !saved) return false;
@@ -945,12 +964,16 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
     });
   };
 
-  const applyLayoutToActiveScreen = (nextType: TvSceneType) => {
-    mutateDraft((d) => {
+  /**
+   * Gives one screen a new layout inside `d` (a config copy). A scene used only by this screen changes in place;
+   * a shared one is left to the other screens and this screen gets a free scene of that type or a new one.
+   */
+  const applyLayoutInto = (d: TvDisplayConfig, screenId: string, nextType: TvSceneType) => {
       if (!Array.isArray(d.screens)) d.screens = [];
       if (!Array.isArray(d.scenes) || d.scenes.length === 0) {
         d.scenes = [{ id: DEFAULT_TV_SCENE_ID, name: tr('tv.sceneType.map_promo'), type: 'map_promo' }];
       }
+      const previewScreenId = screenId;
       let scr = d.screens.find((s) => s.id === previewScreenId);
       if (!scr && d.screens.length < TV_LIMITS.maxScreens) {
         scr = { id: previewScreenId, name: '', sceneId: d.scenes[0].id };
@@ -990,12 +1013,20 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
           curScene.type = nextType;
         }
       }
-    });
+  };
+
+  /** Opens the inspector tab that edits what the new layout shows. */
+  const afterLayoutChange = (nextType: TvSceneType) => {
     setPreviewManualScene(false);
     if (nextType === 'promo_full') setInspector('slides');
     else if (nextType === 'stream' || nextType === 'announcement' || nextType === 'night' || nextType === 'prices' || nextType === 'tournament') {
       setInspector('visuals');
     }
+  };
+
+  const applyLayoutToActiveScreen = (nextType: TvSceneType) => {
+    mutateDraft((d) => applyLayoutInto(d, previewScreenId, nextType));
+    afterLayoutChange(nextType);
   };
 
   const handleAddScreen = () => {
@@ -1025,12 +1056,13 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
     });
   };
 
-  const handleScreenCommand = (screenId: string, command: TvScreenCommand) => {
+  /** `label` is the TV's caption in the launcher ("Телевізор 2"): identify shows the same caption on the TV. */
+  const handleScreenCommand = (screenId: string, command: TvScreenCommand, label?: string) => {
     requireOwner(tr('tv.unlockHint'), () => {
       const busyKey = `${screenId}:${command}`;
       setScreenCmdBusy(busyKey);
       void api
-        .sendTvScreenCommand(screenId, command, command === 'identify' ? { durationMs: 10_000 } : undefined)
+        .sendTvScreenCommand(screenId, command, command === 'identify' ? { durationMs: 10_000, ...(label ? { name: label } : {}) } : undefined)
         .then((res) => {
           if (res.ok) {
             toast('ok', tr('tv.screenCmdOk', { id: screenId, count: res.delivered }));
@@ -1315,8 +1347,46 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
     });
   };
 
+  /** The admin's own name, else "Телевізор N" by the TV's stable number. */
   const screenDisplayName = (scr: { id: string; name?: string }) =>
-    scr.name?.trim() || (scr.id === DEFAULT_TV_SCREEN_ID ? tr('tv.defaultScreenName') : scr.id);
+    scr.name?.trim() || tr('tv.tvNumber', { n: screenNumberOf(scr.id) });
+
+  /** Display agent (TV stick / mini PC) that opens this screen, if any: it can switch the TV itself on and off. */
+  const displayPcFor = (screenId: string) => displayPcs.find((dp) => (dp.screenId || DEFAULT_TV_SCREEN_ID) === screenId) ?? null;
+
+  /** Runs the action confirmed in the "before → after" panel on the selected TV. */
+  const handleActionConfirm = (req: TvActionRequest) => {
+    const screenId = previewScreenId;
+    const label = screenDisplayName(displayedScreens.find((s) => s.id === screenId) ?? { id: screenId });
+    if (req.kind === 'identify' || req.kind === 'reload') {
+      handleScreenCommand(screenId, req.kind, label);
+      setActionPreview(null);
+      return;
+    }
+    if (req.kind === 'power-off' || req.kind === 'power-on') {
+      const pc = displayPcFor(screenId);
+      if (pc) void handleDisplayPower(pc, req.kind === 'power-off' ? 'off' : 'on');
+      setActionPreview(null);
+      return;
+    }
+    const nextType = req.layout;
+    if (!draft || !nextType) return;
+    requireOwner(tr('tv.unlockHint'), () => {
+      // The layout change is saved at once (with any other unsaved TV edits, which the panel warned about),
+      // so what the panel promised as "after" is what the TV shows.
+      const next = cloneConfig(draft);
+      applyLayoutInto(next, screenId, nextType);
+      setActionBusy(true);
+      void persistDraft(next)
+        .then(() => {
+          toast('ok', tr('tv.act.layoutDone', { name: label, layout: tr(STUDIO_SCENE_TYPE_KEY[nextType]) }));
+          afterLayoutChange(nextType);
+          setActionPreview(null);
+        })
+        .catch((e) => toast('error', errorText(e)))
+        .finally(() => setActionBusy(false));
+    });
+  };
 
   if (!draft) {
     return <div className="loading">...</div>;
@@ -1445,7 +1515,7 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
       <div className="toolbar">
         <div className="toolbar-row">
           <div className="tv-screen-pills" role="tablist" aria-label={tr('tv.title')}>
-            {studioScreens.map((scr) => {
+            {[...studioScreens].sort((a, b) => screenNumberOf(a.id) - screenNumberOf(b.id)).map((scr) => {
               const scrScene = draftScenes.find((s) => s.id === scr.sceneId) ?? draftScenes[0];
               const isSelected = previewScreenId === scr.id;
               return (
@@ -1454,17 +1524,28 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                   type="button"
                   role="tab"
                   aria-selected={isSelected}
-                  className={`tv-screen-pill ${isSelected ? 'active' : ''}`}
+                  className={`tv-screen-pill tv-screen-pill-tv ${isSelected ? 'active' : ''}`}
+                  title={tr('tv.pickerRenameHint')}
                   onClick={() => {
                     setPreviewScreenId(scr.id);
                     setPreviewManualScene(false);
                     setRenamingScreen(false);
                     if (mode === 'setup') setMode('studio');
                   }}
+                  onDoubleClick={() => {
+                    setPreviewScreenId(scr.id);
+                    if (mode === 'setup') setMode('studio');
+                    requireOwner(tr('tv.unlockHint'), () => setRenamingScreen(true));
+                  }}
                 >
-                  <span className={`tv-screen-dot ${scr.online ? 'on' : 'off'}`} />
-                  <span>{screenDisplayName(scr)}</span>
-                  <span className="tv-screen-layout-tag">{tr(STUDIO_SCENE_TYPE_KEY[scrScene.type])}</span>
+                  <TvNumberBadge n={screenNumberOf(scr.id)} active={isSelected} />
+                  <span className="tv-screen-pill-text">
+                    <span className="tv-screen-pill-name">
+                      <span className={`tv-screen-dot ${scr.online ? 'on' : 'off'}`} />
+                      {screenDisplayName(scr)}
+                    </span>
+                    <span className="tv-screen-layout-tag">{tr(STUDIO_SCENE_TYPE_KEY[scrScene.type])}</span>
+                  </span>
                 </button>
               );
             })}
@@ -2156,7 +2237,7 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                               type="button"
                               className="btn small"
                               disabled={!canLanControl || idBusy}
-                              onClick={() => handleScreenCommand(scr.id, 'identify')}
+                              onClick={() => handleScreenCommand(scr.id, 'identify', screenDisplayName(scr))}
                               title={tr('tv.screenIdentify')}
                             >
                               <Crosshair size={13} /> {tr('tv.screenIdentify')}
@@ -2419,6 +2500,7 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
           <div className="tv-flow-step">
             <span className="tv-flow-step-num">{tr('tv.step1Label')}</span>
             <div className="tv-flow-step-body">
+              <TvNumberBadge n={screenNumberOf(previewScreenId)} size="sm" active />
               <span className={`tv-screen-dot ${activeScreenStatus?.online ? 'on' : 'off'}`} />
               {renamingScreen ? (
                 <input
@@ -2427,7 +2509,7 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                   style={{ height: 28, minWidth: 130, maxWidth: 190 }}
                   maxLength={60}
                   value={activeScreenStatus?.name ?? ''}
-                  placeholder={tr('tv.defaultScreenName')}
+                  placeholder={tr('tv.tvNumber', { n: screenNumberOf(previewScreenId) })}
                   onChange={(e) => handleScreenNameChange(previewScreenId, e.target.value)}
                   onBlur={() => setRenamingScreen(false)}
                   onKeyDown={(e) => {
@@ -2936,18 +3018,21 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
             <button
               type="button"
               className="btn small"
-              disabled={!activeScreenCanControl || screenCmdBusy === `${previewScreenId}:identify`}
-              onClick={() => handleScreenCommand(previewScreenId, 'identify')}
+              disabled={screenCmdBusy === `${previewScreenId}:identify`}
+              onClick={() => setActionPreview({ kind: 'identify' })}
             >
               <Crosshair size={13} /> {tr('tv.screenIdentify')}
             </button>
             <button
               type="button"
               className="btn small"
-              disabled={!activeScreenCanControl || screenCmdBusy === `${previewScreenId}:reload`}
-              onClick={() => handleScreenCommand(previewScreenId, 'reload')}
+              disabled={screenCmdBusy === `${previewScreenId}:reload`}
+              onClick={() => setActionPreview({ kind: 'reload' })}
             >
               <RefreshCw size={13} className={screenCmdBusy === `${previewScreenId}:reload` ? 'spin' : undefined} /> {tr('tv.screenReload')}
+            </button>
+            <button type="button" className="btn small primary" onClick={() => setActionPreview({ kind: 'layout' })}>
+              <MonitorPlay size={13} /> {tr('tv.act.openBtn')}
             </button>
           </div>
         </div>
@@ -4234,8 +4319,8 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                   type="button"
                   className={`tv-layout-card${isAct ? ' active' : ''}`}
                   onClick={() => {
-                    applyLayoutToActiveScreen(typeKey);
                     setLayoutPickerOpen(false);
+                    setActionPreview({ kind: 'layout', layout: typeKey });
                   }}
                 >
                   <LayoutMiniWireframe type={typeKey} large />
@@ -4254,6 +4339,79 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
           </div>
         </Modal>
       )}
+
+      {actionPreview &&
+        (() => {
+          // "Now" is what the TV shows: the saved config resolved for this moment; "after" is built from the draft,
+          // because confirming a layout change saves the draft.
+          const liveCfg = saved ?? draft;
+          const nowState = resolveScreenState(liveCfg, previewScreenId, new Date(), WARSAW_TIMEZONE);
+          const liveScenes = liveCfg.scenes?.length ? liveCfg.scenes : draftScenes;
+          const nowScene: TvScene = liveScenes.find((s) => s.id === nowState.scene.id) ?? { ...nowState.scene, name: '' };
+          const mediaUrl = (ref: string) => resolvePreviewMediaUrl(ref, serverBaseUrl, settings.site.url);
+          const renderScene = (scene: TvScene, slides: TvSlide[]) => {
+            if (scene.type === 'map_promo') {
+              const first = slides[0] ?? null;
+              const src = first && !isVideoMediaRef(first.imageDataUrl) ? mediaUrl(first.imageDataUrl) : '';
+              return <TvMapPromoMini slide={first} src={src} qrCount={enabledCards.length} tr={tr} />;
+            }
+            return (
+              <TvSceneMiniPreview
+                scene={scene}
+                slides={draft.slides}
+                activeSlide={slides[0]}
+                siteContent={siteContent}
+                resolveMediaUrl={mediaUrl}
+                tr={tr}
+              />
+            );
+          };
+          const sceneAfter = (type: TvSceneType): { scene: TvScene; baseSceneId: string } => {
+            const next = cloneConfig(draft);
+            applyLayoutInto(next, previewScreenId, type);
+            const scr = (next.screens ?? []).find((s) => s.id === previewScreenId);
+            const scene = (next.scenes ?? []).find((s) => s.id === scr?.sceneId) ?? next.scenes?.[0];
+            return { scene: scene ?? { id: DEFAULT_TV_SCENE_ID, name: '', type }, baseSceneId: scr?.sceneId ?? '' };
+          };
+          const rule = nowState.matchedRule;
+          const currentCaption = `${tr(STUDIO_SCENE_TYPE_KEY[nowScene.type])} · ${
+            rule ? tr('tv.act.bySchedule', { from: rule.from, to: rule.to }) : tr('tv.act.byDefault')
+          }`;
+          const status = displayedScreens.find((s) => s.id === previewScreenId);
+          const displayPc = displayPcFor(previewScreenId);
+          return (
+            <TvActionPreview
+              tvNumber={screenNumberOf(previewScreenId)}
+              tvLabel={activeScreenLabel}
+              online={Boolean(status?.online)}
+              serverRunning={serverRunning}
+              initial={actionPreview}
+              currentType={nowScene.type}
+              currentCaption={currentCaption}
+              layoutTypes={TV_SCENE_TYPES}
+              layoutLabel={(t) => tr(STUDIO_SCENE_TYPE_KEY[t])}
+              layoutWire={(t) => <LayoutMiniWireframe type={t} />}
+              renderNow={() => renderScene(nowScene, nowState.slides)}
+              renderLayout={(t) => renderScene(sceneAfter(t).scene, enabledSlides)}
+              layoutFacts={(t): TvLayoutFacts => {
+                const after = sceneAfter(t);
+                return {
+                  // A schedule rule showing another scene right now hides the new main layout until it ends.
+                  scheduleOverride: rule && rule.sceneId !== after.baseSceneId ? { from: rule.from, to: rule.to } : null,
+                  hasSchedule: (activeCfgScreen?.schedule?.length ?? 0) > 0,
+                  noStream: t === 'stream' && !after.scene.options?.streamUrl?.trim(),
+                  noSlides: t === 'promo_full' && enabledSlides.length === 0,
+                };
+              }}
+              displayName={displayPc ? displayPc.name || `PC-${displayPc.id}` : null}
+              dirty={dirty}
+              busy={actionBusy}
+              onConfirm={handleActionConfirm}
+              onClose={() => setActionPreview(null)}
+              tr={tr}
+            />
+          );
+        })()}
     </div>
   );
 }

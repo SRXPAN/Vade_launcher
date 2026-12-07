@@ -203,6 +203,8 @@ export class AgentServer {
         return a.syncTime();
       case 'games.list':
         return a.listGames();
+      case 'games.libraries':
+        return a.listLibraries();
       case 'games.uninstall':
         return a.uninstallGame({ appId: Number(args.appId), libraryPath: String(args.libraryPath ?? '') });
       case 'games.install':

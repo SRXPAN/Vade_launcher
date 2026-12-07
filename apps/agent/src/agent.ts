@@ -52,7 +52,7 @@ import type { Logger } from './logger';
 import { OccupancyDetector } from './occupancy/detector';
 import { PostSessionWatcher } from './occupancy/postSession';
 import { PresenceReporter, type PresenceMode } from './occupancy/presence';
-import { listInstalledGames } from './steam/libraries';
+import { findLibraries, listInstalledGames } from './steam/libraries';
 import { downloadVerified, installedServicePaths, launchUpdateHelper, updateHelperScript } from './update/selfUpdate';
 import { ensureDefenderExclusions } from './win/defender';
 import {
@@ -638,6 +638,11 @@ export class Agent extends EventEmitter {
   listGames(): InstalledSteamGame[] {
     const steamPath = this.d.store.state.config?.maintenance.steamPath ?? 'C:\\Program Files (x86)\\Steam';
     return listInstalledGames(steamPath);
+  }
+
+  listLibraries(): string[] {
+    const steamPath = this.d.store.state.config?.maintenance.steamPath ?? 'C:\\Program Files (x86)\\Steam';
+    return findLibraries(steamPath);
   }
 
   async uninstallGame(args: { appId: number; libraryPath: string }): Promise<GamesUninstallResult> {
