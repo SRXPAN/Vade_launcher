@@ -744,6 +744,13 @@ function start(): void {
     if (r.ok) recordAudit('games.install', [Number(pcId)], lib ? `${appId} -> ${lib}` : String(appId));
     return r;
   });
+  ipcMain.handle(IPC.gamesMove, async (_e, pcId: number, appId: number, fromLibrary: string, toLibrary: string, force?: boolean) => {
+    const from = String(fromLibrary ?? '');
+    const to = String(toLibrary ?? '');
+    const r = await hub.moveGame(Number(pcId), Number(appId), from, to, force === true);
+    if (r.ok) recordAudit('games.move', [Number(pcId)], `${appId}: ${from} -> ${to}`);
+    return r;
+  });
   ipcMain.handle(IPC.diagProcesses, (_e, pcId: number) => hub.diagProcesses(Number(pcId)));
   ipcMain.handle(IPC.diagKillProcess, async (_e, pcId: number, pid: number) => {
     const id = Number(pcId);

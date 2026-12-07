@@ -78,6 +78,7 @@ const api: VadeApi = {
   listGames: (pcIds) => ipcRenderer.invoke(IPC.gamesList, pcIds),
   uninstallGame: (pcId, appId, libraryPath) => ipcRenderer.invoke(IPC.gamesUninstall, pcId, appId, libraryPath),
   installGame: (pcId, appId, libraryPath) => ipcRenderer.invoke(IPC.gamesInstall, pcId, appId, libraryPath),
+  moveGame: (pcId, appId, fromLibrary, toLibrary, force) => ipcRenderer.invoke(IPC.gamesMove, pcId, appId, fromLibrary, toLibrary, force),
   diagProcesses: (pcId) => ipcRenderer.invoke(IPC.diagProcesses, pcId),
   diagKillProcess: (pcId, pid) => ipcRenderer.invoke(IPC.diagKillProcess, pcId, pid),
   diagRestartExplorer: (pcId) => ipcRenderer.invoke(IPC.diagRestartExplorer, pcId),

@@ -195,6 +195,31 @@ describe('agent build: the SEA step strips the stale signature', () => {
     }
   });
 
+  it('buildSeaExecutable embeds assets (the VadeShot.exe screenshot helper) through the SEA config', async () => {
+    const { buildSeaExecutable } = await loadSea();
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vade-sea-'));
+    try {
+      const output = path.join(tmp, 'VadeAgent.exe');
+      const configFile = path.join(tmp, 'sea-config.json');
+      const exec = () => {
+        fs.writeFileSync(output, fakePe({ at: 0x200, size: 24 }, certTable(24)));
+        return Buffer.alloc(0);
+      };
+      const assets = { 'VadeShot.exe': path.join(tmp, 'VadeShot.exe') };
+      (buildSeaExecutable as (o: unknown) => unknown)({ main: path.join(tmp, 'agent.cjs'), output, configFile, assets, exec });
+      expect(JSON.parse(fs.readFileSync(configFile, 'utf8')).assets).toEqual(assets);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('build.mjs embeds the screenshot helper compiled from native/VadeShot.cs', () => {
+    const src = fs.readFileSync(path.resolve(here, '../scripts/build.mjs'), 'utf8');
+    expect(src).toMatch(/compileShotHelper\(/);
+    expect(src).toMatch(/assets: \{ \[SHOT_HELPER_ASSET\]: shotHelper \}/);
+    expect(fs.existsSync(path.resolve(here, '../native/VadeShot.cs'))).toBe(true);
+  });
+
   it('build.mjs builds VadeAgent.exe through buildSeaExecutable (no direct --build-sea call)', () => {
     const src = fs.readFileSync(path.resolve(here, '../scripts/build.mjs'), 'utf8');
     expect(src).toMatch(/import \{ buildSeaExecutable \} from '\.\/sea\.mjs'/);

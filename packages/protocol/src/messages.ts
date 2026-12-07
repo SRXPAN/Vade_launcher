@@ -32,6 +32,7 @@ import type {
   DisplayPowerArgs,
   DisplayStatusResult,
   GamesInstallResult,
+  GamesMoveResult,
   GamesUninstallResult,
   InstalledSteamGame,
   JobMode,
@@ -127,6 +128,11 @@ export interface Commands {
   'games.libraries': { args: Record<string, never>; result: string[] };
   'games.uninstall': { args: { appId: number; libraryPath: string }; result: GamesUninstallResult };
   'games.install': { args: { appId: number; libraryPath?: string }; result: GamesInstallResult };
+  /**
+   * Move an installed game to another Steam library of the same PC (Steam is closed meanwhile).
+   * Copies first, removes the source only after the copy succeeded. Refused on an occupied PC unless force.
+   */
+  'games.move': { args: { appId: number; fromLibrary: string; toLibrary: string; force?: boolean }; result: GamesMoveResult };
   'diag.processes': { args: Record<string, never>; result: DiagProcess[] };
   'diag.killProcess': { args: { pid: number }; result: DiagActionResult };
   'diag.restartExplorer': { args: Record<string, never>; result: DiagActionResult };

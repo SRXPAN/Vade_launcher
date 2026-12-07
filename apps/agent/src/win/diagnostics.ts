@@ -20,6 +20,7 @@ import type { AgentFileConfig, AgentStore } from '../store';
 import type { Sys } from '../sys';
 import { errMsg, sleep } from '../util';
 import { EXE } from './paths';
+import { shotErrorMessage } from './shotHelper';
 
 const psQuote = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
@@ -216,76 +217,6 @@ Unregister-ScheduledTask -TaskPath $taskPath -TaskName $taskName -Confirm:$false
   return { ok: true, message: 'Провідник (explorer.exe) перезапущено' };
 }
 
-function buildScreenshotScript(jpgPath: string, metaPath: string): string {
-  return `$ErrorActionPreference = 'Stop'
-$jpgPath = ${psQuote(jpgPath)}
-$metaPath = ${psQuote(metaPath)}
-$native = '
-[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-[DllImport("user32.dll")] public static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
-[DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr desktop);
-[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool GetUserObjectInformation(IntPtr obj, int index, System.Text.StringBuilder info, int length, out int needed);
-public static string DesktopError() {
-  IntPtr d = OpenInputDesktop(0, false, 0x0100);
-  if (d == IntPtr.Zero) return "Екран заблоковано або немає активного робочого столу";
-  try {
-    System.Text.StringBuilder name = new System.Text.StringBuilder(256);
-    int needed;
-    GetUserObjectInformation(d, 2, name, name.Capacity * 2, out needed);
-    string n = name.ToString();
-    if (!string.Equals(n, "Default", StringComparison.OrdinalIgnoreCase)) return "Активний захищений робочий стіл (" + n + ")";
-    return "";
-  } finally { CloseDesktop(d); }
-}
-'
-try {
-  Add-Type -AssemblyName System.Windows.Forms
-  Add-Type -AssemblyName System.Drawing
-  Add-Type -Namespace VadeDiag -Name ScreenNative -MemberDefinition $native
-  [void][VadeDiag.ScreenNative]::SetProcessDPIAware()
-  $err = [VadeDiag.ScreenNative]::DesktopError()
-  if ($err) {
-    [System.IO.File]::WriteAllText($metaPath, (@{ error = $err } | ConvertTo-Json -Compress), [Text.Encoding]::UTF8)
-    exit 0
-  }
-  $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-  if ($bounds.Width -le 0 -or $bounds.Height -le 0) {
-    [System.IO.File]::WriteAllText($metaPath, (@{ error = 'Екран недоступний' } | ConvertTo-Json -Compress), [Text.Encoding]::UTF8)
-    exit 0
-  }
-  $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
-  $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-  $g.Dispose()
-  $targetW = $bounds.Width
-  $targetH = $bounds.Height
-  if ($targetW -gt 1280) {
-    $targetH = [Math]::Max(1, [int][Math]::Round($bounds.Height * (1280.0 / $bounds.Width)))
-    $targetW = 1280
-  }
-  $outBmp = $bmp
-  if ($targetW -ne $bounds.Width) {
-    $outBmp = New-Object System.Drawing.Bitmap($targetW, $targetH)
-    $g2 = [System.Drawing.Graphics]::FromImage($outBmp)
-    $g2.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-    $g2.DrawImage($bmp, 0, 0, $targetW, $targetH)
-    $g2.Dispose()
-    $bmp.Dispose()
-  }
-  $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
-  $encParams = New-Object System.Drawing.Imaging.EncoderParameters(1)
-  $encParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, 60L)
-  $outBmp.Save($jpgPath, $codec, $encParams)
-  $outBmp.Dispose()
-  [System.IO.File]::WriteAllText($metaPath, (@{ ok = $true; width = $targetW; height = $targetH } | ConvertTo-Json -Compress), [Text.Encoding]::UTF8)
-} catch {
-  try {
-    [System.IO.File]::WriteAllText($metaPath, (@{ error = $_.Exception.Message } | ConvertTo-Json -Compress), [Text.Encoding]::UTF8)
-  } catch {}
-}
-`;
-}
-
 function isRunningAsSystem(): boolean {
   return process.env.USERNAME?.toUpperCase() === 'SYSTEM' || !!process.env.USERPROFILE?.toLowerCase().includes('system32');
 }
@@ -331,14 +262,56 @@ try { Start-ScheduledTask -TaskPath ${psQuote(taskPath)} -TaskName ${psQuote(tas
 }
 
 /**
- * Captures one compressed JPEG screenshot (<=1280px, quality 60%) of the active user session.
- * When running as SYSTEM (Session 0), uses an interactive Users scheduled task just like PresenceReporter.
+ * Starts `exePath args…` once inside the interactive Users session via a one-shot scheduled task
+ * and waits up to `timeoutMs` for `outPath`. The action is the program itself: no PowerShell
+ * payload runs in the player's session.
+ */
+async function runUsersExeTask(
+  sys: Sys,
+  taskName: string,
+  exePath: string,
+  args: string[],
+  outPath: string,
+  timeoutMs = 12_000,
+): Promise<void> {
+  const taskPath = '\\VadeAgent\\';
+  const argLine = args.map((a) => `"${a.replace(/"/g, '')}"`).join(' ');
+  const taskScript = `
+$ErrorActionPreference = 'Stop'
+$action = New-ScheduledTaskAction -Execute ${psQuote(exePath)} -Argument ${psQuote(argLine)}
+$principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 1)
+Register-ScheduledTask -TaskPath ${psQuote(taskPath)} -TaskName ${psQuote(taskName)} -Action $action -Principal $principal -Settings $settings -Force | Out-Null
+try { Start-ScheduledTask -TaskPath ${psQuote(taskPath)} -TaskName ${psQuote(taskName)} } catch {}
+`;
+  const regRes = await sys.powershell(taskScript, { mutating: false, timeoutMs: 15_000 });
+  if (regRes.code !== 0) {
+    throw new Error(`Не вдалося запустити задачу ${taskName}: ${regRes.stderr.trim() || `код ${regRes.code}`}`);
+  }
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline && !fs.existsSync(outPath)) {
+    await sleep(200);
+  }
+  await sys
+    .powershell(`Unregister-ScheduledTask -TaskPath ${psQuote(taskPath)} -TaskName ${psQuote(taskName)} -Confirm:$false -ErrorAction SilentlyContinue`, {
+      mutating: false,
+      timeoutMs: 8_000,
+    })
+    .catch(() => undefined);
+}
+
+/**
+ * Captures one compressed JPEG screenshot (<=1280px, quality 60%) of the active user session with the
+ * VadeShot.exe helper (see win/shotHelper.ts). As SYSTEM (session 0) the helper is started in the player's
+ * session by a one-shot Users scheduled task. Not a PowerShell script: antivirus (AMSI) blocks PowerShell
+ * screen capture launched from a scheduled task as malicious ("ScriptContainedMaliciousContent").
  */
 export async function captureUserScreenshot(
   sys: Sys,
   log: Logger,
   presenceDir: string,
   presence: PresenceInfo | null,
+  helper: () => Promise<string>,
 ): Promise<DiagScreenshotResult> {
   if (presence?.locked) {
     throw new Error('Екран Windows заблоковано — зняття скріншоту неможливе');
@@ -347,17 +320,17 @@ export async function captureUserScreenshot(
   const token = randomBytes(6).toString('hex');
   const jpgPath = path.join(presenceDir, `shot-${token}.jpg`);
   const metaPath = path.join(presenceDir, `shot-${token}.json`);
-  const shotScript = buildScreenshotScript(jpgPath, metaPath);
 
   log.info('Діагностика: зняття скріншоту активної сесії…');
   try {
+    const exe = await helper();
     if (!isRunningAsSystem() || sys.dryRun) {
-      const r = await sys.powershell(shotScript, { mutating: false, timeoutMs: 15_000 });
+      const r = await sys.exec(exe, [jpgPath, metaPath], 15_000);
       if (r.code !== 0 && !fs.existsSync(metaPath)) {
         throw new Error(r.stderr.trim() || `Помилка зняття скріншоту (код ${r.code})`);
       }
     } else {
-      await runUsersPsTask(sys, 'VadeAgent Screenshot', shotScript, metaPath, false);
+      await runUsersExeTask(sys, 'VadeAgent Screenshot', exe, [jpgPath, metaPath], metaPath);
     }
 
     if (!fs.existsSync(metaPath)) {
@@ -368,9 +341,10 @@ export async function captureUserScreenshot(
       width?: number;
       height?: number;
       error?: string;
+      detail?: string;
     };
     if (meta.error || !meta.ok || !fs.existsSync(jpgPath)) {
-      throw new Error(meta.error || 'Не вдалося зберегти скріншот');
+      throw new Error(shotErrorMessage(meta.error, meta.detail));
     }
     const jpegBase64 = fs.readFileSync(jpgPath).toString('base64');
     return {

@@ -333,6 +333,7 @@ export type AuditAction =
   | 'role.lock'
   | 'games.install'
   | 'games.uninstall'
+  | 'games.move'
   | 'tv.save'
   | 'tv.publish'
   | 'tv.server_toggle'
@@ -676,6 +677,18 @@ export interface GamesInstallResult {
   ok: boolean;
   appId: number;
   status: AppUpdateStatus;
+  message: string;
+}
+
+/** `games.move`: a Steam game (files, manifest, workshop content) moved to another Steam library on the same PC. */
+export interface GamesMoveResult {
+  ok: boolean;
+  appId: number;
+  fromLibrary: string;
+  toLibrary: string;
+  /** SizeOnDisk from the game's manifest (0 if unknown) */
+  bytes: number;
+  ms: number;
   message: string;
 }
 

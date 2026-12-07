@@ -20,6 +20,7 @@ export const EXE = {
   w32tm: path.join(sys32, 'w32tm.exe'),
   nvidiaSmi: path.join(sys32, 'nvidia-smi.exe'),
   msg: path.join(sys32, 'msg.exe'),
+  robocopy: path.join(sys32, 'Robocopy.exe'),
 };
 
 export const WINDOWS_TEMP = path.join(sysRoot, 'Temp');

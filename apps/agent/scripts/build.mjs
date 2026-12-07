@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { agentRoot, bundle } from './bundle.mjs';
 import { buildSeaExecutable } from './sea.mjs';
+import { compileShotHelper, SHOT_HELPER_ASSET } from './shotHelper.mjs';
 
 const WINSW_VERSION = '2.12.0';
 const WINSW_URL = `https://github.com/winsw/winsw/releases/download/v${WINSW_VERSION}/WinSW-x64.exe`;
@@ -21,9 +22,19 @@ console.log('• bundle agent.cjs');
 const bundled = path.join(dist, 'agent.cjs');
 await bundle(bundled);
 
+console.log('• screenshot helper VadeShot.exe (csc, .NET Framework 4)');
+// Screenshots are taken by this small helper, not by a PowerShell script: antivirus (AMSI) blocks
+// PowerShell screen capture run from a scheduled task as malicious ("ScriptContainedMaliciousContent").
+const shotHelper = compileShotHelper(path.join(dist, SHOT_HELPER_ASSET));
+
 console.log(`• single executable (Node ${process.version})`);
 // Also removes node.exe's stale signature so the release build can sign VadeAgent.exe (see sea.mjs).
-const stale = buildSeaExecutable({ main: bundled, output: path.join(out, 'VadeAgent.exe'), configFile: path.join(dist, 'sea-config.json') });
+const stale = buildSeaExecutable({
+  main: bundled,
+  output: path.join(out, 'VadeAgent.exe'),
+  configFile: path.join(dist, 'sea-config.json'),
+  assets: { [SHOT_HELPER_ASSET]: shotHelper },
+});
 if (stale.stripped) console.log(`  removed the stale node.exe signature (${stale.removedBytes} bytes)`);
 
 if (!fs.existsSync(winsw)) {

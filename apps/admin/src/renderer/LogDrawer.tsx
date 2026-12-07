@@ -2,8 +2,6 @@ import { Activity, Ban, CircleCheck, CircleDashed, CircleStop, CircleX, Copy, Fi
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import {
   deriveDisplayStatus,
-  diskLevel,
-  formatGb,
   type AppSettings,
   type PcRecord,
   type PcRuntime,
@@ -13,6 +11,7 @@ import type { PcAction, UiLogLine } from '../shared/api';
 import { api, errorText } from './api';
 import { APP_STATUS, appStatusLabel, fmtDateTime, occupancyOf, occupancyText, resultLabel, STEP_ICON_CLASS, stepTitle } from './format';
 import { useI18n } from './i18n';
+import { PcDiskSpace } from './PcDiskSpace';
 import { ConfirmDialog, StatusBadge, Switch, useToast } from './ui';
 
 const STEP_ICON: Record<StepStatus, ReactElement> = {
@@ -210,18 +209,6 @@ export function LogDrawer({ pc, rt, settings, onSettingsSaved, onClose, onAction
                 )}
               </div>
             )}
-            {online && rt?.status?.disks && rt.status.disks.length > 0 && (
-              <div className="row" style={{ fontSize: 12 }}>
-                <span className="dim">{tr('pcui.log.disks')}</span>
-                <span className="disks">
-                  {rt.status.disks.map((d) => (
-                    <span key={d.drive} className={`disk ${diskLevel(d.freeBytes, settings.alerts)}`}>
-                      {tr('pcui.log.diskFreeOfTotal', { drive: d.drive, free: formatGb(d.freeBytes), total: formatGb(d.totalBytes) })}
-                    </span>
-                  ))}
-                </span>
-              </div>
-            )}
             {rt?.status?.lastQuickClean && (
               <div className="row dim" style={{ fontSize: 12 }}>
                 {tr('pcui.log.lastQuickClean', {
@@ -233,6 +220,16 @@ export function LogDrawer({ pc, rt, settings, onSettingsSaved, onClose, onAction
             )}
           </div>
         )}
+        <PcDiskSpace
+          pcId={pc.id}
+          online={online}
+          occupied={occ === 'occupied'}
+          jobRunning={!!job}
+          disks={rt?.status?.disks ?? []}
+          alerts={settings.alerts}
+          clubAppIds={settings.clubAppIds}
+          tr={tr}
+        />
         {shownJob && (
           <div className="job-box">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

@@ -34,6 +34,7 @@ import {
   type DisplayPowerState,
   type DisplayStatusResult,
   type GamesInstallResult,
+  type GamesMoveResult,
   type GamesUninstallResult,
   type HealthTelemetrySettings,
   type InstalledSteamGame,
@@ -45,7 +46,7 @@ import {
   type SteamLoginResult,
 } from '@vade/protocol';
 import { downloadDeployFile, execDeployCommand } from './jobs/deploy';
-import { installSteamGame, uninstallSteamGame } from './jobs/games';
+import { installSteamGame, moveSteamGame, uninstallSteamGame } from './jobs/games';
 import { runQuickClean } from './jobs/quickClean';
 import { JobRunner } from './jobs/runner';
 import type { Logger } from './logger';
@@ -68,6 +69,7 @@ import {
 import { DiskMonitor } from './win/disks';
 import { DisplayController, type DisplayControllerDeps } from './win/display';
 import { HealthMonitor } from './win/health';
+import { ensureShotHelper } from './win/shotHelper';
 import { syncWindowsTime } from './win/time';
 import { AgentScheduler } from './scheduler';
 import { classifySteamLogin, ensureSteamcmd, GUARD_PROMPT_RE, runSteamcmd } from './steam/steamcmd';
@@ -658,6 +660,24 @@ export class Agent extends EventEmitter {
     }
   }
 
+  /** Moves a game to another Steam library. Closes Steam, so a PC with a player is refused unless forced. */
+  async moveGame(args: { appId: number; fromLibrary: string; toLibrary: string; force?: boolean }): Promise<GamesMoveResult> {
+    if (this.isBusy()) throw new AgentError('Зараз виконується інше завдання', ERR_BUSY);
+    const s = this.detector.state;
+    if (!args.force && s.occupancy === 'occupied') {
+      throw new AgentError(`ПК зайнятий гравцем: ${OCCUPANCY_REASON_TITLES[s.reason]}${s.detail ? ` (${s.detail})` : ''}`, ERR_OCCUPIED);
+    }
+    this.gamesBusy = true;
+    this.changed();
+    try {
+      const steamPath = this.d.store.state.config?.maintenance.steamPath ?? 'C:\\Program Files (x86)\\Steam';
+      return await moveSteamGame({ sys: this.d.sys, log: this.d.log, steamPath }, args);
+    } finally {
+      this.gamesBusy = false;
+      this.changed();
+    }
+  }
+
   async installGame(args: { appId: number; libraryPath?: string }): Promise<GamesInstallResult> {
     if (this.isBusy()) throw new AgentError('Зараз виконується інше завдання', ERR_BUSY);
     const m = this.d.store.state.config?.maintenance;
@@ -694,7 +714,9 @@ export class Agent extends EventEmitter {
   }
 
   diagScreenshot(): Promise<DiagScreenshotResult> {
-    return captureUserScreenshot(this.d.sys, this.d.log, this.presence.dir, this.detector.state.presence);
+    return captureUserScreenshot(this.d.sys, this.d.log, this.presence.dir, this.detector.state.presence, () =>
+      ensureShotHelper(this.d.sys, this.d.dataDir),
+    );
   }
 
   diagBundle(): DiagBundleResult {

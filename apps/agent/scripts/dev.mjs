@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { agentRoot, bundleWatch } from './bundle.mjs';
+import { compileShotHelper, SHOT_HELPER_ASSET } from './shotHelper.mjs';
 
 const argv = process.argv.slice(2);
 let port = 7420;
@@ -23,6 +24,12 @@ for (let i = 0; i < argv.length; i++) {
 const dataDir = path.isAbsolute(dataSubdir) ? dataSubdir : path.join(agentRoot, dataSubdir);
 const outfile = path.join(agentRoot, `dist-dev-${port}`, 'agent.cjs');
 fs.mkdirSync(dataDir, { recursive: true });
+// The dev agent is not a single executable, so it looks for the screenshot helper next to its bundle.
+try {
+  compileShotHelper(path.join(path.dirname(outfile), SHOT_HELPER_ASSET));
+} catch (e) {
+  console.log(`[agent:dev] screenshot helper not built (${e.message}) — diagnostics screenshots will fail`);
+}
 
 const adminSettings = path.join(process.env.APPDATA ?? '', 'Vade Launcher', 'data', 'settings.json');
 let clubKey = 'dev-club-key';

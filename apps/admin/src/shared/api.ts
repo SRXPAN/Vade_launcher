@@ -15,6 +15,7 @@ import type {
   DisplayPowerState,
   DisplayStatusResult,
   GamesInstallResult,
+  GamesMoveResult,
   GamesUninstallResult,
   InstalledSteamGame,
   JobHistoryEntry,
@@ -694,6 +695,8 @@ export interface VadeApi {
   listGames(pcIds: number[]): Promise<PcGamesResult[]>;
   uninstallGame(pcId: number, appId: number, libraryPath: string): Promise<GamesUninstallResult>;
   installGame(pcId: number, appId: number, libraryPath?: string): Promise<GamesInstallResult>;
+  /** Move a game to another Steam library (drive) of the same PC. */
+  moveGame(pcId: number, appId: number, fromLibrary: string, toLibrary: string, force?: boolean): Promise<GamesMoveResult>;
   diagProcesses(pcId: number): Promise<DiagProcess[]>;
   diagKillProcess(pcId: number, pid: number): Promise<DiagActionResult>;
   diagRestartExplorer(pcId: number): Promise<DiagActionResult>;
@@ -829,6 +832,7 @@ export const IPC = {
   gamesList: 'games:list',
   gamesUninstall: 'games:uninstall',
   gamesInstall: 'games:install',
+  gamesMove: 'games:move',
   diagProcesses: 'diag:processes',
   diagKillProcess: 'diag:kill-process',
   diagRestartExplorer: 'diag:restart-explorer',

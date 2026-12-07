@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { GamesInstallResult, GamesUninstallResult } from '@vade/protocol';
+import type { GamesInstallResult, GamesMoveResult, GamesUninstallResult } from '@vade/protocol';
 import type { Logger } from '../logger';
 import { findLibraries } from '../steam/libraries';
 import { classifyApp, detectLoginError, ensureSteamcmd, runSteamcmd } from '../steam/steamcmd';
@@ -13,6 +13,10 @@ import { EXE } from '../win/paths';
 
 const STEAM_PROCS = ['steam.exe', 'steamwebhelper.exe', 'gameoverlayui.exe'];
 const INSTALL_TIMEOUT_MS = 4 * 3600_000;
+const MOVE_TIMEOUT_MS = 4 * 3600_000;
+/** Keep this much free on the target drive after a move. */
+export const MOVE_FREE_SPACE_MARGIN = 2 * 1024 ** 3;
+const MOVE_PROGRESS_EVERY_MS = 30_000;
 
 export interface SafeGamePaths {
   steamappsDir: string;
@@ -134,6 +138,194 @@ export async function uninstallSteamGame(
     : `Частково видалено ${gameName} (${removedFiles} видалено, ${failedFiles} зайнято/помилка)`;
   log.log(ok ? 'info' : 'warn', message);
   return { ok, appId, removedFiles, failedFiles, message };
+}
+
+/** robocopy exit codes 0..7 are success flags (copied / extra / mismatched); 8 and above mean failures. */
+export function robocopyOk(code: number): boolean {
+  return code >= 0 && code < 8;
+}
+
+function driveOf(p: string): string {
+  return path.win32.parse(path.win32.resolve(p)).root.replace(/[\\/]+$/, '').toUpperCase();
+}
+
+function gbText(bytes: number): string {
+  return `${(bytes / 1024 ** 3).toFixed(1)} ГБ`;
+}
+
+async function freeBytesAt(p: string): Promise<number | null> {
+  try {
+    const s = await fsp.statfs(p);
+    return s.bavail * s.bsize;
+  } catch {
+    return null;
+  }
+}
+
+function readManifestInfo(file: string, appId: number): { name: string; installDir?: string; sizeOnDisk: number } {
+  let name = `App ${appId}`;
+  let installDir: string | undefined;
+  let sizeOnDisk = 0;
+  try {
+    const state = vdfGet(parseVdf(fs.readFileSync(file, 'utf8')), 'AppState');
+    if (state && typeof state === 'object') {
+      const n = vdfGet(state, 'name');
+      if (typeof n === 'string' && n.trim()) name = n.trim();
+      const d = vdfGet(state, 'installdir');
+      if (typeof d === 'string' && d.trim()) installDir = d.trim();
+      const s = Number(vdfGet(state, 'SizeOnDisk'));
+      if (Number.isFinite(s) && s > 0) sizeOnDisk = s;
+    }
+  } catch (e) {
+    throw new Error(`Не вдалося прочитати маніфест гри: ${errMsg(e)}`);
+  }
+  return { name, installDir, sizeOnDisk };
+}
+
+/**
+ * Moves an installed Steam game to another Steam library of this PC: the game folder, its manifest and its
+ * workshop content. Steam is closed first. Within one drive the folders are renamed (instant); across drives
+ * robocopy copies them, and the source is deleted only after the copy and the manifest are in place, so a failed
+ * copy leaves the game where it was. Steam picks the game up from the new library on its next start.
+ */
+export async function moveSteamGame(
+  deps: {
+    sys: Sys;
+    log: Logger;
+    steamPath: string;
+    killSteam?: () => Promise<void>;
+    freeBytes?: (p: string) => Promise<number | null>;
+  },
+  args: { appId: number; fromLibrary: string; toLibrary: string },
+): Promise<GamesMoveResult> {
+  const { sys, log, steamPath } = deps;
+  const freeBytes = deps.freeBytes ?? freeBytesAt;
+  const started = Date.now();
+  const appId = Number(args.appId);
+  if (!Number.isInteger(appId) || appId <= 0) throw new Error('Некоректний AppID');
+
+  const libraries = findLibraries(steamPath);
+  const from = libraries.find((l) => normWin(l) === normWin(args.fromLibrary));
+  const to = libraries.find((l) => normWin(l) === normWin(args.toLibrary));
+  if (!from) throw new Error(`Бібліотеку Steam не знайдено: ${args.fromLibrary}`);
+  if (!to) throw new Error(`Цільову бібліотеку Steam не знайдено: ${args.toLibrary}`);
+  if (normWin(from) === normWin(to)) throw new Error('Гра вже в цій бібліотеці');
+
+  const srcManifest = path.join(from, 'steamapps', `appmanifest_${appId}.acf`);
+  const dstManifest = path.join(to, 'steamapps', `appmanifest_${appId}.acf`);
+  if (!fs.existsSync(srcManifest)) throw new Error(`Гру AppID ${appId} не знайдено у ${from}`);
+  if (fs.existsSync(dstManifest)) throw new Error(`Гра AppID ${appId} уже є в ${to} — спершу видаліть дублікат`);
+
+  const info = readManifestInfo(srcManifest, appId);
+  if (!info.installDir) throw new Error('У маніфесті гри немає installdir — перенести неможливо');
+  const src = resolveSafeGamePaths(from, appId, info.installDir);
+  const dst = resolveSafeGamePaths(to, appId, info.installDir);
+  const srcDir = src.gameDir as string;
+  const dstDir = dst.gameDir as string;
+  if (!fs.existsSync(srcDir)) throw new Error(`Теку гри не знайдено: ${srcDir}`);
+
+  const srcWs = path.join(src.steamappsDir, 'workshop', 'content', String(appId));
+  const dstWs = path.join(dst.steamappsDir, 'workshop', 'content', String(appId));
+  const srcWsAcf = path.join(src.steamappsDir, 'workshop', `appworkshop_${appId}.acf`);
+  const dstWsAcf = path.join(dst.steamappsDir, 'workshop', `appworkshop_${appId}.acf`);
+
+  // A rename is only possible on the same drive and into a free name; otherwise copy (robocopy /MIR also
+  // brings a leftover folder from an earlier interrupted move in line with the source).
+  const rename = driveOf(from) === driveOf(to) && !fs.existsSync(dstDir) && !fs.existsSync(dstWs);
+  const bytes = info.sizeOnDisk;
+  const freeBefore = rename ? null : await freeBytes(to);
+  if (!rename && freeBefore !== null && bytes > 0 && bytes + MOVE_FREE_SPACE_MARGIN > freeBefore) {
+    throw new Error(
+      `Недостатньо місця на ${driveOf(to)}: потрібно ${gbText(bytes + MOVE_FREE_SPACE_MARGIN)} (гра + запас), вільно ${gbText(freeBefore)}`,
+    );
+  }
+
+  const label = `${info.name} (${appId})`;
+  const result = (ok: boolean, message: string): GamesMoveResult => ({
+    ok,
+    appId,
+    fromLibrary: from,
+    toLibrary: to,
+    bytes,
+    ms: Date.now() - started,
+    message,
+  });
+  log.warn(`Перенесення гри ${label}${bytes ? `, ${gbText(bytes)}` : ''}: ${from} → ${to}…`);
+  if (sys.dryRun) {
+    log.info(`[dry-run] ${rename ? 'rename' : 'robocopy'} ${srcDir} → ${dstDir}`);
+    return result(true, `[dry-run] ${label}: перенесення ${from} → ${to} пропущено`);
+  }
+  await (deps.killSteam ? deps.killSteam() : killSteam(sys));
+
+  const renamed: Array<[string, string]> = [];
+  const copied: string[] = [];
+  let progress: NodeJS.Timeout | null = null;
+  try {
+    if (rename) {
+      await fsp.mkdir(dst.commonDir, { recursive: true });
+      await fsp.rename(srcDir, dstDir);
+      renamed.push([srcDir, dstDir]);
+      if (fs.existsSync(srcWs)) {
+        await fsp.mkdir(path.dirname(dstWs), { recursive: true });
+        await fsp.rename(srcWs, dstWs);
+        renamed.push([srcWs, dstWs]);
+      }
+    } else {
+      if (freeBefore !== null && bytes > 0) {
+        progress = setInterval(() => {
+          void freeBytes(to).then((now) => {
+            if (now === null) return;
+            const done = Math.max(0, Math.min(bytes, freeBefore - now));
+            log.info(`  Копіювання: ${gbText(done)} з ${gbText(bytes)} (${Math.round((done / bytes) * 100)}%)`);
+          });
+        }, MOVE_PROGRESS_EVERY_MS);
+      }
+      const copy = async (a: string, b: string) => {
+        copied.push(b);
+        const r = await sys.mutate(
+          EXE.robocopy,
+          [a, b, '/MIR', '/XJ', '/R:2', '/W:2', '/MT:16', '/NP', '/NFL', '/NDL', '/NJH', '/NJS'],
+          MOVE_TIMEOUT_MS,
+        );
+        if (!robocopyOk(r.code)) {
+          const tail = (r.stdout || r.stderr).trim().split(/\r?\n/).filter(Boolean).slice(-2).join(' ');
+          throw new Error(`robocopy завершився з кодом ${r.code}${tail ? `: ${tail}` : ''}`);
+        }
+      };
+      log.info(`  Копіювання ${srcDir} → ${dstDir}…`);
+      await copy(srcDir, dstDir);
+      if (fs.existsSync(srcWs)) await copy(srcWs, dstWs);
+    }
+    if (fs.existsSync(srcWsAcf)) {
+      await fsp.mkdir(path.dirname(dstWsAcf), { recursive: true });
+      await fsp.copyFile(srcWsAcf, dstWsAcf);
+    }
+    await fsp.copyFile(srcManifest, dstManifest); // from here on Steam sees the game in `to`
+  } catch (e) {
+    if (progress) clearInterval(progress);
+    // Put everything back: the source stays the only copy.
+    for (const [a, b] of renamed.reverse()) await fsp.rename(b, a).catch(() => undefined);
+    for (const b of copied) await sys.removeTree(b);
+    await sys.removeTree(dstWsAcf);
+    await sys.removeTree(dstManifest); // did not exist before (checked above): only a partial copy can be there
+    const message = `Не вдалося перенести ${label}: ${errMsg(e)}. Гра залишилась у ${from}`;
+    log.error(message);
+    return result(false, message);
+  }
+  if (progress) clearInterval(progress);
+
+  let failed = (await sys.removeTree(srcManifest)).failed;
+  if (fs.existsSync(srcWsAcf)) failed += (await sys.removeTree(srcWsAcf)).failed;
+  if (!rename) {
+    failed += (await sys.removeTree(srcDir)).failed;
+    if (fs.existsSync(srcWs)) failed += (await sys.removeTree(srcWs)).failed;
+  }
+  const secs = Math.round((Date.now() - started) / 1000);
+  const message = failed
+    ? `${label} перенесено в ${to} за ${secs} с, але ${failed} старих файлів у ${from} зайняті — видаліть їх пізніше`
+    : `${label} перенесено: ${from} → ${to} (${secs} с)`;
+  log.log(failed ? 'warn' : 'info', message);
+  return result(true, message);
 }
 
 export async function installSteamGame(

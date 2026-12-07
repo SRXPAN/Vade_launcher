@@ -23,6 +23,7 @@ import {
   type DisplayPowerState,
   type DisplayStatusResult,
   type GamesInstallResult,
+  type GamesMoveResult,
   type GamesUninstallResult,
   type JobHistoryEntry,
   type JobMode,
@@ -365,6 +366,14 @@ export class AgentHub extends EventEmitter<HubEvents> {
     );
     const res = await this.onlineLink(pcId).request('games.install', libraryPath ? { appId, libraryPath } : { appId }, 4 * 3600_000);
     this.adminLog(pcId, res.ok ? 'info' : 'error', `AppID ${appId}: ${res.message}`);
+    return res;
+  }
+
+  async moveGame(pcId: number, appId: number, fromLibrary: string, toLibrary: string, force = false): Promise<GamesMoveResult> {
+    this.adminLog(pcId, 'info', `Перенесення гри AppID ${appId}: ${fromLibrary} → ${toLibrary}…`);
+    // A cross-drive copy of a 100+ GB game takes a while: same budget as an install.
+    const res = await this.onlineLink(pcId).request('games.move', { appId, fromLibrary, toLibrary, ...(force ? { force } : {}) }, 4 * 3600_000);
+    this.adminLog(pcId, res.ok ? 'info' : 'error', res.message);
     return res;
   }
 

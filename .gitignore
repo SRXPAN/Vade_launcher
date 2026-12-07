@@ -2,6 +2,7 @@ node_modules/
 out/
 dist/
 dist-dev/
+dist-dev-*/
 release/
 apps/agent/vendor/
 apps/agent/dev-data/

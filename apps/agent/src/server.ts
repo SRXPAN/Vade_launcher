@@ -212,6 +212,13 @@ export class AgentServer {
           appId: Number(args.appId),
           libraryPath: typeof args.libraryPath === 'string' && args.libraryPath ? args.libraryPath : undefined,
         });
+      case 'games.move':
+        return a.moveGame({
+          appId: Number(args.appId),
+          fromLibrary: String(args.fromLibrary ?? ''),
+          toLibrary: String(args.toLibrary ?? ''),
+          force: args.force === true,
+        });
       case 'diag.processes':
         return a.diagProcesses();
       case 'diag.killProcess':
