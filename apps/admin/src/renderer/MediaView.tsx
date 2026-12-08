@@ -15,17 +15,27 @@ import { api, errorText } from './api';
 import { fmtBytes, fmtDateTime } from './format';
 import { useI18n } from './i18n';
 import { useRole } from './role';
-import { ConfirmDialog, Segmented, useToast } from './ui';
+import { ConfirmDialog, useToast } from './ui';
+import {
+  matchesMediaFilter,
+  mediaFilterCounts,
+  mediaStorageSplit,
+  mediaUseRows,
+  mediaUseStatus,
+  type MediaVizFilter,
+} from './viz/mediaPlan';
+import { MediaDetailPanel, MediaFilterChips, MediaPickHint, MediaStorageCard } from './viz/MediaViz';
 
 interface Props {
   settings: AppSettings;
   onOpenSiteTab?: () => void;
+  /** Visual v2: "replace the file" sends the admin to where the file is used. */
+  onOpenTvTab?: () => void;
+  onOpenSiteContentTab?: () => void;
 }
 
-type MediaFilter = 'all' | 'image' | 'video' | 'unused';
-
 /** Displays, uploads, deduplicates, inspects usage, and deletes R2 media files (`/api/media`). */
-export function MediaView({ settings, onOpenSiteTab }: Props) {
+export function MediaView({ settings, onOpenSiteTab, onOpenTvTab, onOpenSiteContentTab }: Props) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const { isOwner, requireOwner, openUnlock } = useRole();
@@ -33,7 +43,9 @@ export function MediaView({ settings, onOpenSiteTab }: Props) {
   const [items, setItems] = useState<MediaItem[]>([]);
   const [tvConfig, setTvConfig] = useState<TvDisplayConfig>(() => defaultTvConfig());
   const [siteContent, setSiteContent] = useState<SiteContent>(() => defaultSiteContent());
-  const [filter, setFilter] = useState<MediaFilter>('all');
+  const [filter, setFilter] = useState<MediaVizFilter>('all');
+  /** File whose "where is it shown / what disappears" panel is open. */
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -96,26 +108,24 @@ export function MediaView({ settings, onOpenSiteTab }: Props) {
     return res.error || t('media.deleteFailed');
   };
 
-  const counts = useMemo(
-    () => ({
-      all: items.length,
-      image: items.filter((i) => i.kind === 'image').length,
-      video: items.filter((i) => i.kind === 'video').length,
-      unused: unusedItems.length,
-    }),
-    [items, unusedItems.length],
+  const statusOf = useCallback((key: string) => mediaUseStatus(key, usageMap, usedKeys), [usageMap, usedKeys]);
+
+  const counts = useMemo(() => mediaFilterCounts(items, statusOf), [items, statusOf]);
+
+  const filteredItems = useMemo(
+    () => items.filter((item) => matchesMediaFilter(item, statusOf(item.key), filter)),
+    [items, filter, statusOf],
   );
 
-  const filteredItems = useMemo(() => {
-    return items.filter((item) => {
-      if (filter === 'image') return item.kind === 'image';
-      if (filter === 'video') return item.kind === 'video';
-      if (filter === 'unused') return !isUsed(item.key);
-      return true;
-    });
-  }, [items, filter, isUsed]);
-
   const totalBytes = useMemo(() => items.reduce((sum, i) => sum + i.size, 0), [items]);
+  const storage = useMemo(() => mediaStorageSplit(items, statusOf), [items, statusOf]);
+
+  const selectedItem = useMemo(() => items.find((i) => i.key === selectedKey) ?? null, [items, selectedKey]);
+  // Usage rows depend on "now" (TV schedules, banner time windows): recomputed when the data or the selection changes.
+  const selectedRows = useMemo(
+    () => (selectedItem ? mediaUseRows(selectedItem.key, tvConfig, siteContent, Date.now()) : []),
+    [selectedItem, tvConfig, siteContent],
+  );
 
   const handleUpload = () => {
     requireOwner(t('media.unlockHint'), () => {
@@ -216,7 +226,7 @@ export function MediaView({ settings, onOpenSiteTab }: Props) {
   };
 
   return (
-    <div className="page">
+    <div className="page mviz-page">
       <div className="page-title" style={{ flexWrap: 'wrap' }}>
         <h1>
           <Images size={20} style={{ verticalAlign: 'middle', marginRight: 6 }} />
@@ -269,16 +279,7 @@ export function MediaView({ settings, onOpenSiteTab }: Props) {
 
       {/* Toolbar */}
       <div className="section media-toolbar">
-        <Segmented<MediaFilter>
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { value: 'all', label: t('media.filterAll', { count: counts.all }) },
-            { value: 'image', label: t('media.filterImages', { count: counts.image }) },
-            { value: 'video', label: t('media.filterVideos', { count: counts.video }) },
-            { value: 'unused', label: t('media.filterUnused', { count: counts.unused }) },
-          ]}
-        />
+        <MediaFilterChips value={filter} counts={counts} onChange={setFilter} />
         <span className="spacer" />
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button type="button" className="btn small" disabled={loading} onClick={() => void refresh()}>
@@ -306,74 +307,117 @@ export function MediaView({ settings, onOpenSiteTab }: Props) {
         </div>
       </div>
 
-      {/* Grid */}
-      {filteredItems.length === 0 ? (
-        <div className="section dim" style={{ padding: 28, textAlign: 'center' }}>
-          {mediaEndpointUrl ? t('media.emptyFiltered') : t('media.noSiteUrl')}
-        </div>
-      ) : (
-        <div className="media-grid">
-          {filteredItems.map((item) => {
-            const fullUrl = deriveMediaFileUrl(settings.site.url, item.key) ?? item.url;
-            const usages = usageMap[item.key] ?? [];
-            const used = isUsed(item.key);
-            const usedOnlyPublished = usages.length === 0 && usedKeys !== null && usedKeys.has(item.key);
-            return (
-              <div key={item.key} className="section media-card">
-                <div className="media-thumb">
-                  {item.kind === 'video' ? (
-                    <video src={fullUrl} muted preload="metadata" controls playsInline />
-                  ) : (
-                    <img src={fullUrl} alt={item.key} loading="lazy" />
-                  )}
-                  <span className={`badge media-kind-badge ${item.kind === 'video' ? 'st-updating' : 'st-online'}`}>
-                    {item.kind === 'video' ? <Film size={11} /> : <ImageIcon size={11} />}
-                    {item.key.split('.').pop()?.toUpperCase()}
-                  </span>
-                </div>
-
-                <div className="media-meta">
-                  <div className="mono media-key" title={item.url}>
-                    {item.key}
-                  </div>
-                  <div className="dim" style={{ fontSize: 11.5 }}>
-                    {fmtBytes(item.size)} · {fmtDateTime(item.uploadedAt, locale, t('common.todayTime'))}
-                  </div>
-                </div>
-
-                <div className="media-usage-list">
-                  {usedOnlyPublished ? (
-                    <span className="badge st-online">{t('media.usedPublished')}</span>
-                  ) : usages.length === 0 ? (
-                    used ? null : <span className="badge st-offline">{t('media.unusedBadge')}</span>
-                  ) : (
-                    usages.map((u, ui) => (
-                      <span key={ui} className="badge st-online">
-                        {formatUsageLabel(u)}
-                      </span>
-                    ))
-                  )}
-                </div>
-
-                <div className="media-actions">
-                  <button type="button" className="btn small" onClick={() => copyPath(item.url)}>
-                    <Copy size={13} /> {t('media.copyPath')}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn small danger"
-                    disabled={!isOwner || deleting || used}
-                    title={used ? (usedKeys === null ? t('media.errUsageUnknown') : t('media.errInUse')) : undefined}
-                    onClick={() => requireOwner(t('media.unlockHint'), () => setConfirmDeleteItem(item))}
+      <div className={`mviz-layout${items.length > 0 ? '' : ' solo'}`}>
+        <div className="mviz-main">
+          {/* Grid: clicking a card opens its "where is it shown / what disappears" panel. */}
+          {filteredItems.length === 0 ? (
+            <div className="section dim" style={{ padding: 28, textAlign: 'center' }}>
+              {mediaEndpointUrl ? t('media.emptyFiltered') : t('media.noSiteUrl')}
+            </div>
+          ) : (
+            <div className="media-grid">
+              {filteredItems.map((item) => {
+                const fullUrl = deriveMediaFileUrl(settings.site.url, item.key) ?? item.url;
+                const usages = usageMap[item.key] ?? [];
+                const used = isUsed(item.key);
+                const usedOnlyPublished = usages.length === 0 && usedKeys !== null && usedKeys.has(item.key);
+                const selected = item.key === selectedKey;
+                return (
+                  <div
+                    key={item.key}
+                    className={`section media-card mviz-card${selected ? ' active' : ''}`}
+                    onClick={() => setSelectedKey(item.key)}
                   >
-                    <Trash2 size={13} /> {t('common.delete')}
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+                    <div className="media-thumb">
+                      {item.kind === 'video' ? (
+                        <video src={fullUrl} muted preload="metadata" controls playsInline />
+                      ) : (
+                        <img src={fullUrl} alt={item.key} loading="lazy" />
+                      )}
+                      <span className={`badge media-kind-badge ${item.kind === 'video' ? 'st-updating' : 'st-online'}`}>
+                        {item.kind === 'video' ? <Film size={11} /> : <ImageIcon size={11} />}
+                        {item.key.split('.').pop()?.toUpperCase()}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="media-meta mviz-pick"
+                      aria-pressed={selected}
+                      title={t('mediaViz.pickCard')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedKey(item.key);
+                      }}
+                    >
+                      <span className="mono media-key" title={item.url}>
+                        {item.key}
+                      </span>
+                      <span className="dim" style={{ fontSize: 11.5 }}>
+                        {fmtBytes(item.size)} · {fmtDateTime(item.uploadedAt, locale, t('common.todayTime'))}
+                      </span>
+                    </button>
+
+                    <div className="media-usage-list">
+                      {usedOnlyPublished ? (
+                        <span className="badge st-online">{t('media.usedPublished')}</span>
+                      ) : usages.length === 0 ? (
+                        used ? null : <span className="badge st-offline">{t('media.unusedBadge')}</span>
+                      ) : (
+                        usages.map((u, ui) => (
+                          <span key={ui} className="badge st-online">
+                            {formatUsageLabel(u)}
+                          </span>
+                        ))
+                      )}
+                    </div>
+
+                    <div className="media-actions" onClick={(e) => e.stopPropagation()}>
+                      <button type="button" className="btn small" onClick={() => copyPath(item.url)}>
+                        <Copy size={13} /> {t('media.copyPath')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn small danger"
+                        disabled={!isOwner || deleting || used}
+                        title={used ? (usedKeys === null ? t('media.errUsageUnknown') : t('media.errInUse')) : undefined}
+                        onClick={() => requireOwner(t('media.unlockHint'), () => setConfirmDeleteItem(item))}
+                      >
+                        <Trash2 size={13} /> {t('common.delete')}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
-      )}
+
+        {items.length > 0 && (
+          <aside className="mviz-side">
+            {selectedItem ? (
+              <MediaDetailPanel
+                item={selectedItem}
+                src={deriveMediaFileUrl(settings.site.url, selectedItem.key) ?? selectedItem.url}
+                status={statusOf(selectedItem.key)}
+                rows={selectedRows}
+                libraryBytes={totalBytes}
+                deleting={deleting}
+                loading={loading}
+                onDelete={() => requireOwner(t('media.unlockHint'), () => setConfirmDeleteItem(selectedItem))}
+                onCopyPath={() => copyPath(selectedItem.url)}
+                onRefresh={() => void refresh()}
+                onClose={() => setSelectedKey(null)}
+                onOpenTvTab={onOpenTvTab}
+                onOpenSiteContentTab={onOpenSiteContentTab}
+              />
+            ) : (
+              <MediaPickHint />
+            )}
+            <MediaStorageCard split={storage} />
+          </aside>
+        )}
+      </div>
 
       {confirmDeleteItem && (
         <ConfirmDialog
