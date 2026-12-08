@@ -538,6 +538,19 @@ export interface SiteContentPullResult {
   ms: number;
 }
 
+/**
+ * What the website serves right now (`content.default.json` merged with `/api/site-content`), read-only:
+ * the "now on the site" side of the publish preview. Never written to the local store.
+ */
+export interface SiteContentRemoteResult {
+  ok: boolean;
+  code?: SiteContentErrorCode;
+  content?: SiteContent;
+  updatedAt?: number | null;
+  error?: string;
+  ms: number;
+}
+
 export interface SiteContentVersionsResult {
   ok: boolean;
   code?: SiteContentErrorCode;
@@ -663,6 +676,8 @@ export interface VadeApi {
   siteContentVersions(): Promise<SiteContentVersionsResult>;
   siteContentRollback(id: number): Promise<SiteContentRollbackResult>;
   siteContentCheckRemote(): Promise<SiteContentStatus>;
+  /** Read-only GET of the live website content for the publish preview (no disk write, no sync-state change). */
+  siteContentRemote(): Promise<SiteContentRemoteResult>;
   siteContentSetLive(content: SiteContent, opts: SiteContentLiveOptions): Promise<SiteContentLiveResult>;
   siteContentStatus(): Promise<SiteContentStatus>;
   onSiteContentStatus(cb: (s: SiteContentStatus) => void): () => void;
@@ -805,6 +820,7 @@ export const IPC = {
   siteContentVersions: 'site:content-versions',
   siteContentRollback: 'site:content-rollback',
   siteContentCheckRemote: 'site:content-check-remote',
+  siteContentRemote: 'site:content-remote',
   siteContentSetLive: 'site:content-set-live',
   siteContentStatus: 'site:content-status',
   mediaList: 'media:list',
