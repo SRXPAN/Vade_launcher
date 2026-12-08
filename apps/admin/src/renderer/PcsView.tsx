@@ -37,7 +37,7 @@ import {
   type RestartLauncherApp,
 } from '@vade/protocol';
 import { requiresOwnerForAction } from '../shared/access';
-import type { AgentUpdateStatus, PcAction, QueueRunStatus } from '../shared/api';
+import type { ActionResult, AgentUpdateStatus, PcAction, QueueRunStatus } from '../shared/api';
 import { api, errorText } from './api';
 import { DeployDialog } from './DeployDialog';
 import { DiagDialog } from './DiagDialog';
@@ -62,7 +62,10 @@ import { PcCard } from './PcCard';
 import { PcEditor } from './PcEditor';
 import { ReservationModal } from './ReservationModal';
 import { useRole } from './role';
-import { AgentUpdateDialog, QueueDialog, RunBar } from './RunDialogs';
+import { AgentUpdateDialog, QueueDialog } from './RunDialogs';
+import { PcsActionPreview, type PreviewConfirm } from './viz/PcsActionPreview';
+import { isDirectKind, startTrackedRun, TRACKED_KINDS, withResults, type BulkKind, type DirectKind, type TrackedRun } from './viz/pcsPlan';
+import { PcsWaves, type WaveSource } from './viz/PcsWaveViz';
 import { ScanDialog } from './ScanDialog';
 import { ServiceNoteModal } from './ServiceNoteModal';
 import { ShiftMacroModal } from './ShiftMacroModal';
@@ -124,6 +127,9 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
   const [queueFor, setQueueFor] = useState<number[] | null>(null);
   const [deployFor, setDeployFor] = useState<number[] | null>(null);
   const [cardMenu, setCardMenu] = useState<{ pcId: number; anchor: Anchor } | null>(null);
+  /** Visual v2: before-action preview of a bulk action, and the bulk command followed on the hall afterwards */
+  const [preview, setPreview] = useState<BulkKind | null>(null);
+  const [tracked, setTracked] = useState<TrackedRun | null>(null);
   const cardMenuRef = useRef<HTMLDivElement | null>(null);
   // Callbacks read runtimes through a ref so memoised cards are not re-rendered on every status tick.
   const rtRef = useRef(runtimes);
@@ -246,8 +252,8 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
   const selectWhere = (pred: (p: PcRecord) => boolean) => setSelected(new Set(gamingPcs.filter(pred).map((p) => p.id)));
 
   const execute = useCallback(
-    async (action: PcAction, ids: number[], force = false) => {
-      if (!ids.length) return;
+    async (action: PcAction, ids: number[], force = false): Promise<ActionResult[] | null> => {
+      if (!ids.length) return null;
       const trLocal = (k: string, p?: Record<string, string | number>) => t(k as never, p);
       setBusy(action);
       try {
@@ -266,8 +272,10 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
           const occHint = bad.some((r) => r.code === ERR_OCCUPIED) ? `\n${trLocal('pcui.pcs.occupiedRepeatHint')}` : '';
           toast(ok.length ? 'warn' : 'error', `${trLocal('pcui.pcs.actionSummary', { action: label, ok: ok.length, err: bad.length })}\n${errLines}${occHint}`);
         }
+        return res;
       } catch (e) {
         toast('error', errorText(e));
+        return null;
       } finally {
         setBusy(null);
       }
@@ -348,24 +356,62 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
     [toast],
   );
 
-  const runWithOptionalPin = (action: PcAction, ids: number[], force: boolean) => {
-    if (
-      requiresOwnerForAction({
-        pinEnabled: roleState.pinEnabled,
-        role: roleState.role,
-        action,
-        occupiedCount: occupiedAmong(ids).length,
-        force,
-      })
-    ) {
-      requireOwner(actionLabel(action, tr), () => void execute(action, ids, force));
+  const needsOwnerPin = (action: PcAction, ids: number[], force: boolean) =>
+    requiresOwnerForAction({
+      pinEnabled: roleState.pinEnabled,
+      role: roleState.role,
+      action,
+      occupiedCount: occupiedAmong(ids).length,
+      force,
+    });
+
+  /** hooks: optional callbacks of the visual v2 wave (when the command really starts, and its results). */
+  const runWithOptionalPin = (
+    action: PcAction,
+    ids: number[],
+    force: boolean,
+    hooks?: { onStart?: () => void; onDone?: (res: ActionResult[] | null) => void },
+  ) => {
+    const go = () => {
+      hooks?.onStart?.();
+      void execute(action, ids, force).then((res) => hooks?.onDone?.(res));
+    };
+    if (needsOwnerPin(action, ids, force)) {
+      requireOwner(actionLabel(action, tr), go);
       return;
     }
-    void execute(action, ids, force);
+    go();
   };
 
-  const bulk = (action: PcAction, icon: ReactNode) => (
-    <button className={`btn small ${ACTIONS[action].danger ? 'danger' : ''}`} disabled={!selIds.length || busy != null} onClick={() => request(action, selIds)}>
+  /** Preview confirmed: direct commands go through the same execute path; queue / agent update open their dialogs. */
+  const confirmPreview = (req: PreviewConfirm) => {
+    setPreview(null);
+    if (req.kind === 'queue') return setQueueFor(req.ids);
+    if (req.kind === 'agent-update') return openUpdate(req.ids);
+    if (!isDirectKind(req.kind)) return;
+    const action: DirectKind = req.kind;
+    if (!TRACKED_KINDS.has(action)) return runWithOptionalPin(action, req.ids, req.force);
+    let runId = '';
+    runWithOptionalPin(action, req.ids, req.force, {
+      onStart: () => {
+        const run = startTrackedRun(action, req.ids, rtRef.current, Date.now());
+        runId = run.id;
+        setTracked(run);
+      },
+      onDone: (res) => setTracked((prev) => (prev && prev.id === runId ? withResults(prev, res) : prev)),
+    });
+  };
+
+  const retryWave = (source: WaveSource, ids: number[]) => {
+    if (source === 'queue') return setQueueFor(ids);
+    if (source === 'agent') return openUpdate(ids);
+    if (!tracked) return;
+    setSelected(new Set(ids));
+    setPreview(tracked.action);
+  };
+
+  const bulk = (action: DirectKind, icon: ReactNode) => (
+    <button className={`btn small ${ACTIONS[action].danger ? 'danger' : ''}`} disabled={!selIds.length || busy != null} onClick={() => setPreview(action)}>
       {busy === action ? <LoaderCircle size={14} className="spin" /> : icon}
       {actionLabel(action, tr)}
     </button>
@@ -510,24 +556,19 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
         </div>
       </div>
 
-      {queueStatus && !dismissed.includes(`q:${queueStatus.startedAt}`) && (
-        <RunBar
-          title={`${tr('pcui.pcs.queueBarTitle', { reason: queueStatus.reason, concurrency: queueStatus.concurrency })}${queueStatus.active ? '' : tr('pcui.pcs.barDoneSuffix')}`}
-          active={queueStatus.active}
-          counts={queueStatus.counts}
-          onCancel={() => void api.cancelQueue()}
-          onDismiss={() => setDismissed((d) => [...d, `q:${queueStatus.startedAt}`])}
-        />
-      )}
-      {updateStatus && !dismissed.includes(`u:${updateStatus.startedAt}`) && (
-        <RunBar
-          title={`${tr('pcui.pcs.agentUpdateBarTitle', { version: updateStatus.version })}${updateStatus.active ? '' : tr('pcui.pcs.barDoneSuffix')}`}
-          active={updateStatus.active}
-          counts={updateStatus.counts}
-          onCancel={() => void api.cancelAgentUpdate()}
-          onDismiss={() => setDismissed((d) => [...d, `u:${updateStatus.startedAt}`])}
-        />
-      )}
+      <PcsWaves
+        pcs={gamingPcs}
+        runtimes={runtimes}
+        queueStatus={queueStatus}
+        updateStatus={updateStatus}
+        tracked={tracked}
+        dismissed={dismissed}
+        onDismiss={(key) => setDismissed((d) => [...d, key])}
+        onDismissTracked={() => setTracked(null)}
+        onCancelQueue={() => void api.cancelQueue()}
+        onCancelUpdate={() => void api.cancelAgentUpdate()}
+        onRetry={retryWave}
+      />
 
       {view === 'map' ? (
         <ClubMap
@@ -669,7 +710,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
               type="button"
               className="btn small"
               disabled={busy != null}
-              onClick={() => setQueueFor(selIds)}
+              onClick={() => setPreview('queue')}
             >
               <Layers size={14} /> {t('pcs.queueAction')}
             </button>
@@ -677,7 +718,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
               type="button"
               className="btn small"
               disabled={busy != null}
-              onClick={() => setUpdateFor(selIds)}
+              onClick={() => setPreview('agent-update')}
             >
               <PackageOpen size={14} /> {t('pcs.updateAgentAction')}
             </button>
@@ -833,6 +874,21 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
             setEditor(null);
             if (savedPc && cb) cb(savedPc);
           }}
+        />
+      )}
+      {preview && (
+        <PcsActionPreview
+          initialKind={preview}
+          pcs={gamingPcs}
+          runtimes={runtimes}
+          selected={selIds}
+          onSelect={(ids) => setSelected(new Set(ids))}
+          settings={settings}
+          bundledVersion={latestAgent}
+          needsOwnerPin={needsOwnerPin}
+          busy={busy != null}
+          onConfirm={confirmPreview}
+          onClose={() => setPreview(null)}
         />
       )}
       {updateFor && <AgentUpdateDialog pcIds={updateFor} runtimes={runtimes} onClose={() => setUpdateFor(null)} />}

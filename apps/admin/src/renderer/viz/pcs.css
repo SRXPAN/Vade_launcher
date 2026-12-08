@@ -1,0 +1,265 @@
+/* ---------- Visual v2: PCs screen (A: before-action preview, B: execution wave) ---------- */
+
+/* A: preview modal */
+.pcs-act-modal {
+  width: min(1180px, calc(100vw - 32px));
+}
+.pcs-act-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--k);
+  flex: none;
+}
+.pcs-act-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(330px, 1fr);
+  gap: 14px;
+  padding: 6px 18px 14px;
+  overflow: auto;
+  min-height: 0;
+}
+.pcs-act-hall,
+.pcs-act-side,
+.pcs-act-what {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.pcs-act-side {
+  gap: 12px;
+}
+.pcs-act-hall-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pcs-act-hall-head .dim {
+  font-size: 12.5px;
+}
+.pcs-act-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pcs-act-chips .viz-chip {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+.pcs-act-chips .viz-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.pcs-act-kinds {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.pcs-act-kind {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1.5px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.pcs-act-kind:hover {
+  border-color: var(--border-2);
+}
+.pcs-act-kind.active {
+  border-color: var(--k);
+  background: color-mix(in srgb, var(--k) 14%, transparent);
+}
+.pcs-act-kind i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--k);
+  flex: none;
+}
+.pcs-act-kind span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pcs-act-count {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+.pcs-act-count > b {
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--k);
+  font-variant-numeric: tabular-nums;
+  min-width: 1.4em;
+  text-align: center;
+}
+.pcs-act-effect {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.pcs-act-note {
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.pcs-act-skips {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.pcs-act-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px 12px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.pcs-act-facts dt {
+  color: var(--text-3);
+}
+.pcs-act-facts dd {
+  margin: 0;
+  font-weight: 600;
+}
+.pcs-act-pin {
+  align-self: flex-start;
+  gap: 5px;
+}
+.pcs-act-what .viz-risk {
+  padding: 10px 12px;
+  gap: 6px;
+  font-size: 13px;
+}
+.pcs-act-what .viz-risk-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pcs-act-what .viz-actions > .btn {
+  flex: 0 0 auto;
+}
+@media (max-width: 920px) {
+  .pcs-act-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* B: execution wave above the cards / map */
+.pcs-wave {
+  margin: 12px 18px 0;
+  padding: 10px 14px 12px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pcs-wave-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.pcs-wave-progress {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.pcs-wave-bar {
+  display: flex;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--panel-3);
+}
+.pcs-wave-bar i {
+  height: 100%;
+  transition: width 0.4s ease;
+}
+.pcs-wave-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.pcs-wave-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.pcs-wave-steps,
+.pcs-wave-attn {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 13px;
+}
+.pcs-wave-steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pcs-wave-steps li i {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  border: 1.5px solid transparent;
+  box-sizing: border-box;
+  flex: none;
+}
+.pcs-wave-steps li i.dashed {
+  border-style: dashed;
+}
+.pcs-wave-steps li b {
+  font-variant-numeric: tabular-nums;
+}
+.pcs-wave-attn li {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  line-height: 1.4;
+}
+.pcs-wave-pc {
+  flex: none;
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: var(--err);
+  color: #fff;
+  white-space: nowrap;
+}
+.pcs-wave-retry {
+  align-self: flex-start;
+}
+@media (max-width: 900px) {
+  .pcs-wave-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
