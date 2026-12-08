@@ -18,6 +18,7 @@ import { api } from './api';
 import { fmtDateTime, zonesOf } from './format';
 import { useI18n } from './i18n';
 import { Segmented } from './ui';
+import { HistoryViz } from './viz/HistoryViz';
 
 interface Props {
   pcs: PcRecord[];
@@ -761,6 +762,22 @@ export function HistoryView({ pcs }: Props) {
       </div>
 
       <div className="history-body">
+        {tab !== 'audit' && (
+          <HistoryViz
+            entries={entries}
+            pcs={pcs}
+            loading={loading}
+            onShowPcJobs={(pcId) => {
+              setTab('jobs');
+              setJobsLayout('flat');
+              setPcFilter(String(pcId));
+              setModeFilter('all');
+              setStatusFilter('all');
+              setSelectedJobKey(null);
+            }}
+          />
+        )}
+
         {tab === 'audit' ? (
           <div className="history-kpi-row">
             <div className="history-kpi">
