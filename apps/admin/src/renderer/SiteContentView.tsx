@@ -47,6 +47,7 @@ import { PromoEditor, StreamEditor } from './siteContent/PromoStreamEditors';
 import { SiteContentPreview } from './siteContent/SiteContentPreview';
 import { ConfirmDialog, Modal, useToast } from './ui';
 import { useEntityDraft } from './useDraft';
+import { SiteViz } from './viz/SiteViz';
 
 interface Props {
   settings: AppSettings;
@@ -108,6 +109,7 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
   const [rollingBack, setRollingBack] = useState(false);
   const [liveBusy, setLiveBusy] = useState(false);
   const [confirmLive, setConfirmLive] = useState<{ active: boolean; hours: number } | null>(null);
+  const [publishPreview, setPublishPreview] = useState(false);
 
   const siteEndpointUrl = deriveSiteContentUrl(settings.site.url);
 
@@ -192,7 +194,13 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
     });
   };
 
-  const handlePublish = () => {
+  // Visual v2: "Publish" first opens the "now on the site → after publishing" preview; its Publish button runs
+  // handlePublish (same Owner check, save-before-publish and API call as before) and closes it on success.
+  const openPublishPreview = () => {
+    requireOwner(t('siteContent.unlockHint'), () => setPublishPreview(true));
+  };
+
+  const handlePublish = (onDone?: () => void) => {
     requireOwner(t('siteContent.unlockHint'), () => {
       void (async () => {
         if (dirty) {
@@ -205,6 +213,7 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
           if (res.ok) {
             setPublishNote('');
             toast('ok', t('siteContent.publishSuccess', { kb: Math.max(1, Math.round((res.bytes ?? 0) / 1024)) }));
+            onDone?.();
           } else {
             toast('error', siteContentErrorText(t, res, 'siteContent.publishFailed'));
           }
@@ -486,7 +495,7 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
                   type="button"
                   className="btn primary"
                   disabled={!isOwner || !siteEndpointUrl || publishing || saving || overLimit}
-                  onClick={handlePublish}
+                  onClick={openPublishPreview}
                 >
                   {publishing ? <LoaderCircle size={15} className="spin" /> : <Upload size={15} />}
                   {t('siteContent.publishBtn')}
@@ -502,6 +511,22 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
       </div>
 
       <SaveBar dirty={dirty} saving={saving} onSave={save} onReset={reset} />
+
+      {publishPreview && (
+        <SiteViz
+          draft={draft}
+          dirty={dirty}
+          siteUrl={settings.site.url}
+          status={status}
+          publishDisabled={!isOwner || !siteEndpointUrl || saving || overLimit}
+          publishing={publishing}
+          overLimit={overLimit ? { size: payloadKb, max: maxKb } : null}
+          missingTranslations={Object.values(missingBySection).reduce((sum, v) => sum + v, 0)}
+          note={publishNote.trim()}
+          onPublish={() => handlePublish(() => setPublishPreview(false))}
+          onClose={() => setPublishPreview(false)}
+        />
+      )}
 
       {confirmPull && (
         <ConfirmDialog

@@ -1,6 +1,6 @@
 import { sanitizeSiteContent, type AuditAction, type SiteContent } from '@vade/protocol';
 import type { ProtectedFeature } from '../shared/access';
-import { IPC, type SiteContentLiveResult } from '../shared/api';
+import { IPC, type SiteContentLiveResult, type SiteContentRemoteResult } from '../shared/api';
 import type { SiteContentPublisher } from './siteContentPublisher';
 import type { SiteContentStore } from './siteContentStore';
 
@@ -23,7 +23,8 @@ export interface SiteContentIpcDeps {
     | 'checkRemote'
     | 'markLocalChanged'
     | 'baselinePulledAt'
-  >;
+  > &
+    Partial<Pick<SiteContentPublisher, 'fetchRemote'>>;
 }
 
 type Handler = (...args: unknown[]) => unknown;
@@ -107,6 +108,9 @@ export function createSiteContentIpcHandlers(d: SiteContentIpcDeps): Record<stri
       return { ...res, content: saved, autoOffAt };
     },
     [IPC.siteContentCheckRemote]: () => d.publisher.checkRemote(),
+    // Publish preview: read-only GET of the public content (like checkRemote), nothing is saved or sent.
+    [IPC.siteContentRemote]: (): Promise<SiteContentRemoteResult> =>
+      d.publisher.fetchRemote ? d.publisher.fetchRemote() : Promise.resolve({ ok: false, code: 'bad_response', ms: 0 }),
     [IPC.siteContentStatus]: () => d.publisher.status(),
   } as Record<string, Handler>;
 }

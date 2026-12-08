@@ -47,6 +47,7 @@ const api: VadeApi = {
   siteContentVersions: () => ipcRenderer.invoke(IPC.siteContentVersions),
   siteContentRollback: (id) => ipcRenderer.invoke(IPC.siteContentRollback, id),
   siteContentCheckRemote: () => ipcRenderer.invoke(IPC.siteContentCheckRemote),
+  siteContentRemote: () => ipcRenderer.invoke(IPC.siteContentRemote),
   siteContentSetLive: (content, opts) => ipcRenderer.invoke(IPC.siteContentSetLive, content, opts),
   siteContentStatus: () => ipcRenderer.invoke(IPC.siteContentStatus),
   onSiteContentStatus: subscribe(IPC.siteContentStatusUpdate),
