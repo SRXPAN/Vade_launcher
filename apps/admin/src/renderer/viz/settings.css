@@ -1,0 +1,312 @@
+/* ---------- Visual v2, Settings: impact of unsaved changes (SettingsImpactViz.tsx) ----------
+   Wide windows: a sticky third column next to the form. Narrow windows: a block above the form. */
+
+.sev-err {
+  --sev: var(--err);
+}
+.sev-warn {
+  --sev: var(--warn);
+}
+.sev-info {
+  --sev: var(--accent);
+}
+.sev-ok {
+  --sev: var(--ok);
+}
+
+/* Layout: the panel is the third child of .settings-layout */
+.settings-layout.sviz-on {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.settings-layout.sviz-on > .settings-nav {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+}
+.settings-layout.sviz-on > .settings-body {
+  grid-column: 2;
+  grid-row: 2;
+}
+.settings-layout.sviz-on > .sviz {
+  grid-column: 2;
+  grid-row: 1;
+  margin: 20px 24px 0;
+  max-width: 832px;
+}
+@media (min-width: 1500px) {
+  .settings-layout.sviz-on {
+    grid-template-columns: 214px minmax(560px, 880px) minmax(400px, 1fr);
+    grid-template-rows: auto;
+  }
+  .settings-layout.sviz-on > .settings-nav,
+  .settings-layout.sviz-on > .settings-body {
+    grid-row: 1;
+  }
+  .settings-layout.sviz-on > .sviz {
+    grid-column: 3;
+    grid-row: 1;
+    align-self: start;
+    position: sticky;
+    top: 0;
+    margin: 0;
+    max-width: none;
+    max-height: calc(100vh - 48px);
+    overflow-y: auto;
+    padding: 20px 20px 90px;
+    border-left: 1px solid var(--border);
+  }
+}
+
+.sviz {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.sviz:not(.wide) {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 16px;
+}
+.sviz-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.sviz-head-text {
+  flex: 1;
+  min-width: 0;
+}
+.sviz-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 800;
+}
+.sviz-title svg {
+  color: var(--accent);
+}
+.sviz-sub {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  line-height: 1.45;
+}
+.sviz-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sviz-chips .viz-chip b {
+  color: var(--sev);
+}
+.sviz-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--sev, var(--accent));
+  flex: none;
+}
+
+/* List of changes + detail of the selected one */
+.sviz-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+@container (min-width: 760px) {
+  .sviz-grid {
+    grid-template-columns: 270px minmax(0, 1fr);
+  }
+}
+.sviz-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.sviz-list-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.sviz-list-foot {
+  font-size: 12px;
+  color: var(--text-3);
+  line-height: 1.45;
+}
+.sviz-item {
+  gap: 8px;
+}
+.sviz-item-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.sviz-item-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 700;
+  font-size: 13.5px;
+}
+.sviz-item-count {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--sev);
+  white-space: nowrap;
+}
+.sviz-pairs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.sviz-pair {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.sviz-pair-label {
+  color: var(--text-3);
+  font-weight: 600;
+}
+.sviz-from,
+.sviz-to {
+  font-family: ui-monospace, Consolas, monospace;
+  padding: 2px 7px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.sviz-from {
+  background: var(--panel-3);
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+.sviz-to {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.sviz-arrow {
+  color: var(--accent);
+  flex: none;
+}
+
+/* Detail */
+.sviz-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.sviz-headline {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--sev);
+}
+.sviz-headline-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+.sviz-headline-cap {
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.sviz-headline-text strong {
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+.sviz-count {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+}
+.sviz-count b {
+  font-size: 34px;
+  font-weight: 800;
+  color: var(--sev);
+  font-variant-numeric: tabular-nums;
+}
+.sviz-count span {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.sviz-map {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+}
+.sviz-ba {
+  margin-bottom: 8px;
+}
+.sviz-ba-value {
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+.sviz-ba-value small {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+.sviz-line {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.sviz-line + .sviz-line {
+  margin-top: 6px;
+}
+.sviz-risk-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sviz-actions {
+  margin-top: 4px;
+}
+
+/* Save bar chip */
+.sviz-savechip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--sev) 55%, transparent);
+  background: color-mix(in srgb, var(--sev) 12%, transparent);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sviz-savechip svg {
+  color: var(--sev);
+}
+
+/* Regenerate-key confirmation */
+.sviz-regen {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
