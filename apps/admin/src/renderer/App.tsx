@@ -351,6 +351,8 @@ function AppShell(props: {
                 if (res.pcs) setPcs(res.pcs);
               }}
               info={info}
+              pcs={pcs}
+              runtimes={runtimes}
             />
           )}
         </main>

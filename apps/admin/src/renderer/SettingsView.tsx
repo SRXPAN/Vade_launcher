@@ -22,7 +22,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { AppLanguage, AppSettings, HealthThresholds, PcRecord, ThemeMode, UiPalette } from '@vade/protocol';
+import type { AppLanguage, AppSettings, HealthThresholds, PcRecord, PcRuntime, ThemeMode, UiPalette } from '@vade/protocol';
 import type { AppInfo, AppUpdateState, BackupStatus } from '../shared/api';
 import { api, errorText } from './api';
 import { fmtDateTime } from './format';
@@ -43,13 +43,21 @@ import {
 } from './theme';
 import { ConfirmDialog, Option, Segmented, useToast } from './ui';
 import { useDraft } from './useDraft';
+import { ClubKeyRegenDialog, ImpactSaveChip, SettingsImpactPanel } from './viz/SettingsImpactViz';
+import { planRegenImpact, planSettingsImpacts, revertImpact, type SettingImpact } from './viz/settingsPlan';
 
 interface Props {
   settings: AppSettings;
   onSaved: (s: AppSettings) => void;
   onRestored?: (res: { settings?: AppSettings; pcs?: PcRecord[] }) => void;
   info: AppInfo | null;
+  /** All PCs and their runtimes: the impact panel shows which of them an unsaved change touches */
+  pcs?: PcRecord[];
+  runtimes?: Record<number, PcRuntime>;
 }
+
+const NO_PCS: PcRecord[] = [];
+const NO_RUNTIMES: Record<number, PcRuntime> = {};
 
 type SettingsCategory = 'appearance' | 'app' | 'network' | 'health' | 'security' | 'backup';
 
@@ -99,12 +107,15 @@ function formatUpdateMessage(
   }
 }
 
-export function SettingsView({ settings, onSaved, onRestored, info }: Props) {
+export function SettingsView({ settings, onSaved, onRestored, info, pcs = NO_PCS, runtimes = NO_RUNTIMES }: Props) {
   const { t, locale } = useI18n();
   const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const toast = useToast();
   const { requireOwner } = useRole();
   const { draft, update, dirty, reset, save, error, saving } = useDraft(settings, onSaved);
+  const impacts = useMemo(() => planSettingsImpacts(settings, draft, { pcs, runtimes }), [settings, draft, pcs, runtimes]);
+  const [impactRevealTick, setImpactRevealTick] = useState(0);
+  const revertChange = (imp: SettingImpact) => update((d) => revertImpact(imp, d, settings));
 
   const [cat, setCat] = useState<SettingsCategory>('appearance');
   const [livePalette, setLivePalette] = useState<UiPalette | undefined>(() => settings.ui.palette);
@@ -475,7 +486,7 @@ export function SettingsView({ settings, onSaved, onRestored, info }: Props) {
   ];
 
   return (
-    <div className="settings-layout">
+    <div className={`settings-layout${impacts.length > 0 ? ' sviz-on' : ''}`}>
       <aside className="settings-nav">
         <div className="settings-nav-head">{t('settings.title')}</div>
         {categories.map((c) => (
@@ -1217,13 +1228,29 @@ export function SettingsView({ settings, onSaved, onRestored, info }: Props) {
         )}
       </div>
 
-      <SaveBar dirty={dirty} saving={saving} onSave={save} onReset={reset} />
+      {impacts.length > 0 && (
+        <SettingsImpactPanel
+          impacts={impacts}
+          pcs={pcs}
+          saving={saving}
+          onSave={save}
+          onRevert={revertChange}
+          revealTick={impactRevealTick}
+        />
+      )}
+
+      <SaveBar
+        dirty={dirty}
+        saving={saving}
+        onSave={save}
+        onReset={reset}
+        extra={<ImpactSaveChip impacts={impacts} onClick={() => setImpactRevealTick((n) => n + 1)} />}
+      />
       {confirmRegen && (
-        <ConfirmDialog
-          title={tr('siteset.regenConfirmTitle')}
-          text={tr('siteset.regenConfirmText')}
-          confirmLabel={tr('siteset.regenConfirmBtn')}
-          danger
+        <ClubKeyRegenDialog
+          impact={planRegenImpact(settings, { pcs, runtimes })}
+          pcs={pcs}
+          dirty={dirty}
           onConfirm={regen}
           onClose={() => setConfirmRegen(false)}
         />
