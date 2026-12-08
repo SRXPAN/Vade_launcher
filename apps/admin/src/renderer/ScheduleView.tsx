@@ -37,6 +37,7 @@ import { useRole } from './role';
 import { SaveBar } from './SaveBar';
 import { Option, Segmented, Switch, useToast } from './ui';
 import { useDraft } from './useDraft';
+import { ScheduleTimelineViz } from './viz/ScheduleTimelineViz';
 
 interface Props {
   settings: AppSettings;
@@ -317,6 +318,8 @@ export function ScheduleView({ settings, onSaved, pcs, setPcs }: Props) {
                 <span>{tr('sched.afterNotice')}</span>
               </div>
             </section>
+
+            <ScheduleTimelineViz saved={settings} draft={draft} pcs={pcs} dirty={dirty} />
           </>
         )}
 
