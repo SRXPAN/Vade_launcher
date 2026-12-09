@@ -9,7 +9,7 @@
   },
   "devDependencies": {
     "@types/ws": "8.18.2",
-    "@vade/protocol": "0.9.0",
+    "@vade/protocol": "0.9.1",
     "ws": "8.23.0"
   }
 }
