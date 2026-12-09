@@ -45,9 +45,12 @@
   flex-wrap: wrap;
 }
 .pcs-act-chips .viz-chip {
-  height: 28px;
-  padding: 0 10px;
+  height: auto;
+  min-height: 28px;
+  padding: 4px 10px;
   font-size: 12.5px;
+  line-height: 1.25;
+  text-align: left;
 }
 .pcs-act-chips .viz-chip:disabled {
   opacity: 0.45;
