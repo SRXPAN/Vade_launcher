@@ -10,6 +10,7 @@ import {
   ShieldAlert,
   ShieldOff,
   Trash2,
+  Workflow,
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -24,6 +25,7 @@ import {
   type AutomationRule,
   type DisplayStatus,
   type PcRecord,
+  type PcRuntime,
   type RuleActionId,
   type RuleActionStep,
   type RuleCompareOp,
@@ -40,10 +42,12 @@ import { fmtDateTime, zonesOf } from './format';
 import { useI18n } from './i18n';
 import { useRole } from './role';
 import { Modal, Segmented, Switch, useToast } from './ui';
+import { needsSaveReview, RuleSaveReview, RuleVizBody, RuleVizSection, saveRiskLevel, type RuleVizData } from './viz/RulesViz';
 
 interface Props {
   pcs: PcRecord[];
   settings: AppSettings;
+  runtimes: Record<number, PcRuntime>;
 }
 
 const EVENT_KEY: Record<RuleEventType, string> = {
@@ -145,7 +149,7 @@ function outcomeBadgeStyle(outcome: RuleRunOutcome): { background: string; color
   }
 }
 
-export function RulesView({ pcs }: Props) {
+export function RulesView({ pcs, settings, runtimes }: Props) {
   const { t, locale } = useI18n();
   const tr = useCallback((k: string, p?: Record<string, string | number>) => t(k as never, p), [t]);
   const toast = useToast();
@@ -156,8 +160,13 @@ export function RulesView({ pcs }: Props) {
   const [logs, setLogs] = useState<RuleRunLogEntry[]>([]);
   const [editing, setEditing] = useState<{ rule: AutomationRule; isNew: boolean } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [vizId, setVizId] = useState<string | null>(null);
 
   const zones = useMemo(() => zonesOf(pcs), [pcs]);
+  const vizData = useMemo<RuleVizData>(
+    () => ({ pcs, runtimes, settings, engine: { dryRun: config.dryRun, stopped: config.stopped } }),
+    [pcs, runtimes, settings, config.dryRun, config.stopped],
+  );
 
   useEffect(() => {
     void Promise.all([api.getRulesConfig(), api.getRulesStatus(), api.getRulesLogs()])
@@ -369,6 +378,8 @@ export function RulesView({ pcs }: Props) {
         </div>
       </section>
 
+      <RuleVizSection rules={config.rules} selectedId={vizId} onSelect={setVizId} data={vizData} tr={tr} />
+
       <section className="section">
         {config.rules.length === 0 ? (
           <div className="hint">{tr('rules.emptyRules')}</div>
@@ -399,6 +410,16 @@ export function RulesView({ pcs }: Props) {
                   <span className="pill mono">{tr('rules.cooldownLabel', { min: rule.cooldownMin })}</span>
                   <span className="spacer" />
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn small"
+                      onClick={() => {
+                        setVizId(rule.id);
+                        document.getElementById('rules-viz')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }}
+                    >
+                      <Workflow size={13} /> {tr('rulesViz.panel.showBtn')}
+                    </button>
                     <button
                       type="button"
                       className="btn small"
@@ -516,6 +537,7 @@ export function RulesView({ pcs }: Props) {
           initial={editing.rule}
           isNew={editing.isNew}
           zones={zones}
+          viz={vizData}
           tr={tr}
           onClose={() => setEditing(null)}
           onSave={(savedRule) => {
@@ -535,12 +557,41 @@ function RuleEditorModal(props: {
   initial: AutomationRule;
   isNew: boolean;
   zones: string[];
+  viz: RuleVizData;
   tr: (k: string, p?: Record<string, string | number>) => string;
   onClose: () => void;
   onSave: (rule: AutomationRule) => void;
 }) {
-  const { initial, isNew, zones, tr, onClose, onSave } = props;
+  const { initial, isNew, zones, viz, tr, onClose, onSave } = props;
   const [rule, setRule] = useState<AutomationRule>(() => structuredClone(initial));
+  // Visual v2: saving shows "before → after" first when the rule's behaviour changes.
+  const [review, setReview] = useState(false);
+  const before = isNew ? null : initial;
+  const reviewRisk = review ? saveRiskLevel(rule, viz) : 'ok';
+
+  if (review) {
+    return (
+      <Modal
+        wide
+        title={tr('rulesViz.review.title')}
+        icon={<Workflow size={18} color="var(--accent)" />}
+        onClose={onClose}
+        footer={
+          <>
+            <button type="button" className="btn" onClick={() => setReview(false)}>
+              {tr('rulesViz.review.back')}
+            </button>
+            <span className="spacer" />
+            <button type="button" className={`btn ${reviewRisk === 'err' ? 'warn-solid' : 'primary'}`} onClick={() => onSave(rule)}>
+              {reviewRisk === 'err' ? tr('rulesViz.review.saveAnyway') : tr('common.save')}
+            </button>
+          </>
+        }
+      >
+        <RuleSaveReview before={before} after={rule} data={viz} tr={tr} />
+      </Modal>
+    );
+  }
 
   const patchWhen = (nextWhen: AutomationRule['when']) => setRule((prev) => ({ ...prev, when: nextWhen }));
   const defaultZone = zones[0] ?? 'Regular';
@@ -570,13 +621,14 @@ function RuleEditorModal(props: {
             type="button"
             className="btn primary"
             disabled={!rule.name.trim() || rule.then.length === 0}
-            onClick={() => onSave(rule)}
+            onClick={() => (needsSaveReview(before, rule) ? setReview(true) : onSave(rule))}
           >
             {tr('common.save')}
           </button>
         </>
       }
     >
+      <RuleVizBody rule={rule} data={viz} tr={tr} />
       <div className="form-grid" style={{ marginBottom: 14 }}>
         <div className="field full">
           <label>{tr('rules.fieldName')}</label>

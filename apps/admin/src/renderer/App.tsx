@@ -334,7 +334,7 @@ function AppShell(props: {
           {tab === 'media' && <MediaView settings={settings} onOpenSiteTab={() => setTab('site')} />}
           {tab === 'tv' && <TvView settings={settings} onSettingsSaved={setSettings} pcs={pcs} setPcs={setPcs} runtimes={runtimes} onOpenSiteTab={() => setTab('site')} />}
           {tab === 'tournaments' && <TournamentsView pcs={gamingPcs} settings={settings} />}
-          {tab === 'rules' && <RulesView pcs={pcs} settings={settings} />}
+          {tab === 'rules' && <RulesView pcs={pcs} settings={settings} runtimes={runtimes} />}
           {tab === 'settings' && (
             <SettingsView
               settings={settings}
