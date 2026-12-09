@@ -11,6 +11,7 @@ import type {
   TvAnnouncementSeverity,
   TvAnnouncementText,
   TvDisplayConfig,
+  TvHudConfig,
   TvLang,
   TvQrBgType,
   TvQrCard,
@@ -43,7 +44,29 @@ export const TV_SCENE_TYPES: readonly TvSceneType[] = [
   'night',
   'tournament',
 ] as const;
-export const TV_SEASONAL_THEMES: readonly TvSeasonalTheme[] = ['none', 'snow', 'halloween'] as const;
+export const TV_SEASONAL_THEMES: readonly TvSeasonalTheme[] = [
+  'none',
+  'auto',
+  'snow',
+  'christmas',
+  'newyear',
+  'valentine',
+  'womensday',
+  'easter',
+  'spring',
+  'summer',
+  'autumn',
+  'halloween',
+  'ukraine',
+  'poland',
+  'confetti',
+  'balloons',
+  'lanterns',
+  'stars',
+  'cyber',
+] as const;
+/** Themes that draw something (everything except `none` and `auto`). */
+export const TV_ANIMATED_THEMES: readonly TvSeasonalTheme[] = TV_SEASONAL_THEMES.filter((t) => t !== 'none' && t !== 'auto');
 export const TV_DEFAULT_ANNOUNCEMENT_TEMPLATES = [
   'Зал закривається о 00:00',
   'Турнір починається через 10 хв',
@@ -327,7 +350,52 @@ function sanitizeZoom(raw: unknown): number | undefined {
 }
 
 function sanitizeSeasonalTheme(raw: unknown): TvSeasonalTheme | undefined {
-  return raw === 'none' || raw === 'snow' || raw === 'halloween' ? raw : undefined;
+  return typeof raw === 'string' && (TV_SEASONAL_THEMES as readonly string[]).includes(raw) ? (raw as TvSeasonalTheme) : undefined;
+}
+
+/** Global theme: `none` is the same as no theme, so it is not stored. */
+function sanitizeGlobalSeasonalTheme(raw: unknown): TvSeasonalTheme | undefined {
+  const theme = sanitizeSeasonalTheme(raw);
+  return theme && theme !== 'none' ? theme : undefined;
+}
+
+/** HUD switches; a missing switch is off. Not an object -> undefined (the config has no HUD setting yet). */
+export function sanitizeTvHud(raw: unknown): TvHudConfig | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const src = raw as Record<string, unknown>;
+  return {
+    showClock: src.showClock === true,
+    showFreeCount: src.showFreeCount === true,
+    showBusyCount: src.showBusyCount === true,
+  };
+}
+
+export interface ResolvedTvHud {
+  clock: boolean;
+  free: boolean;
+  busy: boolean;
+}
+
+/**
+ * What a screen shows besides its scene: the clock and the free / busy counters. Configs without `hud` (saved before
+ * 0.9.1) show no clock, and the counters only on map scenes switched to "large counters", as those scenes did.
+ */
+export function resolveTvHud(
+  config: { hud?: unknown } | null | undefined,
+  scene?: { options?: { largeCounters?: boolean } | null } | null,
+): ResolvedTvHud {
+  const hud = sanitizeTvHud(config?.hud);
+  if (hud) return { clock: hud.showClock, free: hud.showFreeCount, busy: hud.showBusyCount };
+  const legacyCounters = scene?.options?.largeCounters === true;
+  return { clock: false, free: legacyCounters, busy: legacyCounters };
+}
+
+/** HUD switches to show in an editor for a config that may not have them yet (same result as resolveTvHud). */
+export function effectiveTvHud(config: { hud?: unknown; scenes?: ReadonlyArray<{ options?: { largeCounters?: boolean } | null }> | null }): TvHudConfig {
+  const hud = sanitizeTvHud(config?.hud);
+  if (hud) return hud;
+  const legacyCounters = Array.isArray(config?.scenes) && config.scenes.some((s) => s?.options?.largeCounters === true);
+  return { showClock: false, showFreeCount: legacyCounters, showBusyCount: legacyCounters };
 }
 
 function sanitizeTicker(raw: unknown): TvTickerConfig | undefined {
@@ -778,8 +846,8 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
   const validSceneIds = new Set(scenes.map((s) => s.id));
   const fallbackSceneId = scenes[0]?.id ?? DEFAULT_TV_SCENE_ID;
   const screens = sanitizeScreens(Array.isArray(src.screens) ? src.screens : (base.screens ?? []), validSceneIds, fallbackSceneId);
-  const seasonalThemeRaw = sanitizeSeasonalTheme(src.seasonalTheme !== undefined ? src.seasonalTheme : base.seasonalTheme);
-  const seasonalTheme = seasonalThemeRaw === 'snow' || seasonalThemeRaw === 'halloween' ? seasonalThemeRaw : undefined;
+  const seasonalTheme = sanitizeGlobalSeasonalTheme(src.seasonalTheme !== undefined ? src.seasonalTheme : base.seasonalTheme);
+  const hud = sanitizeTvHud(src.hud !== undefined ? src.hud : base.hud);
   const ticker = sanitizeTicker(src.ticker !== undefined ? src.ticker : base.ticker);
   const rawAnn = src.announcement !== undefined ? src.announcement : base.announcement;
   const announcement = rawAnn === null ? null : sanitizeAnnouncementOverlay(rawAnn);
@@ -798,6 +866,7 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
     localServerPort,
     autoPublish,
     ...(seasonalTheme ? { seasonalTheme } : {}),
+    ...(hud ? { hud } : {}),
     ...(ticker ? { ticker } : {}),
     ...(announcement ? { announcement } : {}),
     announcementTemplates,
@@ -865,8 +934,9 @@ export function sanitizePublicTvConfig(raw: unknown, fallbackUpdatedAt?: number)
   const publicScenes: PublicTvScene[] = scenes
     .filter((s) => referencedSceneIds.has(s.id))
     .map(({ name: _name, ...rest }) => rest);
-  const seasonalThemeRaw = sanitizeSeasonalTheme(src.seasonalTheme);
-  const seasonalTheme = seasonalThemeRaw === 'snow' || seasonalThemeRaw === 'halloween' ? seasonalThemeRaw : undefined;
+  const seasonalTheme = sanitizeGlobalSeasonalTheme(src.seasonalTheme);
+  // Three booleans; nothing private (the website TV shows the same clock / counters as the hall TVs).
+  const hud = sanitizeTvHud(src.hud);
   const ticker = toPublicTicker(sanitizeTicker(src.ticker));
   const announcement = sanitizeAnnouncementOverlay(src.announcement, true);
   const activeTournament = toPublicTournament(src.activeTournament);
@@ -877,6 +947,7 @@ export function sanitizePublicTvConfig(raw: unknown, fallbackUpdatedAt?: number)
     lang,
     defaultSlideDurationSec,
     ...(seasonalTheme ? { seasonalTheme } : {}),
+    ...(hud ? { hud } : {}),
     ...(ticker ? { ticker } : {}),
     ...(announcement ? { announcement } : {}),
     ...(activeTournament ? { activeTournament } : {}),
@@ -965,6 +1036,86 @@ function getWallClockInTz(nowMs: number, tz: string): { day: number; prevDay: nu
       ? { day: d.getUTCDay(), prevDay: (d.getUTCDay() + 6) % 7, minute: d.getUTCHours() * 60 + d.getUTCMinutes() }
       : getWallClockInTz(nowMs, WARSAW_TIMEZONE);
   }
+}
+
+/** Calendar date of `nowMs` in `tz` (month 1–12). */
+function getClubDateInTz(nowMs: number, tz: string): { year: number; month: number; day: number } {
+  const d = new Date(nowMs);
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(d);
+    const get = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)?.value);
+    const year = get('year');
+    const month = get('month');
+    const day = get('day');
+    if ([year, month, day].every(Number.isFinite)) return { year, month, day };
+  } catch {
+    if (tz !== WARSAW_TIMEZONE) return getClubDateInTz(nowMs, WARSAW_TIMEZONE);
+  }
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
+}
+
+/** Western (Gregorian) Easter Sunday: anonymous Gregorian algorithm. */
+export function westernEaster(year: number): { month: number; day: number } {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const n = h + l - 7 * m + 114;
+  return { month: Math.floor(n / 31), day: (n % 31) + 1 };
+}
+
+/** Orthodox Easter Sunday as a Gregorian date (Julian computus + 13 days, valid 1900–2099). */
+export function orthodoxEaster(year: number): { month: number; day: number } {
+  const a = year % 4;
+  const b = year % 7;
+  const c = year % 19;
+  const d = (19 * c + 15) % 30;
+  const e = (2 * a + 4 * b - d + 34) % 7;
+  const n = d + e + 114;
+  const julian = Date.UTC(year, Math.floor(n / 31) - 1, (n % 31) + 1);
+  const g = new Date(julian + 13 * 86_400_000);
+  return { month: g.getUTCMonth() + 1, day: g.getUTCDate() };
+}
+
+/** Whole days from `date` to the Easter `sunday` of the same year (negative = before Easter). */
+function daysFromEaster(date: { year: number; month: number; day: number }, sunday: { month: number; day: number }): number {
+  return Math.round((Date.UTC(date.year, date.month - 1, date.day) - Date.UTC(date.year, sunday.month - 1, sunday.day)) / 86_400_000);
+}
+
+/**
+ * The `auto` theme: a holiday when there is one (club time zone), otherwise the season.
+ * New Year 30.12–2.01, Christmas 18–29.12, Valentine's 12–14.02, Women's Day 7–8.03, Easter (Western and Orthodox)
+ * Thursday–Monday, Poland 2–3.05 and 10–11.11, Ukraine 23–24.08, Children's Day 1.06 (balloons), Halloween 25–31.10;
+ * then winter (Dec–Feb) snow, spring (Mar–May), summer (Jun–Aug), autumn (Sep–Nov).
+ */
+export function autoSeasonalTheme(now: Date | number | string = new Date(), tz = WARSAW_TIMEZONE): TvSeasonalTheme {
+  const date = getClubDateInTz(toNowMs(now), tz || WARSAW_TIMEZONE);
+  const { month: m, day: d } = date;
+  const md = m * 100 + d;
+  if (md >= 1230 || md <= 102) return 'newyear';
+  if (md >= 1218 && md <= 1229) return 'christmas';
+  if (md >= 212 && md <= 214) return 'valentine';
+  if (md === 307 || md === 308) return 'womensday';
+  for (const sunday of [westernEaster(date.year), orthodoxEaster(date.year)]) {
+    const diff = daysFromEaster(date, sunday);
+    if (diff >= -3 && diff <= 1) return 'easter';
+  }
+  if (md === 502 || md === 503 || md === 1110 || md === 1111) return 'poland';
+  if (md === 823 || md === 824) return 'ukraine';
+  if (md === 601) return 'balloons';
+  if (md >= 1025 && md <= 1031) return 'halloween';
+  if (m === 12 || m <= 2) return 'snow';
+  if (m <= 5) return 'spring';
+  if (m <= 8) return 'summer';
+  return 'autumn';
 }
 
 /**
@@ -1103,6 +1254,7 @@ export interface ResolvedScreenState {
   scene: PublicTvScene;
   matchedRule: TvScreenScheduleRule | null;
   slides: TvSlide[];
+  /** The animation to draw now: never `auto` (resolved by the club calendar). */
   seasonalTheme: TvSeasonalTheme;
 }
 
@@ -1168,7 +1320,8 @@ export function resolveScreenState(
   if (!activeScene && screenRec?.sceneId) activeScene = sceneById.get(screenRec.sceneId);
   if (!activeScene) activeScene = scenes[0];
 
-  const theme = sanitizeSeasonalTheme(screenRec?.seasonalTheme) ?? sanitizeSeasonalTheme(config?.seasonalTheme) ?? 'none';
+  const chosen = sanitizeSeasonalTheme(screenRec?.seasonalTheme) ?? sanitizeSeasonalTheme(config?.seasonalTheme) ?? 'none';
+  const theme = chosen === 'auto' ? autoSeasonalTheme(nowMs, tz) : chosen;
 
   return {
     screenId: cleanId,

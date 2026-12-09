@@ -1793,4 +1793,68 @@ describe('@vade/kiosk scene helpers and modules (task 13 port)', () => {
     expect(html).toContain('55.56');
     expect(html).not.toMatch(/\bstyle\s*=/i);
   });
+
+  it('clock and free / busy counters appear only when switched on (TV HUD)', async () => {
+    const { createMapOnlyScene } = await import('../src/scenes/mapOnly');
+    const { createPromoFullScene } = await import('../src/scenes/promoFull');
+    const stage = makeMockElement('tvSceneStage');
+    vi.stubGlobal('document', { getElementById: (id: string) => (id === 'tvSceneStage' ? stage : null) });
+    const i18n = createI18n({}, '?lang=en');
+    const mapStub = {
+      normState: (s: unknown) => String(s),
+      indexPcs: () => new Map(),
+      renderSvg: () => '<svg></svg>',
+    } as never;
+    const status = {
+      updated: '2026-12-24T17:00:00.000Z',
+      pcs: [
+        { id: 1, zone: 'Standard', state: 'free' },
+        { id: 2, zone: 'Standard', state: 'free' },
+        { id: 3, zone: 'Standard', state: 'busy' },
+      ],
+    } as never;
+    const state = (sceneType: 'map_only' | 'promo_full', hud: { clock: boolean; free: boolean; busy: boolean }) => ({
+      scene: { id: sceneType, type: sceneType },
+      screenId: 'tv-1',
+      cfg: {},
+      activeSlides: [],
+      status,
+      siteContent: null,
+      now: new Date('2026-12-24T17:30:00Z'),
+      hud,
+      timeZone: 'Europe/Warsaw',
+      kioskCfg: siteCfg,
+      siteCfg: {},
+      i18n,
+      mapRenderer: mapStub,
+      mapLabels: {},
+      mapReady: true,
+    });
+
+    const mapOnly = createMapOnlyScene();
+    mapOnly.render(state('map_only', { clock: false, free: false, busy: false }) as never);
+    expect(stage.innerHTML).toContain('tv-scene--map-only');
+    expect(stage.innerHTML).not.toContain('tv-clock');
+    expect(stage.innerHTML).not.toContain('tv-kpi');
+    expect(stage.innerHTML).not.toMatch(/18:\d\d/); // neither the clock nor "updated at 18:00"
+
+    mapOnly.render(state('map_only', { clock: true, free: true, busy: false }) as never);
+    expect(stage.innerHTML).toContain('tv-clock');
+    expect(stage.innerHTML).toContain('18:30');
+    expect(stage.innerHTML).toMatch(/tv-kpi--free"><b>2</);
+    expect(stage.innerHTML).not.toContain('tv-kpi--busy');
+
+    mapOnly.render(state('map_only', { clock: false, free: false, busy: true }) as never);
+    expect(stage.innerHTML).toMatch(/tv-kpi--busy"><b>1</);
+    expect(stage.innerHTML).not.toContain('tv-clock');
+    mapOnly.destroy?.();
+
+    const promo = createPromoFullScene();
+    promo.render(state('promo_full', { clock: false, free: false, busy: false }) as never);
+    expect(stage.innerHTML).not.toContain('tv-promofull__hud');
+    promo.render(state('promo_full', { clock: true, free: true, busy: false }) as never);
+    expect(stage.innerHTML).toContain('tv-promofull__clock');
+    expect(stage.innerHTML).toContain('tv-promofull__kpis');
+    promo.destroy?.();
+  });
 });

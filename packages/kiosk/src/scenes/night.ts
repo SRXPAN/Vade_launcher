@@ -1,5 +1,6 @@
 import { esc } from '../i18n';
 import { applySlideCrop, buildSlidesHtml, createSlideCarousel } from './carousel';
+import { clockHtml, countersHtml, hudSig } from './hud';
 import { computeZoneGroups, filterActiveSlides, slideSignature } from './mediaHelpers';
 import type { KioskRenderState, KioskSceneModule } from './types';
 
@@ -18,7 +19,7 @@ export function createNightScene(): KioskSceneModule {
       const rawDim = Number(state.scene.options?.dimOpacity);
       const dimOpacity = Number.isFinite(rawDim) ? Math.min(0.9, Math.max(0, rawDim)) : 0.58;
       const slides = filterActiveSlides(state.activeSlides, state.kioskCfg, tag, state.now.getTime(), state.timeZone);
-      const sig = `${state.scene.id}:${tag}:${state.cfg.defaultSlideDurationSec}:${slideSignature(slides)}`;
+      const sig = `${state.scene.id}:${tag}:${hudSig(state)}:${state.cfg.defaultSlideDurationSec}:${slideSignature(slides)}`;
 
       const hasPcs = Boolean(state.status && Array.isArray(state.status.pcs) && state.status.pcs.length);
       const groups = computeZoneGroups(state.status, state.mapRenderer, state.i18n);
@@ -36,6 +37,8 @@ export function createNightScene(): KioskSceneModule {
         if (clockEl) clockEl.textContent = state.i18n.formatClubTime(state.now);
         const zonesBox = stage.querySelector('.tv-night__zones');
         if (zonesBox) zonesBox.innerHTML = zonesHtml;
+        const kpisBox = stage.querySelector('.tv-night__kpis');
+        if (kpisBox) kpisBox.innerHTML = countersHtml(state);
         return;
       }
 
@@ -52,7 +55,8 @@ export function createNightScene(): KioskSceneModule {
           <div class="tv-night__content">
             <div class="tv-night__card">
               <div class="tv-night__eyebrow">${esc(site.name || 'VADE')} · ${esc(state.i18n.ui('availability.scenes.nightMode'))}</div>
-              <div class="tv-night__clock">${esc(state.i18n.formatClubTime(state.now))}</div>
+              ${clockHtml(state, 'tv-night__clock')}
+              <div class="tv-night__kpis">${countersHtml(state)}</div>
               <div class="tv-night__zones">${zonesHtml}</div>
             </div>
           </div>

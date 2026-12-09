@@ -352,23 +352,6 @@ export function TvScenesEditor({
                 </div>
               )}
 
-              {(sc.type === 'map_promo' || sc.type === 'map_only') && (
-                <div style={{ marginTop: 8 }}>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
-                    <Switch
-                      on={Boolean(opts.largeCounters)}
-                      label={tr('tv.sceneOptLargeCounters')}
-                      onChange={(v) =>
-                        updateScene(sc.id, (s) => {
-                          s.options = { ...(s.options ?? {}), largeCounters: v };
-                        })
-                      }
-                    />
-                    <span>{tr('tv.sceneOptLargeCounters')}</span>
-                  </label>
-                </div>
-              )}
-
               {sc.type === 'tournament' && (
                 <div className="form-grid" style={{ marginTop: 8 }}>
                   <div className="field">
@@ -400,6 +383,8 @@ interface SceneMiniPreviewProps {
   activeSlide?: TvSlide;
   siteContent: SiteContent | null;
   resolveMediaUrl?: (ref: string) => string;
+  /** Clock and counters of the screen (resolveTvHud); default: none shown */
+  hud?: { clock: boolean; free: boolean; busy: boolean };
   tr: TrFn;
 }
 
@@ -427,8 +412,10 @@ function slideCropStyle(slide: TvSlide) {
   };
 }
 
-export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, resolveMediaUrl, tr }: SceneMiniPreviewProps) {
+export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, resolveMediaUrl, hud, tr }: SceneMiniPreviewProps) {
   const opts = scene.options ?? {};
+  const showFree = Boolean(hud?.free);
+  const showBusy = Boolean(hud?.busy);
   const mapUrl = (ref: string) => (resolveMediaUrl ? resolveMediaUrl(ref) : ref);
 
   if (scene.type === 'map_only') {
@@ -437,15 +424,15 @@ export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, re
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
           <strong style={{ fontSize: 12 }}>{tr('tv.sceneType.map_only')}</strong>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            {opts.largeCounters && (
-              <>
-                <span className="pill" style={{ background: 'rgba(46,242,196,0.16)', borderColor: '#2ef2c4', color: '#2ef2c4', fontWeight: 800 }}>
-                  {tr('tv.kpiFree')}: 14
-                </span>
-                <span className="pill" style={{ background: 'rgba(255,77,133,0.14)', borderColor: '#ff4d85', color: '#ff85ad', fontWeight: 800 }}>
-                  {tr('tv.kpiBusy')}: 8
-                </span>
-              </>
+            {showFree && (
+              <span className="pill" style={{ background: 'rgba(46,242,196,0.16)', borderColor: '#2ef2c4', color: '#2ef2c4', fontWeight: 800 }}>
+                {tr('tv.kpiFree')}: 14
+              </span>
+            )}
+            {showBusy && (
+              <span className="pill" style={{ background: 'rgba(255,77,133,0.14)', borderColor: '#ff4d85', color: '#ff85ad', fontWeight: 800 }}>
+                {tr('tv.kpiBusy')}: 8
+              </span>
             )}
             <span className="pill" style={{ color: '#2ef2c4' }}>{tr('tv.scenePreviewSampleStdCount')}</span>
             <span className="pill" style={{ color: '#e040fb' }}>{tr('tv.scenePreviewSampleStreamCount')}</span>
@@ -505,7 +492,7 @@ export function TvSceneMiniPreview({ scene, slides, activeSlide, siteContent, re
         ) : (
           <div style={{ margin: 'auto', fontSize: 12, color: '#6d778b' }}>{tr('tv.previewNoSlides')}</div>
         )}
-        {opts.showClock !== false && (
+        {Boolean(hud?.clock) && opts.showClock !== false && (
           <div
             style={{
               position: 'absolute',

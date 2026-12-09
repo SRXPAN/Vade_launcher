@@ -1,5 +1,6 @@
 import { esc } from '../i18n';
 import { applySlideCrop, buildSlidesHtml, createSlideCarousel } from './carousel';
+import { countersHtml, hudOf, hudSig } from './hud';
 import { filterActiveSlides, slideSignature } from './mediaHelpers';
 import type { KioskRenderState, KioskSceneModule } from './types';
 
@@ -14,25 +15,31 @@ export function createPromoFullScene(): KioskSceneModule {
       const stage = document.getElementById('tvSceneStage');
       if (!stage) return;
 
-      const showClock = state.scene.options?.showClock !== false;
+      // The scene's own "clock" switch can only hide it further; the screen-wide switch decides first.
+      const showClock = hudOf(state).clock && state.scene.options?.showClock !== false;
+      const counters = countersHtml(state, 'tv-promofull__kpis');
       const clockEl = stage.querySelector('.tv-promofull__clock');
       const slides = filterActiveSlides(state.activeSlides, state.kioskCfg, undefined, state.now.getTime(), state.timeZone);
-      const sig = `${state.scene.id}:${showClock}:${state.cfg.defaultSlideDurationSec}:${state.cfg.lang}:${slideSignature(slides)}`;
+      const sig = `${state.scene.id}:${showClock}:${hudSig(state)}:${state.cfg.defaultSlideDurationSec}:${state.cfg.lang}:${slideSignature(slides)}`;
 
       if (sig === lastSig) {
         if (clockEl && showClock) clockEl.textContent = state.i18n.formatClubTime(state.now);
+        const kpisEl = stage.querySelector('.tv-promofull__kpis');
+        if (kpisEl && counters) kpisEl.outerHTML = counters;
         return;
       }
       lastSig = sig;
       carousel.stop();
 
       const site = state.siteCfg.site ?? {};
-      const cornerHud = showClock
-        ? `<div class="tv-promofull__hud">
-             <span class="tv-promofull__brand">${esc(site.name || 'VADE')}</span>
-             <span class="tv-promofull__clock">${esc(state.i18n.formatClubTime(state.now))}</span>
-           </div>`
-        : '';
+      const cornerHud =
+        showClock || counters
+          ? `<div class="tv-promofull__hud">
+               <span class="tv-promofull__brand">${esc(site.name || 'VADE')}</span>
+               ${counters}
+               ${showClock ? `<span class="tv-promofull__clock">${esc(state.i18n.formatClubTime(state.now))}</span>` : ''}
+             </div>`
+          : '';
 
       if (slides.length) {
         const slidesHtml = buildSlidesHtml(slides, state.kioskCfg, { largeText: true });

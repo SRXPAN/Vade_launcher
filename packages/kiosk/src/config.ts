@@ -2,6 +2,7 @@ import type {
   PublicTournament,
   TvAnnouncementOverlay,
   TvSceneType as ProtocolTvSceneType,
+  TvSeasonalTheme as ProtocolTvSeasonalTheme,
 } from '../../protocol/src/types';
 
 export type KioskMode = 'lan' | 'site';
@@ -150,7 +151,7 @@ export interface VadeSiteConfig {
 
 export type TvSceneType = ProtocolTvSceneType;
 
-export type TvSeasonalTheme = 'none' | 'snow' | 'halloween';
+export type TvSeasonalTheme = ProtocolTvSeasonalTheme;
 
 export interface TvSceneOptionsPayload {
   streamUrl?: string;
@@ -241,6 +242,11 @@ export interface TvConfigPayload {
   lang?: string;
   defaultSlideDurationSec?: number;
   seasonalTheme?: TvSeasonalTheme;
+  hud?: {
+    showClock?: boolean;
+    showFreeCount?: boolean;
+    showBusyCount?: boolean;
+  };
   ticker?: TvTickerPayload;
   announcement?: TvAnnouncementOverlay | null;
   activeTournament?: PublicTournament | null;

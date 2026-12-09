@@ -23,6 +23,8 @@ export interface KioskRenderState {
   announcement?: TvAnnouncementOverlay | null;
   tournament?: PublicTournament | null;
   now: Date;
+  /** Clock and free / busy counters for this screen (resolveTvHud: config.hud, legacy scene largeCounters). */
+  hud: { clock: boolean; free: boolean; busy: boolean };
   /** Club time zone for slide timing windows (site.timeZone, default Europe/Warsaw). */
   timeZone: string;
   kioskCfg: ResolvedKioskConfig;

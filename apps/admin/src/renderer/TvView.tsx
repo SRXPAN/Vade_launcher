@@ -52,6 +52,7 @@ import {
   isWifiQrText,
   qrToSvgDataUrl,
   resolveScreenState,
+  resolveTvHud,
   sanitizeTimestampIso,
   TV_LIMITS,
   TV_SCENE_TYPES,
@@ -2696,6 +2697,7 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
               activeSlide={activePreviewSlide ?? undefined}
               siteContent={siteContent}
               resolveMediaUrl={(ref) => resolvePreviewMediaUrl(ref, serverBaseUrl, settings.site.url)}
+              hud={resolveTvHud(draft, activePreviewScene)}
               tr={tr}
             />
           ) : (
@@ -4362,6 +4364,7 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                 activeSlide={slides[0]}
                 siteContent={siteContent}
                 resolveMediaUrl={mediaUrl}
+                hud={resolveTvHud(draft, scene)}
                 tr={tr}
               />
             );

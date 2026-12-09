@@ -1,5 +1,6 @@
 import type { TvAnnouncementText } from '../../../protocol/src/types';
 import { esc } from '../i18n';
+import { clockHtml, hudSig } from './hud';
 import { computeZoneGroups } from './mediaHelpers';
 import type { KioskRenderState, KioskSceneModule } from './types';
 
@@ -59,7 +60,7 @@ export function createAnnouncementScene(): KioskSceneModule {
       const sevLabel = overlay
         ? state.i18n.ui('availability.scenes.emergencyBadge')
         : state.i18n.ui(`availability.scenes.severity.${sev}`);
-      const sig = `${state.scene.id}|${site.logo || ''}|${site.name || ''}|${heading}|${sevLabel}|${sev}|${title}|${body}|${pillsHtml}`;
+      const sig = `${state.scene.id}|${hudSig(state)}|${site.logo || ''}|${site.name || ''}|${heading}|${sevLabel}|${sev}|${title}|${body}|${pillsHtml}`;
       if (sig === lastSig && stage.querySelector('.tv-scene--announcement')) {
         const clockEl = stage.querySelector('.tv-clock');
         if (clockEl) clockEl.textContent = state.i18n.formatClubTime(state.now);
@@ -77,7 +78,7 @@ export function createAnnouncementScene(): KioskSceneModule {
                 <h1 class="tv-brand__title">${esc(heading)}</h1>
               </div>
             </div>
-            <div class="tv-clock" aria-live="off">${esc(state.i18n.formatClubTime(state.now))}</div>
+            ${clockHtml(state)}
           </header>
 
           <main class="tv-announce-stage">

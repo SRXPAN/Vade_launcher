@@ -1,4 +1,5 @@
 import { esc } from '../i18n';
+import { clockHtml, countersHtml, hudSig, updatedText as hudUpdatedText } from './hud';
 import { computeZoneGroups, parseUpdatedDate, summarizeReservedPcs } from './mediaHelpers';
 import type { KioskRenderState, KioskSceneModule } from './types';
 
@@ -16,28 +17,8 @@ export function createMapOnlyScene(): KioskSceneModule {
       const hasPcs = Boolean(state.status && Array.isArray(state.status.pcs) && state.status.pcs.length);
       const groups = computeZoneGroups(state.status, state.mapRenderer, state.i18n);
       const byNum = state.status ? state.mapRenderer.indexPcs(state.status.pcs) : new Map();
-      const updatedDate = state.status ? parseUpdatedDate(state.status.updated) : null;
-      const updatedText = updatedDate
-        ? state.i18n.ui('availability.updated', { time: state.i18n.formatClubTime(updatedDate) })
-        : state.i18n.ui('availability.tv.loading');
-
-      let kpiHtml = '';
-      if (state.scene.options?.largeCounters) {
-        let freeCount = 0;
-        let busyCount = 0;
-        if (hasPcs && state.status) {
-          for (const pc of state.status.pcs) {
-            const st = state.mapRenderer.normState(pc.state);
-            if (st === 'free') freeCount++;
-            else if (st === 'busy') busyCount++;
-          }
-        }
-        kpiHtml = `
-          <div class="tv-kpi-row">
-            <span class="tv-kpi tv-kpi--free"><b>${hasPcs ? esc(freeCount) : '—'}</b><small>${esc(state.i18n.ui('availability.state.free'))}</small></span>
-            <span class="tv-kpi tv-kpi--busy"><b>${hasPcs ? esc(busyCount) : '—'}</b><small>${esc(state.i18n.ui('availability.state.busy'))}</small></span>
-          </div>`;
-      }
+      const updatedText = hudUpdatedText(state, state.status ? parseUpdatedDate(state.status.updated) : null);
+      const kpiHtml = countersHtml(state);
 
       const zoneCardsHtml = groups
         .map((g) => {
@@ -79,7 +60,7 @@ export function createMapOnlyScene(): KioskSceneModule {
         .join('')}${reservedSummary.labelText ? `<span class="tv-reserved-note">${esc(reservedSummary.labelText)}</span>` : ''}`;
 
       const titleText = state.i18n.ui('availability.tv.title');
-      const sig = `${state.scene.id}|${site.logo || ''}|${site.name || ''}|${titleText}|${kpiHtml}|${zoneCardsHtml}|${svgHtml}|${legendHtml}`;
+      const sig = `${state.scene.id}|${hudSig(state)}|${site.logo || ''}|${site.name || ''}|${titleText}|${kpiHtml}|${zoneCardsHtml}|${svgHtml}|${legendHtml}`;
       if (sig === lastSig && stage.querySelector('.tv-scene--map-only')) {
         const clockEl = stage.querySelector('.tv-clock');
         if (clockEl) clockEl.textContent = state.i18n.formatClubTime(state.now);
@@ -100,7 +81,7 @@ export function createMapOnlyScene(): KioskSceneModule {
               </div>
             </div>
             <div class="tv-maponly-cards">${kpiHtml}${zoneCardsHtml}</div>
-            <div class="tv-clock" aria-live="off">${esc(state.i18n.formatClubTime(state.now))}</div>
+            ${clockHtml(state)}
           </header>
           <main class="tv-stage tv-stage--full" aria-live="polite">${svgHtml}</main>
           <footer class="tv-bottom">

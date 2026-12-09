@@ -1,6 +1,7 @@
 import {
   resolveActiveAnnouncement,
   resolveScreenState,
+  resolveTvHud,
   selectSceneSlides,
   type TvScreenStateInput,
 } from '../../protocol/src/tv';
@@ -219,6 +220,7 @@ import { renderTicker } from './ticker';
       announcement: activeAnnouncement,
       tournament: lastTournament ?? lastTvConfig.activeTournament ?? null,
       now: nowDate,
+      hud: resolveTvHud(lastTvConfig, activeScene),
       timeZone: clubTimeZone,
       kioskCfg,
       siteCfg,

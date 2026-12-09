@@ -5,6 +5,7 @@ import {
   resolveBracketSize,
 } from '../../../protocol/src/tournament';
 import type { PublicTournament, TournamentMatch } from '../../../protocol/src/types';
+import { hudOf } from './hud';
 import { parseUpdatedDate } from './mediaHelpers';
 import type { KioskRenderState, KioskSceneModule } from './types';
 
@@ -190,9 +191,11 @@ export function createTournamentScene(): KioskSceneModule {
         }
       }
       header.appendChild(metaBar);
-      const clockEl = el('div', 'tv-clock', state.i18n.formatClubTime(state.now));
-      clockEl.setAttribute('aria-live', 'off');
-      header.appendChild(clockEl);
+      if (hudOf(state).clock) {
+        const clockEl = el('div', 'tv-clock', state.i18n.formatClubTime(state.now));
+        clockEl.setAttribute('aria-live', 'off');
+        header.appendChild(clockEl);
+      }
       root.appendChild(header);
 
       const body = el('main', 'tv-trn-stage');

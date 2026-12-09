@@ -1,4 +1,5 @@
 import { esc } from '../i18n';
+import { clockHtml, hudSig } from './hud';
 import { isWeekendTariffNow, resolveActiveTariffLabel } from './mediaHelpers';
 import type { KioskRenderState, KioskSceneModule } from './types';
 import type { SiteContentPackagePayload, SiteContentZonePayload, SiteContentZoneRatePayload } from '../config';
@@ -115,7 +116,7 @@ export function createPricesScene(): KioskSceneModule {
         : '';
 
       const titleText = state.i18n.ui('availability.scenes.pricesTitle');
-      const sig = `${state.scene.id}|${site.logo || ''}|${site.name || ''}|${titleText}|${activeBadgeText}|${zonesHtml}|${packagesHtml}`;
+      const sig = `${state.scene.id}|${hudSig(state)}|${site.logo || ''}|${site.name || ''}|${titleText}|${activeBadgeText}|${zonesHtml}|${packagesHtml}`;
       if (sig === lastSig && stage.querySelector('.tv-scene--prices')) {
         const clockEl = stage.querySelector('.tv-clock');
         if (clockEl) clockEl.textContent = state.i18n.formatClubTime(state.now);
@@ -134,7 +135,7 @@ export function createPricesScene(): KioskSceneModule {
               </div>
             </div>
             <div class="tv-active-tariff-pill">${esc(activeBadgeText)}</div>
-            <div class="tv-clock" aria-live="off">${esc(state.i18n.formatClubTime(state.now))}</div>
+            ${clockHtml(state)}
           </header>
           <main class="tv-prices-main">
             <div class="tv-prices-grid">${zonesHtml}</div>

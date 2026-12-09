@@ -24,8 +24,47 @@ export const TV_DAY_KEY: Record<number, string> = {
 
 export const TV_THEME_KEY: Record<TvSeasonalTheme, string> = {
   none: 'tv.theme.none',
+  auto: 'tv.theme.auto',
   snow: 'tv.theme.snow',
+  christmas: 'tv.theme.christmas',
+  newyear: 'tv.theme.newyear',
+  valentine: 'tv.theme.valentine',
+  womensday: 'tv.theme.womensday',
+  easter: 'tv.theme.easter',
+  spring: 'tv.theme.spring',
+  summer: 'tv.theme.summer',
+  autumn: 'tv.theme.autumn',
   halloween: 'tv.theme.halloween',
+  ukraine: 'tv.theme.ukraine',
+  poland: 'tv.theme.poland',
+  confetti: 'tv.theme.confetti',
+  balloons: 'tv.theme.balloons',
+  lanterns: 'tv.theme.lanterns',
+  stars: 'tv.theme.stars',
+  cyber: 'tv.theme.cyber',
+};
+
+/** A picture for each animation in the theme picker. */
+export const TV_THEME_ICON: Record<TvSeasonalTheme, string> = {
+  none: '⏹',
+  auto: '📅',
+  snow: '❄️',
+  christmas: '🎄',
+  newyear: '🎆',
+  valentine: '💘',
+  womensday: '🌷',
+  easter: '🥚',
+  spring: '🌸',
+  summer: '☀️',
+  autumn: '🍂',
+  halloween: '🎃',
+  ukraine: '💙💛',
+  poland: '🤍❤️',
+  confetti: '🎉',
+  balloons: '🎈',
+  lanterns: '🏮',
+  stars: '✨',
+  cyber: '💾',
 };
 
 interface Props {

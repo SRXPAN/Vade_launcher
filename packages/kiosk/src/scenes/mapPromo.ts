@@ -1,6 +1,7 @@
 import type { TvQrCardPayload } from '../config';
 import { esc } from '../i18n';
 import { applySlideCrop, buildSlidesHtml, createSlideCarousel } from './carousel';
+import { countersHtml, hudOf, updatedText } from './hud';
 import {
   computeZoneGroups,
   filterActiveSlides,
@@ -42,7 +43,11 @@ export function createMapPromoScene(): KioskSceneModule {
       if (logoEl && site.logo) logoEl.src = site.logo;
       if (brandEl) brandEl.textContent = site.name || 'VADE';
       if (titleEl) titleEl.textContent = state.i18n.ui('availability.tv.title');
-      if (clockEl) clockEl.textContent = state.i18n.formatClubTime(state.now);
+      if (clockEl) {
+        const showClock = hudOf(state).clock;
+        clockEl.hidden = !showClock;
+        clockEl.textContent = showClock ? state.i18n.formatClubTime(state.now) : '';
+      }
 
       const reservedSummary = summarizeReservedPcs(state.status, state.mapRenderer, state.i18n);
 
@@ -83,24 +88,7 @@ export function createMapPromoScene(): KioskSceneModule {
           })
           .join('');
 
-        let nextZonesHtml = zonePillsHtml;
-        if (state.scene.options?.largeCounters) {
-          let freeCount = 0;
-          let busyCount = 0;
-          if (hasPcs && state.status) {
-            for (const pc of state.status.pcs) {
-              const st = state.mapRenderer.normState(pc.state);
-              if (st === 'free') freeCount++;
-              else if (st === 'busy') busyCount++;
-            }
-          }
-          const kpiHtml = `
-            <div class="tv-kpi-row">
-              <span class="tv-kpi tv-kpi--free"><b>${hasPcs ? esc(freeCount) : '—'}</b><small>${esc(state.i18n.ui('availability.state.free'))}</small></span>
-              <span class="tv-kpi tv-kpi--busy"><b>${hasPcs ? esc(busyCount) : '—'}</b><small>${esc(state.i18n.ui('availability.state.busy'))}</small></span>
-            </div>`;
-          nextZonesHtml = `${kpiHtml}${zonePillsHtml}`;
-        }
+        const nextZonesHtml = `${countersHtml(state)}${zonePillsHtml}`;
         if (nextZonesHtml !== lastZonesHtml) {
           lastZonesHtml = nextZonesHtml;
           zonesEl.innerHTML = nextZonesHtml;
@@ -121,10 +109,7 @@ export function createMapPromoScene(): KioskSceneModule {
       }
 
       if (updatedEl) {
-        const updatedDate = state.status ? parseUpdatedDate(state.status.updated) : null;
-        updatedEl.textContent = updatedDate
-          ? state.i18n.ui('availability.updated', { time: state.i18n.formatClubTime(updatedDate) })
-          : state.i18n.ui('availability.tv.loading');
+        updatedEl.textContent = updatedText(state, state.status ? parseUpdatedDate(state.status.updated) : null);
       }
 
       if (!rootEl || !rightEl || !bannersEl || !qrRowEl) return;
@@ -149,7 +134,7 @@ export function createMapPromoScene(): KioskSceneModule {
             `${c.id}:${c.enabled}:${c.scope || 'both'}:${c.label}:${c.sublabel}:${c.qrSource}:${c.qrText}:${c.bgType}:${c.bgColor}:${c.accentColor || ''}:${refSig(c.qrImageDataUrl)}:${refSig(c.bgImageDataUrl)}`,
         )
         .join('|');
-      const sig = `${state.scene.id}:${state.screenId}:${state.kioskCfg.siteUrl}:${state.cfg.lang}:${state.cfg.defaultSlideDurationSec}:${Boolean(state.scene.options?.largeCounters)}:${slideSignature(slides, cardsSig)}`;
+      const sig = `${state.scene.id}:${state.screenId}:${state.kioskCfg.siteUrl}:${state.cfg.lang}:${state.cfg.defaultSlideDurationSec}:${slideSignature(slides, cardsSig)}`;
       if (sig === lastRightSig) return;
       lastRightSig = sig;
       carousel.stop();

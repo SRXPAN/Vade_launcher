@@ -831,7 +831,37 @@ export type TvSceneType =
   | 'night'
   | 'tournament';
 export type TvAnnouncementSeverity = 'info' | 'warn' | 'urgent';
-export type TvSeasonalTheme = 'none' | 'snow' | 'halloween';
+/**
+ * Canvas animation over the TV screen. `auto` picks one by the club calendar (holidays, then the season); see
+ * autoSeasonalTheme. Kiosks that do not know a value show no animation.
+ */
+export type TvSeasonalTheme =
+  | 'none'
+  | 'auto'
+  | 'snow'
+  | 'christmas'
+  | 'newyear'
+  | 'valentine'
+  | 'womensday'
+  | 'easter'
+  | 'spring'
+  | 'summer'
+  | 'autumn'
+  | 'halloween'
+  | 'ukraine'
+  | 'poland'
+  | 'confetti'
+  | 'balloons'
+  | 'lanterns'
+  | 'stars'
+  | 'cyber';
+
+/** What the TV shows besides the hall: the clock and the free / busy PC counters (one setting for every screen). */
+export interface TvHudConfig {
+  showClock: boolean;
+  showFreeCount: boolean;
+  showBusyCount: boolean;
+}
 
 export type TvAnnouncementText = string | { pl?: string; ua?: string; en?: string };
 
@@ -979,6 +1009,8 @@ export interface TvDisplayConfig {
   localServerPort: number;
   autoPublish?: boolean;
   seasonalTheme?: TvSeasonalTheme;
+  /** Missing in configs saved before 0.9.1: see resolveTvHud (no clock; counters from the scene's largeCounters). */
+  hud?: TvHudConfig;
   ticker?: TvTickerConfig;
   announcement?: TvAnnouncementOverlay | null;
   announcementTemplates?: string[];

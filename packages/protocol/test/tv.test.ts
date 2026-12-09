@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   appendTvQrUtm,
+  autoSeasonalTheme,
   DEFAULT_ANNOUNCEMENT_TEMPLATES,
   DEFAULT_TV_PORT,
   DEFAULT_TV_SCENE_ID,
@@ -10,6 +11,7 @@ import {
   defaultTvScenes,
   deriveTvConfigUrl,
   deriveTvHeartbeatUrl,
+  effectiveTvHud,
   encodeQrMatrix,
   isSafePublicTvImageRef,
   isSafeQrText,
@@ -21,9 +23,14 @@ import {
   isWifiQrText,
   looksLikeWifiLabel,
   qrToSvg,
+  orthodoxEaster,
   qrToSvgDataUrl,
   resolveActiveAnnouncement,
   resolveScreenState,
+  resolveTvHud,
+  sanitizeTvHud,
+  TV_ANIMATED_THEMES,
+  westernEaster,
   selectSceneSlides,
   resolveStreamEmbedUrl,
   sanitizeAnnouncementOverlay,
@@ -873,7 +880,8 @@ describe('Pure-TS ISO/IEC 18004 QR encoder', () => {
   });
 
   it('clamps sanitizer ranges for crop, ticker, seasonalTheme, schedules, and appends QR UTM idempotently', () => {
-    expect(TV_SEASONAL_THEMES).toEqual(['none', 'snow', 'halloween']);
+    expect(TV_SEASONAL_THEMES.slice(0, 3)).toEqual(['none', 'auto', 'snow']);
+    expect(TV_SEASONAL_THEMES).toContain('halloween');
     const validPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 
     const clean = sanitizeTvConfig({
@@ -1134,5 +1142,101 @@ describe('TV scene schedule and banner timing (task 14)', () => {
     expect(JSON.stringify(pub)).not.toContain('Custom private template');
     expect(JSON.stringify(pub)).not.toContain('previousScreenScenes');
     expect(JSON.stringify(pub)).not.toContain('notifiedT10');
+  });
+});
+
+describe('TV screen HUD (clock / counters) and animations', () => {
+  const at = (iso: string) => new Date(`${iso}T12:00:00Z`);
+
+  it('knows every animation; none / auto are not drawn themselves', () => {
+    expect(TV_ANIMATED_THEMES).not.toContain('none');
+    expect(TV_ANIMATED_THEMES).not.toContain('auto');
+    expect(TV_ANIMATED_THEMES.length).toBe(TV_SEASONAL_THEMES.length - 2);
+    for (const th of ['christmas', 'newyear', 'valentine', 'womensday', 'easter', 'spring', 'summer', 'autumn', 'ukraine', 'poland', 'confetti', 'balloons', 'lanterns', 'stars', 'cyber']) {
+      expect(TV_ANIMATED_THEMES).toContain(th);
+    }
+  });
+
+  it('keeps known themes, drops unknown ones and a global "none"', () => {
+    const clean = sanitizeTvConfig({ seasonalTheme: 'newyear', screens: [{ id: 'tv-1', sceneId: 'map_promo', seasonalTheme: 'auto' }, { id: 'tv-2', sceneId: 'map_promo', seasonalTheme: 'fireworks' }] });
+    expect(clean.seasonalTheme).toBe('newyear');
+    expect(clean.screens[0].seasonalTheme).toBe('auto');
+    expect(clean.screens[1].seasonalTheme).toBeUndefined();
+    expect(sanitizeTvConfig({ seasonalTheme: 'none' }).seasonalTheme).toBeUndefined();
+    expect(sanitizeTvConfig({ seasonalTheme: 'fireworks' }).seasonalTheme).toBeUndefined();
+    expect(sanitizePublicTvConfig({ seasonalTheme: 'auto' }).seasonalTheme).toBe('auto');
+  });
+
+  it('computes Western and Orthodox Easter', () => {
+    expect(westernEaster(2024)).toEqual({ month: 3, day: 31 });
+    expect(westernEaster(2025)).toEqual({ month: 4, day: 20 });
+    expect(westernEaster(2026)).toEqual({ month: 4, day: 5 });
+    expect(westernEaster(2027)).toEqual({ month: 3, day: 28 });
+    expect(orthodoxEaster(2024)).toEqual({ month: 5, day: 5 });
+    expect(orthodoxEaster(2025)).toEqual({ month: 4, day: 20 });
+    expect(orthodoxEaster(2026)).toEqual({ month: 4, day: 12 });
+    expect(orthodoxEaster(2027)).toEqual({ month: 5, day: 2 });
+  });
+
+  it('auto: holidays first, otherwise the season (club time zone)', () => {
+    const cases: Array<[string, string]> = [
+      ['2026-12-24', 'christmas'],
+      ['2026-12-31', 'newyear'],
+      ['2027-01-02', 'newyear'],
+      ['2027-01-03', 'snow'],
+      ['2027-02-14', 'valentine'],
+      ['2027-03-08', 'womensday'],
+      ['2026-04-03', 'easter'],
+      ['2026-04-06', 'easter'],
+      ['2026-04-07', 'spring'],
+      ['2026-04-10', 'easter'],
+      ['2026-05-03', 'poland'],
+      ['2026-11-11', 'poland'],
+      ['2026-08-24', 'ukraine'],
+      ['2026-06-01', 'balloons'],
+      ['2026-07-15', 'summer'],
+      ['2026-10-31', 'halloween'],
+      ['2026-11-01', 'autumn'],
+    ];
+    for (const [day, theme] of cases) expect(autoSeasonalTheme(at(day)), day).toBe(theme);
+    // 29.12 23:30 UTC is already 30.12 in Warsaw
+    expect(autoSeasonalTheme(new Date('2026-12-29T23:30:00Z'))).toBe('newyear');
+    expect(autoSeasonalTheme(new Date('2026-12-29T23:30:00Z'), 'UTC')).toBe('christmas');
+  });
+
+  it('resolveScreenState turns auto into the animation of the day; a screen can override it', () => {
+    const cfg = {
+      seasonalTheme: 'auto' as const,
+      screens: [
+        { id: 'tv-1', sceneId: 'map_promo' },
+        { id: 'tv-2', sceneId: 'map_promo', seasonalTheme: 'none' as const },
+        { id: 'tv-3', sceneId: 'map_promo', seasonalTheme: 'cyber' as const },
+      ],
+    };
+    expect(resolveScreenState(cfg, 'tv-1', at('2026-12-24')).seasonalTheme).toBe('christmas');
+    expect(resolveScreenState(cfg, 'tv-2', at('2026-12-24')).seasonalTheme).toBe('none');
+    expect(resolveScreenState(cfg, 'tv-3', at('2026-12-24')).seasonalTheme).toBe('cyber');
+  });
+
+  it('HUD: no clock unless switched on; old configs keep their large counters', () => {
+    expect(sanitizeTvHud(undefined)).toBeUndefined();
+    expect(sanitizeTvHud('yes')).toBeUndefined();
+    expect(sanitizeTvHud({ showClock: 'yes', showFreeCount: true })).toEqual({ showClock: false, showFreeCount: true, showBusyCount: false });
+
+    expect(resolveTvHud({}, {})).toEqual({ clock: false, free: false, busy: false });
+    expect(resolveTvHud({}, { options: { largeCounters: true } })).toEqual({ clock: false, free: true, busy: true });
+    expect(resolveTvHud({ hud: { showClock: true } }, { options: { largeCounters: true } })).toEqual({ clock: true, free: false, busy: false });
+    expect(effectiveTvHud({ scenes: [{}, { options: { largeCounters: true } }] })).toEqual({ showClock: false, showFreeCount: true, showBusyCount: true });
+    expect(effectiveTvHud({ hud: { showBusyCount: true }, scenes: [{ options: { largeCounters: true } }] })).toEqual({ showClock: false, showFreeCount: false, showBusyCount: true });
+  });
+
+  it('HUD is stored and published as three booleans only', () => {
+    const clean = sanitizeTvConfig({ hud: { showClock: true, showFreeCount: true, extra: 'x' } });
+    expect(clean.hud).toEqual({ showClock: true, showFreeCount: true, showBusyCount: false });
+    expect(sanitizeTvConfig({}).hud).toBeUndefined();
+    expect(sanitizeTvConfig({ hud: null }, clean).hud).toBeUndefined();
+    const pub = toPublicTvConfig(clean);
+    expect(pub.hud).toEqual({ showClock: true, showFreeCount: true, showBusyCount: false });
+    expect(sanitizePublicTvConfig({ hud: { showClock: 'true', note: 'private' } }).hud).toEqual({ showClock: false, showFreeCount: false, showBusyCount: false });
   });
 });

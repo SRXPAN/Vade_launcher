@@ -1461,6 +1461,36 @@ body {
   color: #ff85ad;
 }
 
+/* Compact counters: stream HUD and the corner HUD of full-screen promo */
+.tv-kpi-row--sm .tv-kpi,
+.tv-promofull__kpis .tv-kpi {
+  padding: clamp(4px, 0.6vh, 10px) clamp(10px, 1vw, 16px);
+}
+
+.tv-kpi-row--sm .tv-kpi b,
+.tv-promofull__kpis .tv-kpi b {
+  font-size: clamp(16px, 2.2vh, 34px);
+}
+
+.tv-promofull__kpis {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tv-night__kpis:empty {
+  display: none;
+}
+
+.tv-night__kpis .tv-kpi b {
+  font-size: clamp(34px, 6vh, 90px);
+}
+
+/* The header clock slot of the map scene is hidden when the clock is switched off */
+.tv-clock[hidden] {
+  display: none !important;
+}
+
 /* ---------- Seasonal Canvas Overlay ---------- */
 
 .tv-seasonal-canvas {

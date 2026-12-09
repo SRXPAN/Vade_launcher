@@ -4333,6 +4333,51 @@ button.pc-chip {
   gap: 8px;
   flex-wrap: wrap;
 }
+/* TV studio: what the screen shows (clock / counters) and the animation picker */
+.tv-hud-switches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.tv-hud-switch {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  cursor: pointer;
+}
+.tv-hud-switch > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.tv-hud-switch strong {
+  font-size: 13px;
+}
+.tv-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px;
+  margin: 4px 0 6px;
+}
+.tv-theme-chip {
+  justify-content: flex-start;
+  height: auto;
+  min-height: 34px;
+  padding: 5px 10px;
+  text-align: left;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.tv-theme-chip__icon {
+  font-size: 16px;
+  flex: none;
+}
 .tv-mini-viewport {
   aspect-ratio: 16 / 9;
   width: 100%;

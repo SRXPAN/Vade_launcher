@@ -1,4 +1,5 @@
 import { esc } from '../i18n';
+import { clockHtml, countersHtml } from './hud';
 import { computeZoneGroups, resolveClubStreamEmbedUrl } from './mediaHelpers';
 import type { KioskRenderState, KioskSceneModule } from './types';
 
@@ -30,8 +31,8 @@ export function createStreamScene(): KioskSceneModule {
         <span class="tv-stream__live-badge">${esc(state.i18n.ui('availability.scenes.live'))}</span>
         <span class="tv-stream__hud-title">${esc(state.scene.name || state.i18n.ui('availability.scenes.liveStreamTitle'))}</span>
       </div>
-      <div class="tv-stream__hud-zones">${pills}</div>
-      <div class="tv-clock tv-clock--sm">${esc(state.i18n.formatClubTime(state.now))}</div>`;
+      <div class="tv-stream__hud-zones">${countersHtml(state, 'tv-kpi-row tv-kpi-row--sm')}${pills}</div>
+      ${clockHtml(state, 'tv-clock tv-clock--sm')}`;
   };
 
   return {
