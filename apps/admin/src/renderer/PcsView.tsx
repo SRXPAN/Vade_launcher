@@ -63,8 +63,7 @@ import { PcEditor } from './PcEditor';
 import { ReservationModal } from './ReservationModal';
 import { useRole } from './role';
 import { AgentUpdateDialog, QueueDialog } from './RunDialogs';
-import { PcsActionPreview, type PreviewConfirm } from './viz/PcsActionPreview';
-import { isDirectKind, startTrackedRun, TRACKED_KINDS, withResults, type BulkKind, type DirectKind, type TrackedRun } from './viz/pcsPlan';
+import { startTrackedRun, TRACKED_KINDS, withResults, type TrackedRun } from './viz/pcsPlan';
 import { PcsWaves, type WaveSource } from './viz/PcsWaveViz';
 import { ScanDialog } from './ScanDialog';
 import { ServiceNoteModal } from './ServiceNoteModal';
@@ -116,8 +115,8 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
   const [shiftNotesOpen, setShiftNotesOpen] = useState(false);
   const [shiftMacro, setShiftMacro] = useState<'open' | 'close' | null>(null);
   const [notifyPc, setNotifyPc] = useState<PcRecord | null>(null);
-  const [confirm, setConfirm] = useState<{ action: PcAction; ids: number[] } | null>(null);
-  const [occupiedPrompt, setOccupiedPrompt] = useState<{ action: PcAction; ids: number[]; busyIds: number[] } | null>(null);
+  const [confirm, setConfirm] = useState<{ action: PcAction; ids: number[]; track?: boolean } | null>(null);
+  const [occupiedPrompt, setOccupiedPrompt] = useState<{ action: PcAction; ids: number[]; busyIds: number[]; track?: boolean } | null>(null);
   const [busy, setBusy] = useState<PcAction | null>(null);
   const [queueStatus, setQueueStatus] = useState<QueueRunStatus | null>(null);
   const [updateStatus, setUpdateStatus] = useState<AgentUpdateStatus | null>(null);
@@ -127,8 +126,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
   const [queueFor, setQueueFor] = useState<number[] | null>(null);
   const [deployFor, setDeployFor] = useState<number[] | null>(null);
   const [cardMenu, setCardMenu] = useState<{ pcId: number; anchor: Anchor } | null>(null);
-  /** Visual v2: before-action preview of a bulk action, and the bulk command followed on the hall afterwards */
-  const [preview, setPreview] = useState<BulkKind | null>(null);
+  /** Visual v2: the last bulk command, followed on the hall after it was sent */
   const [tracked, setTracked] = useState<TrackedRun | null>(null);
   const cardMenuRef = useRef<HTMLDivElement | null>(null);
   // Callbacks read runtimes through a ref so memoised cards are not re-rendered on every status tick.
@@ -252,12 +250,23 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
   const selectWhere = (pred: (p: PcRecord) => boolean) => setSelected(new Set(gamingPcs.filter(pred).map((p) => p.id)));
 
   const execute = useCallback(
-    async (action: PcAction, ids: number[], force = false): Promise<ActionResult[] | null> => {
+    /** track: follow the command on the hall (visual v2 wave) - bulk actions from the selection bar only. */
+    async (action: PcAction, ids: number[], force = false, track = false): Promise<ActionResult[] | null> => {
       if (!ids.length) return null;
       const trLocal = (k: string, p?: Record<string, string | number>) => t(k as never, p);
+      let runId: string | null = null;
+      const finishTrack = (res: ActionResult[] | null) => {
+        if (runId) setTracked((prev) => (prev && prev.id === runId ? withResults(prev, res) : prev));
+      };
+      if (track && TRACKED_KINDS.has(action)) {
+        const run = startTrackedRun(action, ids, rtRef.current, Date.now());
+        runId = run.id;
+        setTracked(run);
+      }
       setBusy(action);
       try {
         const res = await api.runAction(action, ids, { force });
+        finishTrack(res);
         const ok = res.filter((r) => r.ok);
         const bad = res.filter((r) => !r.ok);
         const label = actionLabel(action, trLocal);
@@ -274,6 +283,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
         }
         return res;
       } catch (e) {
+        finishTrack(null);
         toast('error', errorText(e));
         return null;
       } finally {
@@ -284,17 +294,17 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
   );
 
   const request = useCallback(
-    (action: PcAction, ids: number[]) => {
+    (action: PcAction, ids: number[], track = false) => {
       if (!ids.length) return;
       if (KICKS_PLAYER.includes(action)) {
         const busyIds = ids.filter((id) => occupancyOf(rtRef.current[id]) === 'occupied');
         if (busyIds.length) {
-          setOccupiedPrompt({ action, ids, busyIds });
+          setOccupiedPrompt({ action, ids, busyIds, track });
           return;
         }
       }
-      if (actionConfirm(action)) setConfirm({ action, ids });
-      else void execute(action, ids);
+      if (actionConfirm(action)) setConfirm({ action, ids, track });
+      else void execute(action, ids, false, track);
     },
     [execute],
   );
@@ -365,17 +375,8 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
       force,
     });
 
-  /** hooks: optional callbacks of the visual v2 wave (when the command really starts, and its results). */
-  const runWithOptionalPin = (
-    action: PcAction,
-    ids: number[],
-    force: boolean,
-    hooks?: { onStart?: () => void; onDone?: (res: ActionResult[] | null) => void },
-  ) => {
-    const go = () => {
-      hooks?.onStart?.();
-      void execute(action, ids, force).then((res) => hooks?.onDone?.(res));
-    };
+  const runWithOptionalPin = (action: PcAction, ids: number[], force: boolean, track = false) => {
+    const go = () => void execute(action, ids, force, track);
     if (needsOwnerPin(action, ids, force)) {
       requireOwner(actionLabel(action, tr), go);
       return;
@@ -383,35 +384,15 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
     go();
   };
 
-  /** Preview confirmed: direct commands go through the same execute path; queue / agent update open their dialogs. */
-  const confirmPreview = (req: PreviewConfirm) => {
-    setPreview(null);
-    if (req.kind === 'queue') return setQueueFor(req.ids);
-    if (req.kind === 'agent-update') return openUpdate(req.ids);
-    if (!isDirectKind(req.kind)) return;
-    const action: DirectKind = req.kind;
-    if (!TRACKED_KINDS.has(action)) return runWithOptionalPin(action, req.ids, req.force);
-    let runId = '';
-    runWithOptionalPin(action, req.ids, req.force, {
-      onStart: () => {
-        const run = startTrackedRun(action, req.ids, rtRef.current, Date.now());
-        runId = run.id;
-        setTracked(run);
-      },
-      onDone: (res) => setTracked((prev) => (prev && prev.id === runId ? withResults(prev, res) : prev)),
-    });
-  };
-
+  /** «Repeat for the failed ones» from the wave: the same path as the selection bar (confirm / occupied prompt as usual). */
   const retryWave = (source: WaveSource, ids: number[]) => {
     if (source === 'queue') return setQueueFor(ids);
     if (source === 'agent') return openUpdate(ids);
-    if (!tracked) return;
-    setSelected(new Set(ids));
-    setPreview(tracked.action);
+    if (tracked) request(tracked.action, ids, true);
   };
 
-  const bulk = (action: DirectKind, icon: ReactNode) => (
-    <button className={`btn small ${ACTIONS[action].danger ? 'danger' : ''}`} disabled={!selIds.length || busy != null} onClick={() => setPreview(action)}>
+  const bulk = (action: PcAction, icon: ReactNode) => (
+    <button className={`btn small ${ACTIONS[action].danger ? 'danger' : ''}`} disabled={!selIds.length || busy != null} onClick={() => request(action, selIds, true)}>
       {busy === action ? <LoaderCircle size={14} className="spin" /> : icon}
       {actionLabel(action, tr)}
     </button>
@@ -710,7 +691,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
               type="button"
               className="btn small"
               disabled={busy != null}
-              onClick={() => setPreview('queue')}
+              onClick={() => setQueueFor(selIds)}
             >
               <Layers size={14} /> {t('pcs.queueAction')}
             </button>
@@ -718,7 +699,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
               type="button"
               className="btn small"
               disabled={busy != null}
-              onClick={() => setPreview('agent-update')}
+              onClick={() => setUpdateFor(selIds)}
             >
               <PackageOpen size={14} /> {t('pcs.updateAgentAction')}
             </button>
@@ -821,7 +802,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
                     autoFocus
                     onClick={() => {
                       close();
-                      void execute(p.action, free);
+                      void execute(p.action, free, false, p.track);
                     }}
                   >
                     {tr('pcui.pcs.freeOnlyBtn', { count: free.length })}
@@ -831,7 +812,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
                   className="btn danger solid"
                   onClick={() => {
                     close();
-                    runWithOptionalPin(p.action, p.ids, true);
+                    runWithOptionalPin(p.action, p.ids, true, p.track);
                   }}
                 >
                   {p.ids.length > 1 ? tr('pcui.pcs.forceAllBtn', { count: p.ids.length }) : tr('pcui.pcs.forceBtn')}
@@ -876,21 +857,6 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
           }}
         />
       )}
-      {preview && (
-        <PcsActionPreview
-          initialKind={preview}
-          pcs={gamingPcs}
-          runtimes={runtimes}
-          selected={selIds}
-          onSelect={(ids) => setSelected(new Set(ids))}
-          settings={settings}
-          bundledVersion={latestAgent}
-          needsOwnerPin={needsOwnerPin}
-          busy={busy != null}
-          onConfirm={confirmPreview}
-          onClose={() => setPreview(null)}
-        />
-      )}
       {updateFor && <AgentUpdateDialog pcIds={updateFor} runtimes={runtimes} onClose={() => setUpdateFor(null)} />}
       {queueFor && <QueueDialog pcIds={queueFor} pcs={gamingPcs} settings={settings} onClose={() => setQueueFor(null)} />}
       {steamFor && <SteamLoginDialog pcIds={steamFor} defaultUser={settings.maintenance.update.steamUser} runtimes={runtimes} onClose={() => setSteamFor(null)} />}
@@ -910,7 +876,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
           }
           confirmLabel={actionLabel(confirm.action, tr)}
           danger={ACTIONS[confirm.action].danger}
-          onConfirm={() => runWithOptionalPin(confirm.action, confirm.ids, false)}
+          onConfirm={() => runWithOptionalPin(confirm.action, confirm.ids, false, confirm.track)}
           onClose={() => setConfirm(null)}
         />
       )}
