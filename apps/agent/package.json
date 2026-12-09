@@ -1,6 +1,6 @@
 {
   "name": "@vade/agent",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "private": true,
   "description": "Vade Launcher client agent (Windows service on gaming PCs)",
   "scripts": {
@@ -9,7 +9,7 @@
   },
   "devDependencies": {
     "@types/ws": "8.18.2",
-    "@vade/protocol": "0.9.1",
+    "@vade/protocol": "0.9.2",
     "ws": "8.23.0"
   }
 }
