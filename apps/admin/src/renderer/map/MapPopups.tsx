@@ -1,9 +1,11 @@
 /** Hover card, view-mode PC menu, and edit-mode context menu on the club map. */
 import {
   Activity,
+  Brush,
   BrushCleaning,
   CircleStop,
   Clock,
+  Eraser,
   KeyRound,
   Link2,
   ListChecks,
@@ -19,9 +21,11 @@ import {
   RotateCw,
   ScrollText,
   Snowflake,
+  Square,
   StickyNote,
   TimerOff,
   Trash2,
+  Undo2,
   Unlink,
   Wrench,
   Zap,
@@ -36,6 +40,7 @@ import {
   formatClockDrift,
   formatGb,
   isClockDrifted,
+  zoneHasCells,
   type AppSettings,
   type LandmarkKind,
   type MapLabel,
@@ -424,6 +429,10 @@ interface EditMenuProps {
   onRemoveLabel: (id: string) => void;
   onEditZone: (zone: MapZoneBox) => void;
   onRemoveZone: (id: string) => void;
+  /** Starts painting cells into (add) or out of (remove) the zone */
+  onPaintZone: (id: string, mode: 'add' | 'remove') => void;
+  onResetZoneShape: (id: string) => void;
+  onResetZoneTag: (id: string) => void;
 }
 
 export function EditContextMenu(p: EditMenuProps) {
@@ -517,18 +526,34 @@ export function EditContextMenu(p: EditMenuProps) {
 
   if (p.item.type === 'zone' && p.zone) {
     const z = p.zone;
+    const ownShape = zoneHasCells(z);
+    const ownTag = typeof z.tagX === 'number' && typeof z.tagY === 'number';
     return (
       <>
         <div className="mm-head">
           <span className="mt-dot" style={{ background: z.color }} />
           <b>{tr('mapui.zoneQuoted', { name: z.name })}</b>
-          <span className="dim">
-            {z.w}×{z.h}
-          </span>
+          <span className="dim">{ownShape ? tr('mapui.zoneCellsCount', { count: z.cells!.length }) : `${z.w}×${z.h}`}</span>
         </div>
         <button onClick={run(() => p.onEditZone(z))}>
           <Pencil size={15} /> <span>{tr('mapui.editZone')}</span>
         </button>
+        <button onClick={run(() => p.onPaintZone(z.id, 'add'))}>
+          <Brush size={15} /> <span>{tr('mapui.zonePaintAdd')}</span>
+        </button>
+        <button onClick={run(() => p.onPaintZone(z.id, 'remove'))}>
+          <Eraser size={15} /> <span>{tr('mapui.zonePaintRemove')}</span>
+        </button>
+        {ownShape && (
+          <button onClick={run(() => p.onResetZoneShape(z.id))}>
+            <Square size={15} /> <span>{tr('mapui.zoneResetShape')}</span>
+          </button>
+        )}
+        {ownTag && (
+          <button onClick={run(() => p.onResetZoneTag(z.id))}>
+            <Undo2 size={15} /> <span>{tr('mapui.zoneResetTag')}</span>
+          </button>
+        )}
         <hr />
         <button className="danger" onClick={run(() => p.onRemoveZone(z.id))}>
           <Trash2 size={15} /> <span>{tr('mapui.deleteZone')}</span>

@@ -1,3 +1,4 @@
+import { zoneContainsCell, zoneHasCells, zoneOutlinePath, zoneTagPoint } from '../../protocol/src/mapLayout';
 import type { ExternalClubMapApi, MapLayoutV1, StatusPcItem } from './config';
 import { esc } from './i18n';
 
@@ -128,7 +129,13 @@ function normalizeLayout(raw: MapLayoutV1): MapLayoutV1 {
       .map((l) => ({ text: l.text, x: l.x, y: l.y, zone: str(l.zone) })),
     zones: (raw.zones || [])
       .filter((z) => z && Number.isFinite(z.x) && Number.isFinite(z.y) && Number.isFinite(z.w) && Number.isFinite(z.h))
-      .map((z) => ({ name: str(z.name), x: z.x, y: z.y, w: z.w, h: z.h, color: str(z.color) })),
+      .map((z) => {
+        const cells = Array.isArray(z.cells)
+          ? z.cells.filter((c): c is [number, number] => Array.isArray(c) && Number.isInteger(c[0]) && Number.isInteger(c[1])).slice(0, 1024)
+          : [];
+        const tag = Number.isFinite(z.tagX) && Number.isFinite(z.tagY) ? { tagX: z.tagX, tagY: z.tagY } : {};
+        return { name: str(z.name), x: z.x, y: z.y, w: z.w, h: z.h, color: str(z.color), ...(cells.length ? { cells } : {}), ...tag };
+      }),
   };
 }
 
@@ -315,10 +322,19 @@ function renderDynamicSvg(layout: MapLayoutV1, byNum: Map<number, IndexedPc>, op
       const zy = z.y * CELL + 4;
       const zw = Math.max(CELL - 8, z.w * CELL - 8);
       const zh = Math.max(CELL - 8, z.h * CELL - 8);
+      // Any shape: one path around the zone's cells; a plain rectangle keeps the rounded rect.
+      const paint = `fill="${color}" fill-opacity="0.12" stroke="${color}" stroke-opacity="0.65" stroke-width="1.5"`;
+      const shape = zoneHasCells(z)
+        ? `<path class="map-zbox__dyn-rect" d="${zoneOutlinePath(z, CELL, 4, 10)}" fill-rule="evenodd" ${paint}/>`
+        : `<rect class="map-zbox__dyn-rect" x="${zx}" y="${zy}" width="${zw}" height="${zh}" rx="10" ${paint}/>`;
+      // The name sits where the admin put it (default: the zone's first cell).
+      const tag = zoneTagPoint(z);
+      const tx = tag.x * CELL + 4;
+      const ty = tag.y * CELL + 4;
       return `
           <g class="map-zbox map-zbox--dyn" aria-hidden="true">
-            <rect class="map-zbox__dyn-rect" x="${zx}" y="${zy}" width="${zw}" height="${zh}" rx="10" fill="${color}" fill-opacity="0.12" stroke="${color}" stroke-opacity="0.65" stroke-width="1.5"/>
-            ${z.name ? `<text class="map-zbox__dyn-label" x="${zx + 10}" y="${zy + 16}" fill="${color}">${esc(z.name)}</text>` : ''}
+            ${shape}
+            ${z.name ? `<text class="map-zbox__dyn-label" x="${tx + 10}" y="${ty + 16}" fill="${color}">${esc(z.name)}</text>` : ''}
           </g>`;
     })
     .join('');
@@ -342,9 +358,7 @@ function renderDynamicSvg(layout: MapLayoutV1, byNum: Map<number, IndexedPc>, op
   const stationsHtml = layout.pcs
     .map((slot) => {
       const pc = byNum.get(slot.id);
-      const inStreamZone = layout.zones.some(
-        (z) => /stream/i.test(z.name || '') && slot.x >= z.x && slot.x < z.x + z.w && slot.y >= z.y && slot.y < z.y + z.h,
-      );
+      const inStreamZone = layout.zones.some((z) => /stream/i.test(z.name || '') && zoneContainsCell(z, slot.x, slot.y));
       const isStream = inStreamZone || /stream/i.test(pc?.zone || '');
       return renderPcStation(slot.id, slot.x * CELL + CELL / 2, slot.y * CELL + CELL / 2, pc, isStream);
     })

@@ -7,6 +7,7 @@ import {
   HardDrive,
   History,
   Images,
+  LoaderCircle,
   Monitor,
   Moon,
   Settings,
@@ -209,6 +210,7 @@ function AppShell(props: {
   }, [gamingPcs, runtimes, settings]);
 
   const showUpdateBanner = updateState?.phase === 'downloaded' && !!updateState.availableVersion;
+  const updateDownloading = updateState?.phase === 'downloading' && !!updateState.availableVersion;
 
   const installAppUpdate = async () => {
     const r = await api.installAppUpdate();
@@ -304,6 +306,14 @@ function AppShell(props: {
             <button className="btn small primary" onClick={() => void installAppUpdate()}>
               {t('updateBanner.installBtn')}
             </button>
+          </div>
+        )}
+        {!showUpdateBanner && updateDownloading && (
+          <div className="update-banner downloading">
+            <LoaderCircle size={15} className="spin" />
+            <span>
+              {t('updateBanner.downloading', { version: updateState!.availableVersion!, percent: updateState!.percent ?? 0 })}
+            </span>
           </div>
         )}
         <main className="content">

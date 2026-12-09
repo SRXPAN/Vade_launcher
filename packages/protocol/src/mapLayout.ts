@@ -57,15 +57,27 @@ export interface MapLabel {
   zone?: string;
 }
 
+/** A grid cell [column, row]. */
+export type MapCell = [number, number];
+
 export interface MapZoneBox {
   id: string;
   name: string;
+  /** Bounding box in cells; the whole zone when it has no `cells` */
   x: number;
   y: number;
   w: number;
   h: number;
   /** Hex colour (#rrggbb) for the translucent zone fill and border */
   color: string;
+  /**
+   * Any shape: the cells of the zone (inside x/y/w/h, which is then their bounding box). Missing = the full rectangle.
+   * Older kiosks / site pages that do not know it draw the bounding box.
+   */
+  cells?: MapCell[];
+  /** Where the zone name tag sits (its top-left corner, grid units, half-cell steps). Missing = the zone's first cell. */
+  tagX?: number;
+  tagY?: number;
 }
 
 export interface MapLayout {
@@ -138,6 +150,7 @@ export const MAP_LIMITS = {
   maxLandmarks: 200,
   maxLabels: 200,
   maxZones: 50,
+  maxZoneCells: 1024,
   maxLabelLength: 40,
   maxZoneNameLength: 40,
 } as const;
@@ -157,6 +170,7 @@ export const PUBLIC_MAP_LIMITS = {
   maxLandmarks: 200,
   maxLabels: 200,
   maxZones: 50,
+  maxZoneCells: 1024,
   maxLabelLength: 40,
   maxZoneNameLength: 40,
 } as const;
@@ -246,6 +260,191 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 const half = (v: number) => Math.round(v * 2) / 2;
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
+/* ------------------------------------------------------------------ */
+/* Zone shapes                                                         */
+/* ------------------------------------------------------------------ */
+
+/** The geometry fields of a zone (local or public). */
+export interface ZoneShape {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  cells?: ReadonlyArray<readonly [number, number]> | null;
+  tagX?: number;
+  tagY?: number;
+}
+
+const cellKey = (x: number, y: number) => `${x},${y}`;
+
+/** True when the zone has its own cell list (any shape) rather than the plain rectangle. */
+export function zoneHasCells(z: Pick<ZoneShape, 'cells'>): boolean {
+  return Array.isArray(z.cells) && z.cells.length > 0;
+}
+
+/** The cells of a zone: its own `cells`, or every cell of its rectangle (row by row). */
+export function zoneCells(z: ZoneShape): MapCell[] {
+  if (zoneHasCells(z)) return z.cells!.map(([x, y]) => [x, y] as MapCell);
+  const out: MapCell[] = [];
+  for (let y = z.y; y < z.y + z.h; y++) for (let x = z.x; x < z.x + z.w; x++) out.push([x, y]);
+  return out;
+}
+
+/** True when grid cell (x, y) belongs to the zone. */
+export function zoneContainsCell(z: ZoneShape, x: number, y: number): boolean {
+  if (x < z.x || x >= z.x + z.w || y < z.y || y >= z.y + z.h) return false;
+  if (!zoneHasCells(z)) return true;
+  return z.cells!.some(([cx, cy]) => cx === x && cy === y);
+}
+
+/**
+ * Cleans a cell list: integer cells inside the grid, no duplicates, at most `max`, row by row. Returns the bounding
+ * box, plus `cells` only when they do not fill it (a full rectangle needs no list). null = no valid cell.
+ */
+export function normalizeZoneCells(
+  raw: unknown,
+  cols: number,
+  rows: number,
+  max: number = MAP_LIMITS.maxZoneCells,
+): { x: number; y: number; w: number; h: number; cells?: MapCell[] } | null {
+  if (!Array.isArray(raw)) return null;
+  const seen = new Set<string>();
+  const cells: MapCell[] = [];
+  for (const c of raw) {
+    if (!Array.isArray(c) || c.length < 2) continue;
+    const x = num(c[0]);
+    const y = num(c[1]);
+    if (x === null || y === null || !Number.isInteger(x) || !Number.isInteger(y)) continue;
+    if (x < 0 || y < 0 || x >= cols || y >= rows) continue;
+    const k = cellKey(x, y);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    cells.push([x, y]);
+    if (cells.length >= max) break;
+  }
+  if (!cells.length) return null;
+  cells.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const [x, y] of cells) {
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x);
+    y1 = Math.max(y1, y);
+  }
+  const box = { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+  return cells.length === box.w * box.h ? box : { ...box, cells };
+}
+
+/** Top-left of the zone's name tag in grid units: tagX / tagY, else the zone's first cell (top row, leftmost). */
+export function zoneTagPoint(z: ZoneShape): { x: number; y: number } {
+  if (typeof z.tagX === 'number' && typeof z.tagY === 'number' && Number.isFinite(z.tagX) && Number.isFinite(z.tagY)) {
+    return { x: z.tagX, y: z.tagY };
+  }
+  if (zoneHasCells(z)) {
+    let best = z.cells![0];
+    for (const c of z.cells!) if (c[1] < best[1] || (c[1] === best[1] && c[0] < best[0])) best = c;
+    return { x: best[0], y: best[1] };
+  }
+  return { x: z.x, y: z.y };
+}
+
+type Pt = [number, number];
+const round2 = (v: number) => Math.round(v * 100) / 100;
+
+/**
+ * SVG path (px; `cell` px per grid cell) around the zone's cells, `inset` px inside the cell edges, corners rounded by
+ * `radius` px. Any shape works: holes and separate pieces become extra sub-paths (draw with fill-rule="evenodd").
+ */
+export function zoneOutlinePath(z: ZoneShape, cell: number, inset = 4, radius = 10): string {
+  const cells = zoneCells(z);
+  const set = new Set(cells.map(([x, y]) => cellKey(x, y)));
+  const has = (x: number, y: number) => set.has(cellKey(x, y));
+  // Boundary edges, walked with the zone on the right-hand side (screen coordinates, y down).
+  const outs = new Map<string, Pt[]>();
+  const add = (a: Pt, b: Pt) => {
+    const k = cellKey(a[0], a[1]);
+    const list = outs.get(k);
+    if (list) list.push(b);
+    else outs.set(k, [b]);
+  };
+  for (const [x, y] of cells) {
+    if (!has(x, y - 1)) add([x, y], [x + 1, y]);
+    if (!has(x + 1, y)) add([x + 1, y], [x + 1, y + 1]);
+    if (!has(x, y + 1)) add([x + 1, y + 1], [x, y + 1]);
+    if (!has(x - 1, y)) add([x, y + 1], [x, y]);
+  }
+  const dirOf = (a: Pt, b: Pt): Pt => [Math.sign(b[0] - a[0]), Math.sign(b[1] - a[1])];
+  const loops: Pt[][] = [];
+  for (;;) {
+    let startKey: string | null = null;
+    for (const [k, list] of outs) {
+      if (list.length) {
+        startKey = k;
+        break;
+      }
+    }
+    if (startKey === null) break;
+    const start = startKey.split(',').map(Number) as Pt;
+    const loop: Pt[] = [start];
+    let cur = start;
+    let prev: Pt | null = null;
+    for (let guard = 0; guard < 100_000; guard++) {
+      const list = outs.get(cellKey(cur[0], cur[1]));
+      if (!list || !list.length) break;
+      let idx = 0;
+      if (list.length > 1 && prev) {
+        // Where two cells touch only at a corner, turn right: each piece keeps its own outline.
+        const right: Pt = [-prev[1], prev[0]];
+        const found = list.findIndex((p) => {
+          const d = dirOf(cur, p);
+          return d[0] === right[0] && d[1] === right[1];
+        });
+        if (found >= 0) idx = found;
+      }
+      const next = list.splice(idx, 1)[0];
+      prev = dirOf(cur, next);
+      cur = next;
+      if (cur[0] === start[0] && cur[1] === start[1]) break;
+      loop.push(cur);
+    }
+    // Drop points in the middle of a straight run.
+    const simple = loop.filter((v, i) => {
+      const p = loop[(i - 1 + loop.length) % loop.length];
+      const q = loop[(i + 1) % loop.length];
+      const a = dirOf(p, v);
+      const b = dirOf(v, q);
+      return a[0] !== b[0] || a[1] !== b[1];
+    });
+    if (simple.length >= 4) loops.push(simple);
+  }
+
+  let d = '';
+  for (const loop of loops) {
+    const n = loop.length;
+    // Move every corner `inset` px inwards (sum of the right-hand normals of its two edges).
+    const pts: Pt[] = loop.map((v, i) => {
+      const din = dirOf(loop[(i - 1 + n) % n], v);
+      const dout = dirOf(v, loop[(i + 1) % n]);
+      return [v[0] * cell + inset * (-din[1] - dout[1]), v[1] * cell + inset * (din[0] + dout[0])];
+    });
+    pts.forEach((v, i) => {
+      const p = pts[(i - 1 + n) % n];
+      const q = pts[(i + 1) % n];
+      const lin = Math.hypot(v[0] - p[0], v[1] - p[1]);
+      const lout = Math.hypot(q[0] - v[0], q[1] - v[1]);
+      const r = Math.max(0, Math.min(radius, lin / 2, lout / 2));
+      const a: Pt = [v[0] - ((v[0] - p[0]) / (lin || 1)) * r, v[1] - ((v[1] - p[1]) / (lin || 1)) * r];
+      const b: Pt = [v[0] + ((q[0] - v[0]) / (lout || 1)) * r, v[1] + ((q[1] - v[1]) / (lout || 1)) * r];
+      d += `${i === 0 ? 'M' : 'L'}${round2(a[0])} ${round2(a[1])}Q${round2(v[0])} ${round2(v[1])} ${round2(b[0])} ${round2(b[1])}`;
+    });
+    d += 'Z';
+  }
+  return d;
+}
 
 /** Smallest grid that still contains every element (the editor never shrinks below it). */
 export function minGridSize(l: {
@@ -362,22 +561,42 @@ export function sanitizeMapLayout(input: unknown): MapLayout {
   const zoneIds = new Set<string>();
   const zones: MapZoneBox[] = [];
   for (const z of arr(src.zones)) {
-    const x = num(z.x);
-    const y = num(z.y);
-    const w = num(z.w);
-    const h = num(z.h);
-    if (x == null || y == null || w == null || h == null) continue;
-    const zx = Math.round(clamp(x, 0, cols - 1));
-    const zy = Math.round(clamp(y, 0, rows - 1));
-    const zw = Math.round(clamp(w, 1, cols - zx));
-    const zh = Math.round(clamp(h, 1, rows - zy));
+    const shape = zoneShapeOf(z, cols, rows, MAP_LIMITS.maxZoneCells);
+    if (!shape) continue;
     const name = typeof z.name === 'string' && z.name.trim() ? z.name.trim().slice(0, MAP_LIMITS.maxZoneNameLength) : 'Зона';
     const color = typeof z.color === 'string' && HEX_COLOR.test(z.color.trim()) ? z.color.trim().toLowerCase() : ZONE_COLORS[0].value;
-    zones.push({ id: cleanId(z.id, zoneIds, 'zone'), name, x: zx, y: zy, w: zw, h: zh, color });
+    zones.push({ id: cleanId(z.id, zoneIds, 'zone'), name, ...shape, color, ...zoneTagOf(z, cols, rows) });
     if (zones.length >= MAP_LIMITS.maxZones) break;
   }
 
   return { version: 1, cols, rows, pcs, walls, landmarks, labels, zones };
+}
+
+/** Zone geometry from untrusted input: `cells` when valid (bounding box from them), else the x/y/w/h rectangle. */
+function zoneShapeOf(
+  z: Record<string, unknown>,
+  cols: number,
+  rows: number,
+  maxCells: number,
+): { x: number; y: number; w: number; h: number; cells?: MapCell[] } | null {
+  const fromCells = z.cells !== undefined ? normalizeZoneCells(z.cells, cols, rows, maxCells) : null;
+  if (fromCells) return fromCells;
+  const x = num(z.x);
+  const y = num(z.y);
+  const w = num(z.w);
+  const h = num(z.h);
+  if (x === null || y === null || w === null || h === null) return null;
+  const zx = Math.round(clamp(x, 0, cols - 1));
+  const zy = Math.round(clamp(y, 0, rows - 1));
+  return { x: zx, y: zy, w: Math.round(clamp(w, 1, cols - zx)), h: Math.round(clamp(h, 1, rows - zy)) };
+}
+
+/** Name tag position: both coordinates or none, half-cell steps, inside the grid. */
+function zoneTagOf(z: Record<string, unknown>, cols: number, rows: number): { tagX?: number; tagY?: number } {
+  const tx = num(z.tagX);
+  const ty = num(z.tagY);
+  if (tx === null || ty === null) return {};
+  return { tagX: half(clamp(tx, 0, cols - 1)), tagY: half(clamp(ty, 0, rows - 0.5)) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -530,18 +749,11 @@ export function sanitizePublicMapLayout(input: unknown): PublicMapLayout | null 
 
   const zones: PublicMapZoneBox[] = [];
   for (const z of arr(src.zones)) {
-    const x = num(z.x);
-    const y = num(z.y);
-    const w = num(z.w);
-    const h = num(z.h);
-    if (x === null || y === null || w === null || h === null) continue;
-    const zx = Math.round(clamp(x, 0, cols - 1));
-    const zy = Math.round(clamp(y, 0, rows - 1));
-    const zw = Math.round(clamp(w, 1, cols - zx));
-    const zh = Math.round(clamp(h, 1, rows - zy));
+    const shape = zoneShapeOf(z, cols, rows, L.maxZoneCells);
+    if (!shape) continue;
     const name = looksLikeWifi(z.name) ? '' : cleanPublicMapText(z.name);
     const color = typeof z.color === 'string' && HEX_COLOR.test(z.color.trim()) ? z.color.trim().toLowerCase() : ZONE_COLORS[0].value;
-    zones.push({ name, x: zx, y: zy, w: zw, h: zh, color });
+    zones.push({ name, ...shape, color, ...zoneTagOf(z, cols, rows) });
     if (zones.length >= L.maxZones) break;
   }
 

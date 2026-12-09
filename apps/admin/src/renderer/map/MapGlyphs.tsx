@@ -13,7 +13,7 @@ import {
   TvMinimalPlay,
 } from 'lucide-react';
 import { memo } from 'react';
-import type { DiskLevel, LandmarkKind, MapLabel, MapLandmark, MapZoneBox } from '@vade/protocol';
+import { zoneHasCells, zoneOutlinePath, zoneTagPoint, type DiskLevel, type LandmarkKind, type MapLabel, type MapLandmark, type MapZoneBox } from '@vade/protocol';
 import { useI18n } from '../i18n';
 import type { ZoneHandle } from './mapEdit';
 import { TONE_COLOR, type MapTone } from './mapStatus';
@@ -304,47 +304,37 @@ export function ZoneBoxGlyph({
   const py = z.y * CELL;
   const pw = z.w * CELL;
   const ph = z.h * CELL;
-  const badgeW = Math.min(pw - 12, Math.max(46, z.name.length * 8.2 + 18));
+  const hasCells = zoneHasCells(z);
+  const ownTag = typeof z.tagX === 'number' && typeof z.tagY === 'number';
+  const tag = zoneTagPoint(z);
+  const tx = tag.x * CELL;
+  const ty = tag.y * CELL;
+  const naturalW = Math.max(46, z.name.length * 8.2 + 18);
+  // A tag at its default spot fits the zone's width; a moved tag keeps its natural width.
+  const badgeW = ownTag || hasCells ? naturalW : Math.min(pw - 12, naturalW);
+  // Any shape: one path around the cells; a plain rectangle keeps the rounded rect.
+  const outline = hasCells ? zoneOutlinePath(z, CELL, 2, 8) : null;
+  const shapeProps = outline
+    ? { d: outline, fillRule: 'evenodd' as const }
+    : { x: px + 2, y: py + 2, width: Math.max(4, pw - 4), height: Math.max(4, ph - 4), rx: 8 };
+  const shape = (props: Record<string, unknown>) => (outline ? <path {...shapeProps} {...props} /> : <rect {...shapeProps} {...props} />);
 
   return (
     <g className={`map-zone${ghost ? ' ghost' : ''}${editSelected ? ' edit-sel' : ''}`}>
-      <rect
-        className="zone-fill"
-        x={px + 2}
-        y={py + 2}
-        width={Math.max(4, pw - 4)}
-        height={Math.max(4, ph - 4)}
-        rx={8}
-        fill={alpha(z.color, 0.12)}
-      />
-      <rect
-        className="zone-border"
-        x={px + 2}
-        y={py + 2}
-        width={Math.max(4, pw - 4)}
-        height={Math.max(4, ph - 4)}
-        rx={8}
-        fill="none"
-        stroke={alpha(z.color, editSelected ? 0.95 : 0.58)}
-        strokeWidth={editSelected ? 2.5 : 1.75}
-        strokeDasharray={editSelected ? undefined : '7 4'}
-      />
-      {!ghost && (
-        <rect
-          className="zone-hit"
-          data-zone={z.id}
-          x={px + 2}
-          y={py + 2}
-          width={Math.max(4, pw - 4)}
-          height={Math.max(4, ph - 4)}
-          rx={8}
-        />
-      )}
+      {shape({ className: 'zone-fill', fill: alpha(z.color, 0.12) })}
+      {shape({
+        className: 'zone-border',
+        fill: 'none',
+        stroke: alpha(z.color, editSelected ? 0.95 : 0.58),
+        strokeWidth: editSelected ? 2.5 : 1.75,
+        strokeDasharray: editSelected ? undefined : '7 4',
+      })}
+      {!ghost && shape({ className: 'zone-hit', 'data-zone': z.id })}
       {badgeW >= 32 && (
-        <g data-zone={ghost ? undefined : z.id} className="zone-badge-hit">
+        <g data-zone={ghost ? undefined : z.id} data-zone-tag={ghost ? undefined : z.id} className="zone-badge-hit">
           <rect
-            x={px + 8}
-            y={py + 7}
+            x={tx + 8}
+            y={ty + 7}
             width={badgeW}
             height={20}
             rx={6}
@@ -354,8 +344,8 @@ export function ZoneBoxGlyph({
             strokeWidth={1}
           />
           <text
-            x={px + 16}
-            y={py + 17.5}
+            x={tx + 16}
+            y={ty + 17.5}
             dominantBaseline="central"
             fontSize={11}
             fontWeight={750}
@@ -367,7 +357,7 @@ export function ZoneBoxGlyph({
           </text>
         </g>
       )}
-      {showHandles && !ghost &&
+      {showHandles && !ghost && !hasCells &&
         HANDLES.map(({ h, fx, fy }) => (
           <rect
             key={h}

@@ -7,6 +7,8 @@
 import {
   ArrowBigDown,
   BrickWall,
+  Brush,
+  Check,
   ChevronDown,
   CircleCheck,
   CircleX,
@@ -66,6 +68,7 @@ import {
   PUBLIC_MAP_LIMITS,
   PUBLIC_MAP_STATUS_CAP,
   resolveHealthThresholds,
+  zoneTagPoint,
   type AppSettings,
   type LandmarkKind,
   type MapLabel,
@@ -95,7 +98,9 @@ import {
   itemKey,
   itemsInRect,
   moveGroup,
+  moveZoneTag,
   nextFreeSlotId,
+  paintZoneCells,
   parseItemKey,
   pcAt,
   pcsInRect,
@@ -108,6 +113,8 @@ import {
   removeZone,
   replaceSlotId,
   resizeGrid,
+  resetZoneShape,
+  resetZoneTag,
   resizeZone,
   resizeZoneRect,
   canTransformLayout,
@@ -187,13 +194,21 @@ type Gesture =
     }
   | { kind: 'zone-resize'; id: string; orig: MapZoneBox; handle: ZoneHandle }
   | { kind: 'zone-draw'; start: Point; name: string; color: string; sx: number; sy: number; moved: boolean }
+  /** Dragging a zone's name tag; `grab` = pointer minus the tag's top-left (grid units) */
+  | { kind: 'zone-tag'; id: string; grab: Point; sx: number; sy: number; moved: boolean }
+  /** Painting cells into / out of a zone */
+  | { kind: 'zone-paint'; id: string; mode: ZonePaintMode; cells: Map<string, Point> }
   | { kind: 'wall'; start: Point };
+
+type ZonePaintMode = 'add' | 'remove';
 
 interface Live {
   band?: { a: Point; b: Point };
   groupDrag?: { items: EditItemRef[]; dx: number; dy: number; conflict: boolean };
   zoneResize?: { id: string; rect: { x: number; y: number; w: number; h: number } };
   zoneDraw?: { x: number; y: number; w: number; h: number; name: string; color: string };
+  zoneTag?: { id: string; x: number; y: number };
+  zonePaint?: MapZoneBox;
   wall?: MapWall;
   cursor?: Point;
 }
@@ -205,6 +220,8 @@ interface Hit {
   wall?: number;
   zone?: string;
   zoneHandle?: ZoneHandle;
+  /** The zone's name tag (drag moves the name, not the zone) */
+  zoneTag?: boolean;
 }
 
 type DialogState =
@@ -277,6 +294,7 @@ function hitOf(target: EventTarget | null): Hit {
   if (!el) return {};
   const d = el.dataset;
   if (d.zoneHandle && d.zone) return { zone: d.zone, zoneHandle: d.zoneHandle as ZoneHandle };
+  if (d.zoneTag && d.zone) return { zone: d.zone, zoneTag: true };
   if (d.pc) return { pc: Number(d.pc) };
   if (d.landmark) return { landmark: d.landmark };
   if (d.label) return { label: d.label };
@@ -329,6 +347,8 @@ export function ClubMap(props: Props) {
   const [hover, setHover] = useState<number | null>(null);
   const [menu, setMenu] = useState<number | null>(null);
   const [editMenu, setEditMenu] = useState<{ item: EditItemRef; anchor: Anchor } | null>(null);
+  /** Cell painting of one zone (any shape): drag over cells to add or remove them */
+  const [zonePaint, setZonePaint] = useState<{ id: string; mode: ZonePaintMode } | null>(null);
 
   const boxRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -354,6 +374,13 @@ export function ClubMap(props: Props) {
   placingRef.current = placing;
   const spaceRef = useRef(spaceDown);
   spaceRef.current = spaceDown;
+  const zonePaintRef = useRef(zonePaint);
+  zonePaintRef.current = zonePaint;
+
+  // Painting ends with edit mode, and when its zone is gone (deleted, undone).
+  useEffect(() => {
+    if (zonePaint && (!editing || !draft?.zones.some((z) => z.id === zonePaint.id))) setZonePaint(null);
+  }, [zonePaint, editing, draft]);
 
   useEffect(() => {
     api.getMapLayout().then(setSaved, (e) => toast('error', trRef.current('mapui.loadError', { error: errorText(e) })));
@@ -596,7 +623,8 @@ export function ClubMap(props: Props) {
         return;
       }
       if (e.key === 'Escape') {
-        if (placingRef.current) setPlacing(null);
+        if (zonePaintRef.current) setZonePaint(null);
+        else if (placingRef.current) setPlacing(null);
         else if (gesture.current) {
           gesture.current = null;
           setLive({});
@@ -957,6 +985,16 @@ export function ClubMap(props: Props) {
       return;
     }
 
+    const painting = zonePaintRef.current;
+    if (painting) {
+      const c = snapCell(l, g.x, g.y);
+      const cells = new Map<string, Point>([[`${c.x},${c.y}`, c]]);
+      gesture.current = { kind: 'zone-paint', id: painting.id, mode: painting.mode, cells };
+      setLive({ zonePaint: paintZoneCells(l, painting.id, [c], painting.mode).zones.find((z) => z.id === painting.id) });
+      capture();
+      return;
+    }
+
     if (placing) {
       if (placing.type === 'zone') {
         gesture.current = { kind: 'zone-draw', start: g, name: placing.name, color: placing.color, sx: e.clientX, sy: e.clientY, moved: false };
@@ -978,6 +1016,18 @@ export function ClubMap(props: Props) {
     if (tool === 'erase') {
       if (!erase(hit)) pan();
       return;
+    }
+
+    // Move tool: a zone's name tag moves on its own (the zone stays)
+    if (hit.zone && hit.zoneTag && !(e.ctrlKey || e.metaKey)) {
+      const z = l.zones.find((v) => v.id === hit.zone);
+      if (z) {
+        const tag = zoneTagPoint(z);
+        setEditSel(new Set([itemKey({ type: 'zone', id: z.id })]));
+        gesture.current = { kind: 'zone-tag', id: z.id, grab: { x: g.x - tag.x, y: g.y - tag.y }, sx: e.clientX, sy: e.clientY, moved: false };
+        capture();
+        return;
+      }
     }
 
     // Move tool: check zone resize handle first
@@ -1031,7 +1081,7 @@ export function ClubMap(props: Props) {
     let gs = gesture.current;
     if (!gs) {
       if (editing) {
-        if (placing || tool === 'wall') setLive({ cursor: toGrid(e) });
+        if (placing || tool === 'wall' || zonePaintRef.current) setLive({ cursor: toGrid(e) });
       } else scheduleHover(hitOf(e.target).pc ?? null);
       return;
     }
@@ -1080,6 +1130,25 @@ export function ClubMap(props: Props) {
         gs.moved = true;
         const rect = zoneRectFromDrag(l, gs.start, toGrid(e));
         setLive({ zoneDraw: { ...rect, name: gs.name, color: gs.color } });
+        return;
+      }
+      case 'zone-tag': {
+        if (!gs.moved && Math.hypot(e.clientX - gs.sx, e.clientY - gs.sy) < 4) return;
+        gs.moved = true;
+        const g = toGrid(e);
+        const x = clamp(Math.round((g.x - gs.grab.x) * 2) / 2, 0, l.cols - 1);
+        const y = clamp(Math.round((g.y - gs.grab.y) * 2) / 2, 0, l.rows - 0.5);
+        setLive({ zoneTag: { id: gs.id, x, y } });
+        return;
+      }
+      case 'zone-paint': {
+        const g = toGrid(e);
+        const c = snapCell(l, g.x, g.y);
+        const k = `${c.x},${c.y}`;
+        if (gs.cells.has(k)) return;
+        gs.cells.set(k, c);
+        const id = gs.id;
+        setLive({ zonePaint: paintZoneCells(l, id, [...gs.cells.values()], gs.mode).zones.find((z) => z.id === id), cursor: g });
         return;
       }
       case 'wall': {
@@ -1155,6 +1224,19 @@ export function ClubMap(props: Props) {
         commit(next);
         if (added) setEditSel(new Set([itemKey({ type: 'zone', id: added.id })]));
         setPlacing(null);
+        return;
+      }
+      case 'zone-tag': {
+        const cur = draftRef.current;
+        if (!cur || !gs.moved) return;
+        const x = clamp(Math.round((g.x - gs.grab.x) * 2) / 2, 0, cur.cols - 1);
+        const y = clamp(Math.round((g.y - gs.grab.y) * 2) / 2, 0, cur.rows - 0.5);
+        commit(moveZoneTag(cur, gs.id, x, y));
+        return;
+      }
+      case 'zone-paint': {
+        const cur = draftRef.current;
+        if (cur) commit(paintZoneCells(cur, gs.id, [...gs.cells.values()], gs.mode));
         return;
       }
       case 'wall':
@@ -1239,7 +1321,11 @@ export function ClubMap(props: Props) {
   const cursorCorner = live.cursor && layout ? snapCorner(layout, live.cursor.x, live.cursor.y) : null;
   const newPcGhostId = layout ? nextFreeSlotId(layout, pcs.map((p) => p.id)) : 1;
 
+  const paintedZone = zonePaint && layout ? layout.zones.find((z) => z.id === zonePaint.id) : undefined;
   const placingHint = (() => {
+    if (zonePaint && paintedZone) {
+      return tr(zonePaint.mode === 'add' ? 'mapui.zonePaintHintAdd' : 'mapui.zonePaintHintRemove', { name: paintedZone.name });
+    }
     if (!placing) return tr(TOOL_HINT_KEY[tool]);
     switch (placing.type) {
       case 'pc':
@@ -1262,6 +1348,7 @@ export function ClubMap(props: Props) {
     editing ? `editing tool-${tool}` : '',
     placing ? 'placing' : '',
     placing?.type === 'zone' ? 'placing-zone' : '',
+    zonePaint ? 'zone-painting' : '',
     spaceDown ? 'panning' : '',
   ]
     .filter(Boolean)
@@ -1299,14 +1386,27 @@ export function ClubMap(props: Props) {
             {layout.zones.map((z) => {
               const key = itemKey({ type: 'zone', id: z.id });
               const isDragged = draggedKeys.has(key);
-              const resized = live.zoneResize?.id === z.id ? { ...z, ...live.zoneResize.rect } : z;
-              const isSel = editing && editSel.has(key);
+              const painted = live.zonePaint?.id === z.id ? live.zonePaint : z;
+              const resized = live.zoneResize?.id === z.id ? { ...painted, ...live.zoneResize.rect } : painted;
+              const shown = live.zoneTag?.id === z.id ? { ...resized, tagX: live.zoneTag.x, tagY: live.zoneTag.y } : resized;
+              const isSel = editing && (editSel.has(key) || zonePaint?.id === z.id);
               return (
                 <g key={z.id} className={isDragged ? 'drag-src' : undefined}>
-                  <ZoneBoxGlyph z={resized} editSelected={isSel} showHandles={isSel && tool === 'move' && !placing && !groupDrag} />
+                  <ZoneBoxGlyph z={shown} editSelected={isSel} showHandles={isSel && tool === 'move' && !placing && !groupDrag && !zonePaint} />
                 </g>
               );
             })}
+            {zonePaint && cursorCell && (
+              <rect
+                className={`zone-paint-cursor ${zonePaint.mode}`}
+                x={cursorCell.x * CELL + 3}
+                y={cursorCell.y * CELL + 3}
+                width={CELL - 6}
+                height={CELL - 6}
+                rx={6}
+                pointerEvents="none"
+              />
+            )}
 
             {layout.walls.map((w, i) => (
               <g key={`${w.x1},${w.y1},${w.x2},${w.y2}`} className="map-wall" data-wall={i}>
@@ -1708,6 +1808,25 @@ export function ClubMap(props: Props) {
               <span className="meb-sel-pill">{tr('mapui.selectedCount', { count: selectedItems.length })}</span>
             )}
             <span>{placingHint}</span>
+            {zonePaint && (
+              <span className="meb-paint">
+                <button
+                  className={`chip ${zonePaint.mode === 'add' ? 'active' : ''}`}
+                  onClick={() => setZonePaint({ id: zonePaint.id, mode: 'add' })}
+                >
+                  <Brush size={13} /> {tr('mapui.zonePaintModeAdd')}
+                </button>
+                <button
+                  className={`chip ${zonePaint.mode === 'remove' ? 'active' : ''}`}
+                  onClick={() => setZonePaint({ id: zonePaint.id, mode: 'remove' })}
+                >
+                  <Eraser size={13} /> {tr('mapui.zonePaintModeRemove')}
+                </button>
+                <button className="btn small primary" onClick={() => setZonePaint(null)}>
+                  <Check size={13} /> {tr('mapui.zonePaintDone')}
+                </button>
+              </span>
+            )}
             {unplaced.length > 0 && (
               <span className="meb-unplaced">
                 {tr('mapui.unplacedLabel')}
@@ -1851,6 +1970,14 @@ export function ClubMap(props: Props) {
               setEditSel(new Set());
             }}
             onEditZone={(z) => setDialog({ kind: 'edit-zone', zone: z })}
+            onPaintZone={(id, mode) => {
+              setPlacing(null);
+              setTool('move');
+              setEditSel(new Set([itemKey({ type: 'zone', id })]));
+              setZonePaint({ id, mode });
+            }}
+            onResetZoneShape={(id) => draft && commit(resetZoneShape(draft, id))}
+            onResetZoneTag={(id) => draft && commit(resetZoneTag(draft, id))}
             onRemoveZone={(id) => {
               commit(removeZone(draft, id));
               setEditSel(new Set());

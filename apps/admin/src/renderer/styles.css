@@ -1941,6 +1941,26 @@ table.scan td {
 .club-map.placing:not(.placing-zone) .map-svg {
   cursor: copy;
 }
+/* Painting a zone's cells */
+.club-map.zone-painting .map-svg {
+  cursor: cell;
+}
+.zone-paint-cursor {
+  fill: color-mix(in srgb, var(--ok) 18%, transparent);
+  stroke: var(--ok);
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+}
+.zone-paint-cursor.remove {
+  fill: color-mix(in srgb, var(--err) 16%, transparent);
+  stroke: var(--err);
+}
+.meb-paint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
 .map-floor {
   fill: var(--map-floor);
   stroke: var(--map-floor-border);
@@ -2000,6 +2020,10 @@ table.scan td {
 .club-map.editing.tool-move:not(.placing) .map-zone .zone-badge-hit {
   pointer-events: all;
   cursor: grab;
+}
+/* The name tag is dragged on its own */
+.club-map.editing.tool-move:not(.placing):not(.zone-painting) .map-zone .zone-badge-hit {
+  cursor: move;
 }
 .club-map.editing.tool-erase .map-zone .zone-hit,
 .club-map.editing.tool-erase .map-zone .zone-badge-hit {

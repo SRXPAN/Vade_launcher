@@ -2,8 +2,13 @@
 import {
   minGridSize,
   MAP_LIMITS,
+  normalizeZoneCells,
   ZONE_COLORS,
+  zoneCells,
+  zoneContainsCell,
+  zoneHasCells,
   type LandmarkKind,
+  type MapCell,
   type MapLayout,
   type MapWall,
   type MapZoneBox,
@@ -207,13 +212,81 @@ export function updateZone(l: MapLayout, id: string, patch: { name?: string; col
   };
 }
 
+/** The zone moved by whole cells: its rectangle, its cells and its name tag go together (the tag stays in the grid). */
+export function shiftZone(l: Pick<MapLayout, 'cols' | 'rows'>, z: MapZoneBox, dx: number, dy: number): MapZoneBox {
+  if (!dx && !dy) return z;
+  const next: MapZoneBox = { ...z, x: z.x + dx, y: z.y + dy };
+  if (zoneHasCells(z)) next.cells = z.cells!.map(([x, y]) => [x + dx, y + dy] as MapCell);
+  if (typeof z.tagX === 'number' && typeof z.tagY === 'number') {
+    next.tagX = clamp(z.tagX + dx, 0, l.cols - 1);
+    next.tagY = clamp(z.tagY + dy, 0, l.rows - 0.5);
+  }
+  return next;
+}
+
 export function moveZone(l: MapLayout, id: string, x: number, y: number): MapLayout {
   const z = l.zones.find((v) => v.id === id);
   if (!z) return l;
   const nx = Math.round(clamp(x, 0, l.cols - z.w));
   const ny = Math.round(clamp(y, 0, l.rows - z.h));
   if (nx === z.x && ny === z.y) return l;
-  return { ...l, zones: l.zones.map((v) => (v.id === id ? { ...v, x: nx, y: ny } : v)) };
+  return { ...l, zones: l.zones.map((v) => (v.id === id ? shiftZone(l, v, nx - z.x, ny - z.y) : v)) };
+}
+
+/** Adds (`add`) or removes cells of a zone; the zone keeps at least one cell. A full rectangle drops its cell list. */
+export function paintZoneCells(l: MapLayout, id: string, cells: ReadonlyArray<{ x: number; y: number }>, mode: 'add' | 'remove'): MapLayout {
+  const z = l.zones.find((v) => v.id === id);
+  if (!z || !cells.length) return l;
+  const keys = new Set(zoneCells(z).map(([x, y]) => `${x},${y}`));
+  for (const c of cells) {
+    if (c.x < 0 || c.y < 0 || c.x >= l.cols || c.y >= l.rows) continue;
+    const k = `${c.x},${c.y}`;
+    if (mode === 'add') keys.add(k);
+    else if (keys.size > 1) keys.delete(k);
+  }
+  const shape = normalizeZoneCells(
+    [...keys].map((k) => k.split(',').map(Number)),
+    l.cols,
+    l.rows,
+    MAP_LIMITS.maxZoneCells,
+  );
+  if (!shape) return l;
+  const next: MapZoneBox = { id: z.id, name: z.name, color: z.color, ...shape };
+  if (typeof z.tagX === 'number' && typeof z.tagY === 'number') {
+    next.tagX = z.tagX;
+    next.tagY = z.tagY;
+  }
+  const same =
+    next.x === z.x &&
+    next.y === z.y &&
+    next.w === z.w &&
+    next.h === z.h &&
+    JSON.stringify(next.cells ?? null) === JSON.stringify(zoneHasCells(z) ? z.cells : null);
+  return same ? l : { ...l, zones: l.zones.map((v) => (v.id === id ? next : v)) };
+}
+
+/** Back to the plain bounding rectangle (drops the cell list). */
+export function resetZoneShape(l: MapLayout, id: string): MapLayout {
+  const z = l.zones.find((v) => v.id === id);
+  if (!z || !zoneHasCells(z)) return l;
+  return { ...l, zones: l.zones.map((v) => (v.id === id ? (({ cells: _cells, ...rest }) => rest)(v) : v)) };
+}
+
+/** Puts the zone name tag at (x, y) (its top-left, half-cell steps). */
+export function moveZoneTag(l: MapLayout, id: string, x: number, y: number): MapLayout {
+  const z = l.zones.find((v) => v.id === id);
+  if (!z) return l;
+  const tagX = clamp(Math.round(x * 2) / 2, 0, l.cols - 1);
+  const tagY = clamp(Math.round(y * 2) / 2, 0, l.rows - 0.5);
+  if (z.tagX === tagX && z.tagY === tagY) return l;
+  return { ...l, zones: l.zones.map((v) => (v.id === id ? { ...v, tagX, tagY } : v)) };
+}
+
+/** The name tag goes back to the zone's first cell. */
+export function resetZoneTag(l: MapLayout, id: string): MapLayout {
+  const z = l.zones.find((v) => v.id === id);
+  if (!z || (z.tagX === undefined && z.tagY === undefined)) return l;
+  return { ...l, zones: l.zones.map((v) => (v.id === id ? (({ tagX: _x, tagY: _y, ...rest }) => rest)(v) : v)) };
 }
 
 export function resizeZoneRect(
@@ -238,7 +311,8 @@ export function resizeZoneRect(
 
 export function resizeZone(l: MapLayout, id: string, rect: { x: number; y: number; w: number; h: number }): MapLayout {
   const z = l.zones.find((v) => v.id === id);
-  if (!z) return l;
+  // A zone of its own cells is reshaped cell by cell, not by the rectangle handles.
+  if (!z || zoneHasCells(z)) return l;
   const x = Math.round(clamp(rect.x, 0, l.cols - 1));
   const y = Math.round(clamp(rect.y, 0, l.rows - 1));
   const w = Math.round(clamp(rect.w, 1, l.cols - x));
@@ -255,7 +329,7 @@ export function removeZone(l: MapLayout, id: string): MapLayout {
 export function zoneBoxAt(l: MapLayout, x: number, y: number): string | undefined {
   for (let i = l.zones.length - 1; i >= 0; i--) {
     const z = l.zones[i];
-    if (x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h) return z.name;
+    if (zoneContainsCell(z, x, y)) return z.name;
   }
   return undefined;
 }
@@ -335,7 +409,19 @@ export function transformLayout(l: MapLayout, op: MapTransform): MapLayout {
     zones: l.zones.map((z) => {
       const a = pt(z.x, z.y);
       const b = pt(z.x + z.w, z.y + z.h);
-      return { ...z, x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
+      const next: MapZoneBox = { ...z, x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
+      if (zoneHasCells(z)) {
+        next.cells = z.cells!.map(([x, y]) => {
+          const c = pt(x + 0.5, y + 0.5);
+          return [c.x - 0.5, c.y - 0.5] as MapCell;
+        });
+      }
+      if (typeof z.tagX === 'number' && typeof z.tagY === 'number') {
+        const t = pt(z.tagX, z.tagY);
+        next.tagX = clamp(Math.round(t.x * 2) / 2, 0, (quarter ? H : W) - 1);
+        next.tagY = clamp(Math.round(t.y * 2) / 2, 0, (quarter ? W : H) - 0.5);
+      }
+      return next;
     }),
   };
 }
@@ -468,7 +554,7 @@ export function moveGroup(l: MapLayout, items: EditItemRef[], rawDx: number, raw
     pcs: pcSet.size ? l.pcs.map((p) => (pcSet.has(p.id) ? { ...p, x: p.x + dx, y: p.y + dy } : p)) : l.pcs,
     landmarks: lmSet.size ? l.landmarks.map((m) => (lmSet.has(m.id) ? { ...m, x: m.x + dx, y: m.y + dy } : m)) : l.landmarks,
     labels: lblSet.size ? l.labels.map((t) => (lblSet.has(t.id) ? { ...t, x: t.x + dx, y: t.y + dy } : t)) : l.labels,
-    zones: zoneSet.size ? l.zones.map((z) => (zoneSet.has(z.id) ? { ...z, x: z.x + dx, y: z.y + dy } : z)) : l.zones,
+    zones: zoneSet.size ? l.zones.map((z) => (zoneSet.has(z.id) ? shiftZone(l, z, dx, dy) : z)) : l.zones,
   };
 }
 

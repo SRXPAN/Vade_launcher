@@ -6,10 +6,18 @@ import { app } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import type { AppUpdateState } from '../shared/api';
 
+/**
+ * The admin app runs for days on the club PC: besides the check at start it looks again this often. An update found
+ * is downloaded in the background (only the changed blocks when the installed version's blockmap is on GitHub) and
+ * installed over the running version on "Update & restart" or on quit; settings and data stay.
+ */
+export const UPDATE_RECHECK_MS = 6 * 60 * 60 * 1000;
+
 export class AppUpdater extends EventEmitter<{ state: [AppUpdateState] }> {
   private current: AppUpdateState;
   private initialized = false;
   private startupTimer: NodeJS.Timeout | null = null;
+  private recheckTimer: NodeJS.Timeout | null = null;
 
   constructor(private readonly appVersion: string) {
     super();
@@ -63,12 +71,22 @@ export class AppUpdater extends EventEmitter<{ state: [AppUpdateState] }> {
       this.startupTimer = null;
       void this.checkForUpdates().catch(() => undefined);
     }, 5000);
+    this.recheckTimer = setInterval(() => {
+      // Nothing to do while a check / download runs or an update waits to be installed.
+      if (['checking', 'downloading', 'downloaded'].includes(this.current.phase)) return;
+      void this.checkForUpdates().catch(() => undefined);
+    }, UPDATE_RECHECK_MS);
+    this.recheckTimer.unref?.();
   }
 
   stop(): void {
     if (this.startupTimer) {
       clearTimeout(this.startupTimer);
       this.startupTimer = null;
+    }
+    if (this.recheckTimer) {
+      clearInterval(this.recheckTimer);
+      this.recheckTimer = null;
     }
   }
 

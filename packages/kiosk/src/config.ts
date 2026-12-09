@@ -318,7 +318,20 @@ export interface MapLayoutV1 {
   walls: Array<{ x1: number; y1: number; x2: number; y2: number }>;
   landmarks: Array<{ id?: string; kind: string; x: number; y: number; rot?: number }>;
   labels: Array<{ id?: string; text: string; x: number; y: number; zone?: string }>;
-  zones: Array<{ id?: string; name: string; x: number; y: number; w: number; h: number; color?: string }>;
+  zones: Array<{
+    id?: string;
+    name: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    color?: string;
+    /** Any shape: the zone's cells [column, row] (missing = the whole rectangle) */
+    cells?: Array<[number, number]>;
+    /** Name tag position (top-left, grid units) */
+    tagX?: number;
+    tagY?: number;
+  }>;
 }
 
 export interface ExternalClubMapApi {
