@@ -37,7 +37,7 @@ import {
   type RestartLauncherApp,
 } from '@vade/protocol';
 import { requiresOwnerForAction } from '../shared/access';
-import type { AgentUpdateStatus, PcAction, QueueRunStatus } from '../shared/api';
+import type { ActionResult, AgentUpdateStatus, PcAction, QueueRunStatus } from '../shared/api';
 import { api, errorText } from './api';
 import { DeployDialog } from './DeployDialog';
 import { DiagDialog } from './DiagDialog';
@@ -62,7 +62,9 @@ import { PcCard } from './PcCard';
 import { PcEditor } from './PcEditor';
 import { ReservationModal } from './ReservationModal';
 import { useRole } from './role';
-import { AgentUpdateDialog, QueueDialog, RunBar } from './RunDialogs';
+import { AgentUpdateDialog, QueueDialog } from './RunDialogs';
+import { startTrackedRun, TRACKED_KINDS, withResults, type TrackedRun } from './viz/pcsPlan';
+import { PcsWaves, type WaveSource } from './viz/PcsWaveViz';
 import { ScanDialog } from './ScanDialog';
 import { ServiceNoteModal } from './ServiceNoteModal';
 import { ShiftMacroModal } from './ShiftMacroModal';
@@ -113,8 +115,8 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
   const [shiftNotesOpen, setShiftNotesOpen] = useState(false);
   const [shiftMacro, setShiftMacro] = useState<'open' | 'close' | null>(null);
   const [notifyPc, setNotifyPc] = useState<PcRecord | null>(null);
-  const [confirm, setConfirm] = useState<{ action: PcAction; ids: number[] } | null>(null);
-  const [occupiedPrompt, setOccupiedPrompt] = useState<{ action: PcAction; ids: number[]; busyIds: number[] } | null>(null);
+  const [confirm, setConfirm] = useState<{ action: PcAction; ids: number[]; track?: boolean } | null>(null);
+  const [occupiedPrompt, setOccupiedPrompt] = useState<{ action: PcAction; ids: number[]; busyIds: number[]; track?: boolean } | null>(null);
   const [busy, setBusy] = useState<PcAction | null>(null);
   const [queueStatus, setQueueStatus] = useState<QueueRunStatus | null>(null);
   const [updateStatus, setUpdateStatus] = useState<AgentUpdateStatus | null>(null);
@@ -124,6 +126,8 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
   const [queueFor, setQueueFor] = useState<number[] | null>(null);
   const [deployFor, setDeployFor] = useState<number[] | null>(null);
   const [cardMenu, setCardMenu] = useState<{ pcId: number; anchor: Anchor } | null>(null);
+  /** Visual v2: the last bulk command, followed on the hall after it was sent */
+  const [tracked, setTracked] = useState<TrackedRun | null>(null);
   const cardMenuRef = useRef<HTMLDivElement | null>(null);
   // Callbacks read runtimes through a ref so memoised cards are not re-rendered on every status tick.
   const rtRef = useRef(runtimes);
@@ -246,12 +250,23 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
   const selectWhere = (pred: (p: PcRecord) => boolean) => setSelected(new Set(gamingPcs.filter(pred).map((p) => p.id)));
 
   const execute = useCallback(
-    async (action: PcAction, ids: number[], force = false) => {
-      if (!ids.length) return;
+    /** track: follow the command on the hall (visual v2 wave) - bulk actions from the selection bar only. */
+    async (action: PcAction, ids: number[], force = false, track = false): Promise<ActionResult[] | null> => {
+      if (!ids.length) return null;
       const trLocal = (k: string, p?: Record<string, string | number>) => t(k as never, p);
+      let runId: string | null = null;
+      const finishTrack = (res: ActionResult[] | null) => {
+        if (runId) setTracked((prev) => (prev && prev.id === runId ? withResults(prev, res) : prev));
+      };
+      if (track && TRACKED_KINDS.has(action)) {
+        const run = startTrackedRun(action, ids, rtRef.current, Date.now());
+        runId = run.id;
+        setTracked(run);
+      }
       setBusy(action);
       try {
         const res = await api.runAction(action, ids, { force });
+        finishTrack(res);
         const ok = res.filter((r) => r.ok);
         const bad = res.filter((r) => !r.ok);
         const label = actionLabel(action, trLocal);
@@ -266,8 +281,11 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
           const occHint = bad.some((r) => r.code === ERR_OCCUPIED) ? `\n${trLocal('pcui.pcs.occupiedRepeatHint')}` : '';
           toast(ok.length ? 'warn' : 'error', `${trLocal('pcui.pcs.actionSummary', { action: label, ok: ok.length, err: bad.length })}\n${errLines}${occHint}`);
         }
+        return res;
       } catch (e) {
+        finishTrack(null);
         toast('error', errorText(e));
+        return null;
       } finally {
         setBusy(null);
       }
@@ -276,17 +294,17 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
   );
 
   const request = useCallback(
-    (action: PcAction, ids: number[]) => {
+    (action: PcAction, ids: number[], track = false) => {
       if (!ids.length) return;
       if (KICKS_PLAYER.includes(action)) {
         const busyIds = ids.filter((id) => occupancyOf(rtRef.current[id]) === 'occupied');
         if (busyIds.length) {
-          setOccupiedPrompt({ action, ids, busyIds });
+          setOccupiedPrompt({ action, ids, busyIds, track });
           return;
         }
       }
-      if (actionConfirm(action)) setConfirm({ action, ids });
-      else void execute(action, ids);
+      if (actionConfirm(action)) setConfirm({ action, ids, track });
+      else void execute(action, ids, false, track);
     },
     [execute],
   );
@@ -348,24 +366,33 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
     [toast],
   );
 
-  const runWithOptionalPin = (action: PcAction, ids: number[], force: boolean) => {
-    if (
-      requiresOwnerForAction({
-        pinEnabled: roleState.pinEnabled,
-        role: roleState.role,
-        action,
-        occupiedCount: occupiedAmong(ids).length,
-        force,
-      })
-    ) {
-      requireOwner(actionLabel(action, tr), () => void execute(action, ids, force));
+  const needsOwnerPin = (action: PcAction, ids: number[], force: boolean) =>
+    requiresOwnerForAction({
+      pinEnabled: roleState.pinEnabled,
+      role: roleState.role,
+      action,
+      occupiedCount: occupiedAmong(ids).length,
+      force,
+    });
+
+  const runWithOptionalPin = (action: PcAction, ids: number[], force: boolean, track = false) => {
+    const go = () => void execute(action, ids, force, track);
+    if (needsOwnerPin(action, ids, force)) {
+      requireOwner(actionLabel(action, tr), go);
       return;
     }
-    void execute(action, ids, force);
+    go();
+  };
+
+  /** «Repeat for the failed ones» from the wave: the same path as the selection bar (confirm / occupied prompt as usual). */
+  const retryWave = (source: WaveSource, ids: number[]) => {
+    if (source === 'queue') return setQueueFor(ids);
+    if (source === 'agent') return openUpdate(ids);
+    if (tracked) request(tracked.action, ids, true);
   };
 
   const bulk = (action: PcAction, icon: ReactNode) => (
-    <button className={`btn small ${ACTIONS[action].danger ? 'danger' : ''}`} disabled={!selIds.length || busy != null} onClick={() => request(action, selIds)}>
+    <button className={`btn small ${ACTIONS[action].danger ? 'danger' : ''}`} disabled={!selIds.length || busy != null} onClick={() => request(action, selIds, true)}>
       {busy === action ? <LoaderCircle size={14} className="spin" /> : icon}
       {actionLabel(action, tr)}
     </button>
@@ -510,24 +537,19 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
         </div>
       </div>
 
-      {queueStatus && !dismissed.includes(`q:${queueStatus.startedAt}`) && (
-        <RunBar
-          title={`${tr('pcui.pcs.queueBarTitle', { reason: queueStatus.reason, concurrency: queueStatus.concurrency })}${queueStatus.active ? '' : tr('pcui.pcs.barDoneSuffix')}`}
-          active={queueStatus.active}
-          counts={queueStatus.counts}
-          onCancel={() => void api.cancelQueue()}
-          onDismiss={() => setDismissed((d) => [...d, `q:${queueStatus.startedAt}`])}
-        />
-      )}
-      {updateStatus && !dismissed.includes(`u:${updateStatus.startedAt}`) && (
-        <RunBar
-          title={`${tr('pcui.pcs.agentUpdateBarTitle', { version: updateStatus.version })}${updateStatus.active ? '' : tr('pcui.pcs.barDoneSuffix')}`}
-          active={updateStatus.active}
-          counts={updateStatus.counts}
-          onCancel={() => void api.cancelAgentUpdate()}
-          onDismiss={() => setDismissed((d) => [...d, `u:${updateStatus.startedAt}`])}
-        />
-      )}
+      <PcsWaves
+        pcs={gamingPcs}
+        runtimes={runtimes}
+        queueStatus={queueStatus}
+        updateStatus={updateStatus}
+        tracked={tracked}
+        dismissed={dismissed}
+        onDismiss={(key) => setDismissed((d) => [...d, key])}
+        onDismissTracked={() => setTracked(null)}
+        onCancelQueue={() => void api.cancelQueue()}
+        onCancelUpdate={() => void api.cancelAgentUpdate()}
+        onRetry={retryWave}
+      />
 
       {view === 'map' ? (
         <ClubMap
@@ -780,7 +802,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
                     autoFocus
                     onClick={() => {
                       close();
-                      void execute(p.action, free);
+                      void execute(p.action, free, false, p.track);
                     }}
                   >
                     {tr('pcui.pcs.freeOnlyBtn', { count: free.length })}
@@ -790,7 +812,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
                   className="btn danger solid"
                   onClick={() => {
                     close();
-                    runWithOptionalPin(p.action, p.ids, true);
+                    runWithOptionalPin(p.action, p.ids, true, p.track);
                   }}
                 >
                   {p.ids.length > 1 ? tr('pcui.pcs.forceAllBtn', { count: p.ids.length }) : tr('pcui.pcs.forceBtn')}
@@ -854,7 +876,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
           }
           confirmLabel={actionLabel(confirm.action, tr)}
           danger={ACTIONS[confirm.action].danger}
-          onConfirm={() => runWithOptionalPin(confirm.action, confirm.ids, false)}
+          onConfirm={() => runWithOptionalPin(confirm.action, confirm.ids, false, confirm.track)}
           onClose={() => setConfirm(null)}
         />
       )}

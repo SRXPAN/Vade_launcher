@@ -16,6 +16,7 @@ import type {
   SiteContentErrorCode,
   SiteContentPublishResult,
   SiteContentPullResult,
+  SiteContentRemoteResult,
   SiteContentRollbackResult,
   SiteContentStatus,
   SiteContentSyncState,
@@ -93,6 +94,14 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
   /** Compares local content against merged remote `content.default.json` + `/api/site-content` without overwriting disk. */
   checkRemote(): Promise<SiteContentStatus> {
     return this.runSerialized(() => this.checkRemoteOnce());
+  }
+
+  /**
+   * Read-only: what the website serves now (`content.default.json` + `/api/site-content`, merged and sanitized),
+   * for the "now on the site → after publishing" preview. Never writes the local store and keeps the sync state.
+   */
+  fetchRemote(): Promise<SiteContentRemoteResult> {
+    return this.runSerialized(() => this.fetchRemoteOnce());
   }
 
   /** Marks a previously synced remote status as outdated after local content edits. */
@@ -290,6 +299,35 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
       this.lastError = e instanceof Error ? e.message : String(e);
     }
     return this.status();
+  }
+
+  private async fetchRemoteOnce(): Promise<SiteContentRemoteResult> {
+    const started = Date.now();
+    const site = this.d.getSiteSettings();
+    const defaultUrl = deriveSiteDefaultContentUrl(site.url);
+    const apiUrl = deriveSiteContentUrl(site.url);
+    if (!defaultUrl || !apiUrl) return { ok: false, code: 'no_site_url', ms: Date.now() - started };
+
+    const timeoutMs = this.d.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const [defRes, apiRes] = await Promise.all([
+      this.fetchJsonObject(defaultUrl, timeoutMs),
+      this.fetchJsonObject(apiUrl, timeoutMs),
+    ]);
+    if (!defRes.ok || !apiRes.ok) {
+      const failed = !apiRes.ok ? apiRes : !defRes.ok ? defRes : null;
+      return { ok: false, code: failed?.code ?? 'bad_response', error: failed?.error, ms: Date.now() - started };
+    }
+    try {
+      const content = sanitizeSiteContent(mergeSiteContent(defRes.data, apiRes.data));
+      if (!content) return { ok: false, code: 'invalid_content', ms: Date.now() - started };
+      const updatedAt =
+        typeof apiRes.data.updatedAt === 'number' && Number.isFinite(apiRes.data.updatedAt) && apiRes.data.updatedAt >= 0
+          ? Math.floor(apiRes.data.updatedAt)
+          : null;
+      return { ok: true, content, updatedAt, ms: Date.now() - started };
+    } catch (e) {
+      return { ok: false, code: 'bad_response', error: e instanceof Error ? e.message : String(e), ms: Date.now() - started };
+    }
   }
 
   private async publishOnce(note?: string): Promise<SiteContentPublishResult> {

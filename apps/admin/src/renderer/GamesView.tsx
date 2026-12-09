@@ -1,4 +1,4 @@
-import { Check, Download, Grid3x3, HardDrive, List, LoaderCircle, Plus, RefreshCw, Search, Star, Trash2, TriangleAlert, X } from 'lucide-react';
+import { Check, Download, Grid3x3, HardDrive, LayoutGrid, List, LoaderCircle, Map as MapIcon, Plus, RefreshCw, Search, Star, Trash2, TriangleAlert, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AppSettings, InstalledSteamGame, PcRecord, PcRuntime } from '@vade/protocol';
 import type { PcGamesResult } from '../shared/api';
@@ -6,6 +6,8 @@ import { api, errorText } from './api';
 import { fmtBytes, zonesOf } from './format';
 import { useI18n } from './i18n';
 import { ConfirmDialog, Modal, Segmented, useToast } from './ui';
+import { GamesHallViz, GamesHeatViz } from './viz/GamesViz';
+import type { InstallTarget } from './viz/gamesPlan';
 
 interface Props {
   pcs: PcRecord[];
@@ -15,7 +17,8 @@ interface Props {
 }
 
 type MatrixFilter = 'all' | 'club' | 'alien' | 'missing';
-type ViewMode = 'list' | 'matrix';
+/** hall / heat: visual v2 (coverage on the hall plan, heatmap game x PC); list / matrix: the tables */
+type ViewMode = 'hall' | 'heat' | 'list' | 'matrix';
 
 interface GameRow {
   appId: number;
@@ -48,7 +51,8 @@ function freeBytesForDrive(rt: PcRuntime | undefined, drive: string): number | n
 export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
   const { t } = useI18n();
   const toast = useToast();
-  const [viewMode, setViewMode] = useState<ViewMode>('list');
+  const [viewMode, setViewMode] = useState<ViewMode>('hall');
+  const [vizAppId, setVizAppId] = useState<number | null>(null);
   const [zone, setZone] = useState('all');
   const [filter, setFilter] = useState<MatrixFilter>('all');
   const [query, setQuery] = useState('');
@@ -300,9 +304,11 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
     await refresh();
   };
 
-  const openInstallModal = (row: GameRow, singlePcId?: number) => {
-    const targets =
-      singlePcId != null
+  /** `preset`: PCs and target library already chosen in the visual install preview */
+  const openInstallModal = (row: GameRow, singlePcId?: number, preset?: { pcIds: number[]; target: InstallTarget }) => {
+    const targets = preset
+      ? new Set(preset.pcIds)
+      : singlePcId != null
         ? new Set([singlePcId])
         : new Set(onlinePcs.filter((p) => !row.installedOn.has(p.id)).map((p) => p.id));
 
@@ -344,6 +350,7 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
         defaultTarget = pool[0].path;
       }
     }
+    if (preset) defaultTarget = preset.target.kind === 'auto' ? AUTO_MAX_FREE : preset.target.path;
 
     setInstallModal({ appId: row.appId, name: row.name, avgBytes: row.avgBytes, selectedPcs: targets, targetLibrary: defaultTarget });
   };
@@ -499,6 +506,22 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
             onChange={setViewMode}
             options={[
               {
+                value: 'hall',
+                label: (
+                  <span className="seg-icon">
+                    <MapIcon size={14} /> {t('gamesViz.viewHall')}
+                  </span>
+                ),
+              },
+              {
+                value: 'heat',
+                label: (
+                  <span className="seg-icon">
+                    <LayoutGrid size={14} /> {t('gamesViz.viewHeat')}
+                  </span>
+                ),
+              },
+              {
                 value: 'list',
                 label: (
                   <span className="seg-icon">
@@ -568,6 +591,35 @@ export function GamesView({ pcs, runtimes, settings, onSettingsSaved }: Props) {
           <div className="empty" style={{ padding: '32px 12px' }}>
             {t('games.empty')}
           </div>
+        ) : viewMode === 'hall' ? (
+          <GamesHallViz
+            rows={filteredRows}
+            pcs={visiblePcs}
+            runtimes={runtimes}
+            byPc={byPc}
+            alerts={settings.alerts}
+            selectedAppId={vizAppId}
+            onSelectGame={setVizAppId}
+            busy={!!busyKey}
+            onInstall={(row, pcIds, target) => openInstallModal(row, undefined, { pcIds, target })}
+            onInstallOne={(row, pcId) => openInstallModal(row, pcId)}
+            onUninstallOne={(pcId, game) => setConfirmUninstall({ pcId, game })}
+            onUninstallEverywhere={(row) => setBulkAlienRow(row)}
+          />
+        ) : viewMode === 'heat' ? (
+          <GamesHeatViz
+            rows={filteredRows}
+            pcs={visiblePcs}
+            runtimes={runtimes}
+            byPc={byPc}
+            clubAppIds={settings.clubAppIds}
+            alerts={settings.alerts}
+            selectedAppId={vizAppId}
+            onOpenGame={(appId) => {
+              setVizAppId(appId);
+              setViewMode('hall');
+            }}
+          />
         ) : viewMode === 'list' ? (
           listSections.map((sec) => (
             <div key={sec.key} className="games-group">

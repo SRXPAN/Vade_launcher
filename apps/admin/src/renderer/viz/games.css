@@ -1,0 +1,585 @@
+/* ---------- Visual v2: games screen (coverage on the hall plan, install preview, heatmap game x PC) ---------- */
+
+.gviz {
+  --gviz-violet: #a78bfa;
+  --gviz-violet-soft: color-mix(in srgb, #a78bfa 16%, transparent);
+}
+.gviz-t-ok {
+  color: var(--ok);
+}
+.gviz-t-warn {
+  color: var(--warn);
+}
+.gviz-t-err {
+  color: var(--err);
+}
+.gviz-small {
+  font-size: 12px;
+}
+.gviz .viz-tag.gviz-violet {
+  background: var(--gviz-violet-soft);
+  color: var(--gviz-violet);
+}
+.gviz-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  font-size: 12px;
+}
+
+/* A: three columns: games | hall | facts */
+.gviz-hall-layout {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr) 330px;
+  gap: 14px;
+  align-items: start;
+}
+.gviz-games {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: calc(100vh - 210px);
+  overflow-y: auto;
+  padding: 12px;
+}
+.gviz-games-head {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+  margin: 6px 2px 0;
+}
+.gviz-game {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.gviz-game:hover {
+  border-color: var(--border-2);
+}
+.gviz-game.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.gviz-game-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.gviz-game-name {
+  font-weight: 700;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gviz-game-count {
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.gviz-bar {
+  display: block;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--panel-3);
+  overflow: hidden;
+}
+.gviz-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+}
+.gviz-bar > i.ok {
+  background: var(--ok);
+}
+.gviz-bar > i.warn {
+  background: var(--warn);
+}
+.gviz-bar > i.err {
+  background: var(--err);
+}
+.gviz-bar > i.violet {
+  background: var(--gviz-violet);
+}
+
+.gviz-hall-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: stretch;
+}
+.gviz-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.gviz-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.gviz-title-row .viz-card-title {
+  overflow-wrap: anywhere;
+}
+.gviz-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.gviz-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.gviz-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+.gviz-stat strong {
+  font-size: 20px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+.gviz-stat span {
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.gviz-stat.ok {
+  background: var(--ok-soft);
+}
+.gviz-stat.ok strong {
+  color: var(--ok);
+}
+.gviz-stat.warn {
+  background: var(--warn-soft);
+}
+.gviz-stat.warn strong {
+  color: var(--warn);
+}
+.gviz-stat.err {
+  background: var(--err-soft);
+}
+.gviz-stat.err strong {
+  color: var(--err);
+}
+.gviz-stat.violet {
+  background: var(--gviz-violet-soft);
+}
+.gviz-stat.violet strong {
+  color: var(--gviz-violet);
+}
+.gviz-stat.muted strong {
+  color: var(--text-3);
+}
+.gviz-action,
+.gviz-pc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.gviz-action > .btn {
+  justify-content: center;
+}
+.gviz-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.gviz-pc-chip {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1.5px dashed var(--err);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.gviz-pc-chip.err {
+  border-style: solid;
+  background: var(--err-soft);
+}
+.gviz-pc-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.gviz-allhave {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+}
+
+/* A: install preview */
+.gviz-pv-modal {
+  width: min(1120px, calc(100vw - 32px));
+}
+.gviz-pv {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.gviz-pv-targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.gviz-pv-targets .viz-chip {
+  max-width: 100%;
+}
+.gviz-chip-path {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.gviz-pv-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.gviz-pv-hall {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.gviz-pv-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.gviz-drive {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 0;
+}
+.gviz-drive + .gviz-drive {
+  border-top: 1px solid var(--border);
+}
+.gviz-drive-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.gviz-drive-head .mono {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.gviz-drive-letter {
+  font-weight: 800;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--panel-3);
+}
+.gviz-space-bar {
+  position: relative;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--panel-3);
+}
+.gviz-space-bar > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 4px;
+  background: var(--accent);
+}
+.gviz-space-bar.warn > i {
+  background: var(--warn);
+}
+.gviz-space-bar.err > i {
+  background: var(--err);
+}
+.gviz-space-bar > b {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--text);
+  opacity: 0.6;
+}
+.gviz-pv-lists {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.gviz-pv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 190px;
+  overflow-y: auto;
+}
+.gviz-pv-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  font-size: 12.5px;
+  border-bottom: 1px solid var(--border);
+}
+.gviz-pv-row:last-child {
+  border-bottom: 0;
+}
+.gviz-pv-free {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+/* B: heatmap */
+.gviz-heat-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 0;
+  min-height: 0;
+}
+.gviz-heat-top {
+  display: flex;
+  align-items: center;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+}
+.gviz-heat-sum {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.gviz-heat-sum .viz-tag {
+  font-size: 12px;
+  padding: 3px 10px;
+}
+.gviz-heat-wrap {
+  flex: 1 1 0;
+  min-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.gviz-heat {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+}
+.gviz-heat th,
+.gviz-heat td {
+  padding: 0;
+  white-space: nowrap;
+}
+.gviz-heat thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-weight: 700;
+  border-bottom: 1px solid var(--border);
+}
+.gviz-heat-zones th {
+  height: 26px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  text-align: left;
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 0;
+}
+.gviz-heat thead tr.gviz-heat-pcs th {
+  top: 26px;
+  height: 24px;
+  min-width: 24px;
+  text-align: center;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.gviz-heat-pcs th.off {
+  color: var(--text-3);
+  font-weight: 500;
+}
+.gviz-heat .zs {
+  border-left: 2px solid var(--border-2);
+}
+.gviz-heat thead th.gviz-heat-corner {
+  left: 0;
+  z-index: 4;
+  text-align: left;
+  padding: 0 10px;
+  max-width: none;
+  border-right: 1px solid var(--border);
+}
+.gviz-heat .gviz-heat-name {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--panel);
+  text-align: left;
+  font-weight: 600;
+  padding: 0 10px;
+  min-width: 190px;
+  max-width: 240px;
+  border-right: 1px solid var(--border);
+}
+.gviz-heat-name-text {
+  display: inline-block;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.gviz-heat tbody tr {
+  cursor: pointer;
+}
+.gviz-heat tbody tr:hover > *,
+.gviz-heat tbody tr:focus-visible > * {
+  background-color: var(--panel-2);
+}
+.gviz-heat tbody tr:focus-visible {
+  outline: none;
+}
+.gviz-heat tbody tr.sel > .gviz-heat-name {
+  box-shadow: inset 3px 0 0 var(--accent);
+  color: var(--accent);
+}
+.gviz-heat tbody tr.alien > .gviz-heat-name {
+  color: var(--text-2);
+}
+.gviz-heat thead th.gviz-heat-have,
+.gviz-heat td.gviz-heat-have {
+  text-align: right;
+  padding: 0 10px;
+  min-width: 52px;
+  font-size: 12px;
+}
+.gviz-hc {
+  height: 24px;
+  text-align: center;
+}
+.gviz-hc > i {
+  display: block;
+  width: 18px;
+  height: 18px;
+  margin: 3px auto;
+  border-radius: 4px;
+  box-sizing: border-box;
+}
+.gviz-hc.installed > i {
+  background: color-mix(in srgb, var(--ok) 80%, transparent);
+}
+.gviz-hc.otherDrive > i {
+  background: var(--warn);
+}
+.gviz-hc.missing > i {
+  background: var(--err-soft);
+  border: 1.5px dashed var(--err);
+}
+.gviz-hc.alien > i {
+  background: var(--gviz-violet);
+}
+.gviz-hc.absent > i {
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.gviz-hc.unknown > i {
+  background: var(--panel-3);
+  opacity: 0.55;
+}
+.gviz-heat tfoot th,
+.gviz-heat tfoot td {
+  position: sticky;
+  bottom: 0;
+  background: var(--panel-2);
+  border-top: 1px solid var(--border);
+}
+.gviz-heat tfoot th.gviz-heat-name {
+  z-index: 3;
+  font-size: 11.5px;
+  color: var(--text-2);
+  background: var(--panel-2);
+}
+.gviz-hf {
+  height: 40px;
+  vertical-align: bottom;
+}
+.gviz-hf-bar {
+  display: flex;
+  align-items: flex-end;
+  width: 14px;
+  height: 32px;
+  margin: 4px auto;
+  border-radius: 3px;
+  background: var(--panel-3);
+  overflow: hidden;
+}
+.gviz-hf-bar > i {
+  display: block;
+  width: 100%;
+  background: var(--text-3);
+}
+.gviz-hf-bar.warn > i {
+  background: var(--warn);
+}
+.gviz-hf-bar.err > i {
+  background: var(--err);
+}
+
+@media (max-width: 1280px) {
+  .gviz-hall-layout {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+  .gviz-side {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  }
+}
+@media (max-width: 900px) {
+  .gviz-hall-layout,
+  .gviz-pv-grid,
+  .gviz-pv-lists {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gviz-games {
+    max-height: 260px;
+  }
+}

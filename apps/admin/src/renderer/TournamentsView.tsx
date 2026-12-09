@@ -8,6 +8,7 @@ import {
   generateTableMatches,
   type AppSettings,
   type PcRecord,
+  type PcRuntime,
   type Tournament,
   type TournamentFormat,
   type TournamentMatchStatus,
@@ -17,11 +18,16 @@ import type { TvScreenStatus } from '../shared/api';
 import { api, errorText } from './api';
 import { useI18n } from './i18n';
 import { Segmented, useToast } from './ui';
+import { TournamentsViz } from './viz/TournamentsViz';
 
 export interface TournamentsViewProps {
   pcs: PcRecord[];
   settings: AppSettings;
+  /** Live agent state (occupancy) for the hall preview */
+  runtimes?: Record<number, PcRuntime>;
 }
+
+const NO_RUNTIMES: Record<number, PcRuntime> = {};
 
 const STATUS_KEY: Record<TournamentStatus, string> = {
   draft: 'trn.status.draft',
@@ -42,7 +48,7 @@ function toLocalInput(iso: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function TournamentsView({ pcs }: TournamentsViewProps) {
+export function TournamentsView({ pcs, runtimes = NO_RUNTIMES }: TournamentsViewProps) {
   const { t } = useI18n();
   const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const toast = useToast();
@@ -387,6 +393,18 @@ export function TournamentsView({ pcs }: TournamentsViewProps) {
                   </button>
                 </div>
               </section>
+
+              <TournamentsViz
+                key={draft.id}
+                tournament={draft}
+                tournaments={list}
+                pcs={pcs}
+                runtimes={runtimes}
+                screens={screens}
+                busy={busy}
+                onReserve={() => void handleStart()}
+                onFinish={() => void handleFinish()}
+              />
 
               {draft.format === 'table' && standings.length > 0 && (
                 <section className="section">

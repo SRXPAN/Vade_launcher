@@ -331,10 +331,17 @@ function AppShell(props: {
               onOpenTvTab={() => setTab('tv')}
             />
           )}
-          {tab === 'media' && <MediaView settings={settings} onOpenSiteTab={() => setTab('site')} />}
+          {tab === 'media' && (
+            <MediaView
+              settings={settings}
+              onOpenSiteTab={() => setTab('site')}
+              onOpenTvTab={() => setTab('tv')}
+              onOpenSiteContentTab={() => setTab('site-content')}
+            />
+          )}
           {tab === 'tv' && <TvView settings={settings} onSettingsSaved={setSettings} pcs={pcs} setPcs={setPcs} runtimes={runtimes} onOpenSiteTab={() => setTab('site')} />}
-          {tab === 'tournaments' && <TournamentsView pcs={gamingPcs} settings={settings} />}
-          {tab === 'rules' && <RulesView pcs={pcs} settings={settings} />}
+          {tab === 'tournaments' && <TournamentsView pcs={gamingPcs} settings={settings} runtimes={runtimes} />}
+          {tab === 'rules' && <RulesView pcs={pcs} settings={settings} runtimes={runtimes} />}
           {tab === 'settings' && (
             <SettingsView
               settings={settings}
@@ -344,6 +351,8 @@ function AppShell(props: {
                 if (res.pcs) setPcs(res.pcs);
               }}
               info={info}
+              pcs={pcs}
+              runtimes={runtimes}
             />
           )}
         </main>
