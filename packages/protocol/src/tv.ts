@@ -65,8 +65,29 @@ export const TV_SEASONAL_THEMES: readonly TvSeasonalTheme[] = [
   'stars',
   'cyber',
 ] as const;
-/** Themes that draw something (everything except `none` and `auto`). */
-export const TV_ANIMATED_THEMES: readonly TvSeasonalTheme[] = TV_SEASONAL_THEMES.filter((t) => t !== 'none' && t !== 'auto');
+/**
+ * Themes that draw something (everything except `none` and `auto`). A plain list, not a .filter() of the one above:
+ * a module-level call would be bundled into every generated site schema (the tests keep the two lists in step).
+ */
+export const TV_ANIMATED_THEMES: readonly TvSeasonalTheme[] = [
+  'snow',
+  'christmas',
+  'newyear',
+  'valentine',
+  'womensday',
+  'easter',
+  'spring',
+  'summer',
+  'autumn',
+  'halloween',
+  'ukraine',
+  'poland',
+  'confetti',
+  'balloons',
+  'lanterns',
+  'stars',
+  'cyber',
+] as const;
 export const TV_DEFAULT_ANNOUNCEMENT_TEMPLATES = [
   'Зал закривається о 00:00',
   'Турнір починається через 10 хв',

@@ -1151,7 +1151,7 @@ describe('TV screen HUD (clock / counters) and animations', () => {
   it('knows every animation; none / auto are not drawn themselves', () => {
     expect(TV_ANIMATED_THEMES).not.toContain('none');
     expect(TV_ANIMATED_THEMES).not.toContain('auto');
-    expect(TV_ANIMATED_THEMES.length).toBe(TV_SEASONAL_THEMES.length - 2);
+    expect([...TV_ANIMATED_THEMES]).toEqual(TV_SEASONAL_THEMES.filter((t) => t !== 'none' && t !== 'auto'));
     for (const th of ['christmas', 'newyear', 'valentine', 'womensday', 'easter', 'spring', 'summer', 'autumn', 'ukraine', 'poland', 'confetti', 'balloons', 'lanterns', 'stars', 'cyber']) {
       expect(TV_ANIMATED_THEMES).toContain(th);
     }
