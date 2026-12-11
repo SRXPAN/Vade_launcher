@@ -946,7 +946,7 @@ describe('Pure-TS ISO/IEC 18004 QR encoder', () => {
     expect(clean.slides[1].imageDataUrl).toBe('/tv-assets/0123456789abcdef.mp4');
     expect(clean.slides[1].focusX).toBe(42);
     expect(clean.slides[1].focusY).toBe(76);
-    expect(clean.slides[1].zoom).toBe(1);
+    expect(clean.slides[1].zoom).toBe(TV_LIMITS.minZoom); // 0.4 -> 0.5: a picture may be smaller than its frame
     expect(clean.screens[0].seasonalTheme).toBe('snow');
     expect(clean.screens[0].schedule).toEqual([{ days: [1, 5], from: '08:00', to: '18:00', sceneId: 'map_promo' }]);
 

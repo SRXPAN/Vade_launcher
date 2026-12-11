@@ -24,6 +24,7 @@ import type {
   TvScreenScheduleRule,
   TvSeasonalTheme,
   TvSlide,
+  TvSlideFit,
   TvSlideMode,
   TvTickerConfig,
   TvTickerText,
@@ -104,7 +105,8 @@ export const TV_LIMITS = {
   defaultDurationSec: 8,
   minFocus: 0,
   maxFocus: 100,
-  minZoom: 1,
+  /** Below 1 the picture gets smaller than its frame (the frame is filled with its blurred copy). */
+  minZoom: 0.5,
   maxZoom: 2,
   minTickerSpeed: 20,
   maxTickerSpeed: 200,
@@ -584,6 +586,8 @@ function sanitizeSlides(
     const focusX = sanitizeFocus(s.focusX);
     const focusY = sanitizeFocus(s.focusY);
     const zoom = sanitizeZoom(s.zoom);
+    const fit: TvSlideFit | undefined = s.fit === 'contain' ? 'contain' : undefined;
+    const screens = sanitizeSlideScreens(s.screens);
     slides.push({
       id: cleanUniqueId(s.id, slideIds, 'slide'),
       enabled: s.enabled !== false,
@@ -601,9 +605,55 @@ function sanitizeSlides(
       ...(focusX !== undefined ? { focusX } : {}),
       ...(focusY !== undefined ? { focusY } : {}),
       ...(zoom !== undefined ? { zoom } : {}),
+      ...(fit ? { fit } : {}),
+      ...(screens ? { screens } : {}),
     });
   }
   return slides;
+}
+
+/** Screen ids a banner is limited to (valid, unique, at most maxScreens); undefined = every TV. */
+function sanitizeSlideScreens(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: string[] = [];
+  for (const item of raw) {
+    if (out.length >= TV_LIMITS.maxScreens) break;
+    if (typeof item !== 'string') continue;
+    const id = item.trim();
+    if (!TV_SCREEN_ID_RE.test(id) || out.includes(id)) continue;
+    out.push(id);
+  }
+  return out.length ? out : undefined;
+}
+
+/** True when the banner is shown on `screenId` (no screen list = every TV). */
+export function isSlideForScreen(slide: { screens?: unknown }, screenId: string): boolean {
+  if (!Array.isArray(slide?.screens) || slide.screens.length === 0) return true;
+  return slide.screens.includes(sanitizeTvScreenId(screenId));
+}
+
+export interface SlideMediaStyle {
+  objectFit: TvSlideFit;
+  objectPosition: string;
+  transformOrigin: string;
+  transform: string;
+  /** The frame shows empty space around the picture: fill it with a blurred copy */
+  backdrop: boolean;
+}
+
+/** How a banner picture sits in its frame (kiosk and launcher previews alike): focus, zoom 0.5–2, cover / contain. */
+export function slideMediaStyle(s: { focusX?: unknown; focusY?: unknown; zoom?: unknown; fit?: unknown }): SlideMediaStyle {
+  const fx = sanitizeFocus(s?.focusX) ?? 50;
+  const fy = sanitizeFocus(s?.focusY) ?? 50;
+  const zoom = sanitizeZoom(s?.zoom) ?? 1;
+  const objectFit: TvSlideFit = s?.fit === 'contain' ? 'contain' : 'cover';
+  return {
+    objectFit,
+    objectPosition: `${fx}% ${fy}%`,
+    transformOrigin: `${fx}% ${fy}%`,
+    transform: zoom !== 1 ? `scale(${zoom})` : '',
+    backdrop: objectFit === 'contain' || zoom < 1,
+  };
 }
 
 function sanitizeQrCards(
@@ -1288,12 +1338,15 @@ export function selectSceneSlides(
   scene: Pick<PublicTvScene, 'type' | 'options'>,
   now: Date | number | string = new Date(),
   tz = WARSAW_TIMEZONE,
+  /** Only banners meant for this TV (slide.screens); omitted = every banner */
+  screenId?: string,
 ): TvSlide[] {
   const nowMs = toNowMs(now);
   const nightTag = scene.type === 'night' ? scene.options?.slideTag?.trim().toLowerCase() || 'night' : '';
   const list: ReadonlyArray<TvSlide> = Array.isArray(slides) ? slides : [];
   return list.filter((s): s is TvSlide => {
     if (!s || s.enabled === false || !s.imageDataUrl) return false;
+    if (screenId !== undefined && !isSlideForScreen(s, screenId)) return false;
     if (!isSlideActiveAt(s, nowMs, tz)) return false;
     if (!nightTag) return true;
     const tags = Array.isArray(s.tags) ? s.tags.map((t) => String(t).trim().toLowerCase()) : [];
@@ -1348,7 +1401,7 @@ export function resolveScreenState(
     screenId: cleanId,
     scene: activeScene,
     matchedRule,
-    slides: selectSceneSlides(config?.slides, activeScene, nowMs, tz),
+    slides: selectSceneSlides(config?.slides, activeScene, nowMs, tz, cleanId),
     seasonalTheme: theme,
   };
 }

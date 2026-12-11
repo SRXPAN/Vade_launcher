@@ -957,7 +957,13 @@ export interface TvSlide {
   focusX?: number;
   focusY?: number;
   zoom?: number;
+  /** cover (default): fill the frame, cropping; contain: the whole picture, the rest filled with its blurred copy */
+  fit?: TvSlideFit;
+  /** Show only on these TVs (screen ids); missing / empty = every TV */
+  screens?: string[];
 }
+
+export type TvSlideFit = 'cover' | 'contain';
 
 export interface TvQrCard {
   id: string;

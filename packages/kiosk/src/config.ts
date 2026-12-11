@@ -199,6 +199,10 @@ export interface TvSlidePayload {
   focusX?: number;
   focusY?: number;
   zoom?: number;
+  /** cover (default) / contain: the whole picture over its blurred copy */
+  fit?: 'cover' | 'contain';
+  /** Only on these TVs (screen ids); missing = every TV */
+  screens?: string[];
 }
 
 export interface TvQrCardPayload {

@@ -123,7 +123,7 @@ export function slideSignature(slides: TvSlidePayload[], extra = ''): string {
     extra,
     slides: slides.map(
       (s) =>
-        `${s.id}:${s.enabled}:${s.mode}:${s.title}:${s.subtitle}:${s.durationSec}:${s.focusX ?? 50}:${s.focusY ?? 50}:${s.zoom ?? 1}:${(s.tags || []).join(',')}:${refSig(s.imageDataUrl)}:${s.startAt ?? ''}:${s.endAt ?? ''}:${(s.days || []).join(',')}:${s.timeFrom ?? ''}:${s.timeTo ?? ''}`,
+        `${s.id}:${s.enabled}:${s.mode}:${s.title}:${s.subtitle}:${s.durationSec}:${s.focusX ?? 50}:${s.focusY ?? 50}:${s.zoom ?? 1}:${s.fit ?? 'cover'}:${(s.screens || []).join(',')}:${(s.tags || []).join(',')}:${refSig(s.imageDataUrl)}:${s.startAt ?? ''}:${s.endAt ?? ''}:${(s.days || []).join(',')}:${s.timeFrom ?? ''}:${s.timeTo ?? ''}`,
     ),
   });
 }

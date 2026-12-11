@@ -3,6 +3,7 @@ import {
   DEFAULT_TV_SCENE_ID,
   resolveStreamEmbedUrl,
   sanitizeTvStreamUrl,
+  slideMediaStyle,
   TV_LIMITS,
   TV_SCENE_TYPES,
   type SiteContent,
@@ -397,17 +398,16 @@ function localizedPreview(val: unknown): string {
   return '';
 }
 
+/** Same framing as the TV (protocol slideMediaStyle): focus, zoom 0.5–2, cover / contain. */
 function slideCropStyle(slide: TvSlide) {
-  const fx = slide.focusX ?? 50;
-  const fy = slide.focusY ?? 50;
-  const z = slide.zoom ?? 1;
+  const st = slideMediaStyle(slide);
   return {
     width: '100%',
     height: '100%',
-    objectFit: 'cover' as const,
-    objectPosition: `${fx}% ${fy}%`,
-    transformOrigin: `${fx}% ${fy}%`,
-    transform: z > 1 ? `scale(${z})` : undefined,
+    objectFit: st.objectFit,
+    objectPosition: st.objectPosition,
+    transformOrigin: st.transformOrigin,
+    transform: st.transform || undefined,
     borderRadius: 8,
   };
 }

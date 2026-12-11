@@ -366,13 +366,8 @@ function renderDynamicSvg(layout: MapLayoutV1, byNum: Map<number, IndexedPc>, op
 
   return `
       <svg class="${esc(svgClass)}" viewBox="${viewBox}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(mapAria)}">
-        <defs>
-          <pattern id="vadeMapGrid" width="30" height="30" patternUnits="userSpaceOnUse">
-            <path d="M 30 0 L 0 0 0 30" fill="none" stroke="rgba(148,163,184,0.045)" stroke-width="1"/>
-          </pattern>
-        </defs>
         <rect class="map-floor" x="0" y="0" width="${W}" height="${H}" rx="10"/>
-        <rect x="0" y="0" width="${W}" height="${H}" rx="10" fill="url(#vadeMapGrid)"/>
+        <!-- no grid: the cells are an editing aid in the launcher, not something guests need on the TV -->
         <g class="map-zones">${zonesHtml}</g>
         <g class="map-walls">${wallsHtml}</g>
         <g class="map-labels">${labelsHtml}</g>

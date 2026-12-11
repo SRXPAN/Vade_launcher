@@ -178,6 +178,7 @@ import { renderTicker } from './ticker';
         { type: activeScene.type, options: activeScene.options as TvSceneOptions | undefined },
         nowDate,
         clubTimeZone,
+        screenId,
       );
     }
 

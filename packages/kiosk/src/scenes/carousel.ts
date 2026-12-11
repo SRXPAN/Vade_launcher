@@ -1,3 +1,4 @@
+import { slideMediaStyle } from '../../../protocol/src/tv';
 import type { ResolvedKioskConfig, TvSlidePayload } from '../config';
 import { esc } from '../i18n';
 import { safeImgSrc } from './mediaHelpers';
@@ -25,8 +26,11 @@ export function buildSlidesHtml(
       const isVideo = isVideoSrc(imgSrc);
       const withText = includeScrim && s.mode === 'with_text' && (s.title || s.subtitle);
       const videoAttrs = singleLoop ? 'autoplay loop muted playsinline preload="auto"' : 'muted playsinline preload="auto"';
+      // A smaller picture (zoom < 1) or "whole picture" (contain) leaves space around it: fill it with a blurred copy.
+      const backdrop = !isVideo && imgSrc && slideMediaStyle(s).backdrop ? `<img class="tv-slide__bg" src="${esc(imgSrc)}" alt="" aria-hidden="true">` : '';
       return `
         <div class="tv-slide${i === 0 ? ' is-active' : ''}">
+          ${backdrop}
           ${
             isVideo
               ? `<video class="tv-slide__img" src="${esc(imgSrc)}" ${videoAttrs}></video>`
@@ -45,7 +49,10 @@ export function buildSlidesHtml(
     .join('');
 }
 
-/** Applies banner crop (`focusX`, `focusY`, `zoom`) via CSSOM (never inline `style=` HTML attributes). */
+/**
+ * Applies banner framing (`focusX`, `focusY`, `zoom` 0.5–2, `fit` cover / contain) via CSSOM (never inline `style=`
+ * HTML attributes). The same rule as the launcher previews: protocol slideMediaStyle.
+ */
 export function applySlideCrop(container: HTMLElement | null, slides: TvSlidePayload[]): void {
   if (!container || typeof container.querySelectorAll !== 'function') return;
   const mediaNodes = container.querySelectorAll('.tv-slide__img');
@@ -54,12 +61,11 @@ export function applySlideCrop(container: HTMLElement | null, slides: TvSlidePay
     const mediaEl = mediaNodes[i] as HTMLElement | null;
     const s = slides[i];
     if (!mediaEl || !mediaEl.style || !s) continue;
-    const fx = typeof s.focusX === 'number' && Number.isFinite(s.focusX) ? Math.min(100, Math.max(0, s.focusX)) : 50;
-    const fy = typeof s.focusY === 'number' && Number.isFinite(s.focusY) ? Math.min(100, Math.max(0, s.focusY)) : 50;
-    const zoom = typeof s.zoom === 'number' && Number.isFinite(s.zoom) ? Math.min(2, Math.max(1, s.zoom)) : 1;
-    mediaEl.style.objectPosition = `${fx}% ${fy}%`;
-    mediaEl.style.transformOrigin = `${fx}% ${fy}%`;
-    mediaEl.style.transform = zoom > 1 ? `scale(${zoom})` : '';
+    const st = slideMediaStyle(s);
+    mediaEl.style.objectFit = st.objectFit;
+    mediaEl.style.objectPosition = st.objectPosition;
+    mediaEl.style.transformOrigin = st.transformOrigin;
+    mediaEl.style.transform = st.transform;
   }
 }
 
@@ -74,6 +80,9 @@ export function createSlideCarousel(getContainer: () => HTMLElement | null): Car
   let cleanupVideo: (() => void) | null = null;
   let activeSlides: TvSlidePayload[] = [];
   let defaultDuration = 8;
+  /** Slides whose picture failed to load: skipped, so the frame never stays empty */
+  const broken = new Set<number>();
+  let currentIdx = 0;
 
   const stop = () => {
     if (timer !== null) {
@@ -104,7 +113,10 @@ export function createSlideCarousel(getContainer: () => HTMLElement | null): Car
     stop();
     const container = getContainer();
     if (!container || !activeSlides.length) return;
-    const activeIdx = ((idx % activeSlides.length) + activeSlides.length) % activeSlides.length;
+    const n = activeSlides.length;
+    let activeIdx = ((idx % n) + n) % n;
+    for (let k = 0; k < n && broken.has(activeIdx); k++) activeIdx = (activeIdx + 1) % n;
+    currentIdx = activeIdx;
 
     container.querySelectorAll?.('.tv-slide').forEach((el, i) => el.classList?.toggle('is-active', i === activeIdx));
     container.querySelectorAll?.('.tv-slide__dot').forEach((el, i) => el.classList?.toggle('is-active', i === activeIdx));
@@ -197,6 +209,21 @@ export function createSlideCarousel(getContainer: () => HTMLElement | null): Car
     start(slides: TvSlidePayload[], defaultSec: number) {
       activeSlides = slides;
       defaultDuration = defaultSec;
+      broken.clear();
+      const container = getContainer();
+      const markBroken = (el: Element, i: number) => {
+        if (broken.has(i)) return;
+        broken.add(i);
+        el.classList?.add('is-broken');
+        // the shown slide failed: move on (when another slide can still be shown)
+        if (currentIdx === i && broken.size < activeSlides.length) showAt(i + 1);
+      };
+      container?.querySelectorAll?.('.tv-slide').forEach((el, i) => {
+        const img = (el as HTMLElement).querySelector?.('img.tv-slide__img') as HTMLImageElement | null;
+        if (!img || typeof img.addEventListener !== 'function') return;
+        if (img.complete && img.naturalWidth === 0 && img.getAttribute?.('src')) markBroken(el, i);
+        else img.addEventListener('error', () => markBroken(el, i), { once: true });
+      });
       showAt(0);
     },
     stop,

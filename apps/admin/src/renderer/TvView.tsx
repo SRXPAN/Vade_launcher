@@ -90,6 +90,7 @@ import { GuideCard } from './GuideCard';
 import { TvSceneMiniPreview, TvScenesEditor } from './TvScenesPanel';
 import { TvActionPreview, TvMapPromoMini, TvNumberBadge, type TvActionRequest, type TvLayoutFacts } from './TvActionPreview';
 import { TV_DAY_KEY, TV_DAY_ORDER, TvScheduleEditor } from './TvScheduleEditor';
+import { TvSlideMedia } from './TvSlideMedia';
 import { TvVisualsPanel } from './TvVisualsPanel';
 import { api, errorText } from './api';
 import { fmtDateTime, nextFreeId, zonesOf } from './format';
@@ -539,7 +540,7 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
   const [actionBusy, setActionBusy] = useState(false);
   const [previewTimeOpen, setPreviewTimeOpen] = useState(false);
   const [dropActive, setDropActive] = useState(false);
-  const [slideSpoiler, setSlideSpoiler] = useState<Record<string, 'crop' | 'schedule' | null>>({});
+  const [slideSpoiler, setSlideSpoiler] = useState<Record<string, 'crop' | 'schedule' | 'screens' | null>>({});
   const [qrStyleOpen, setQrStyleOpen] = useState<Record<string, boolean>>({});
 
   const [saved, setSaved] = useState<TvDisplayConfig | null>(null);
@@ -2820,38 +2821,12 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
             >
               {activePreviewSlide ? (
                 <>
-                  {isVideoMediaRef(activePreviewSlide.imageDataUrl) ? (
-                    <video
-                      src={resolvePreviewMediaUrl(activePreviewSlide.imageDataUrl, serverBaseUrl, settings.site.url)}
-                      muted
-                      playsInline
-                      loop
-                      autoPlay
-                      style={{
-                        width: '100%',
-                        height: '100%',
-                        objectFit: 'cover',
-                        objectPosition: `${activePreviewSlide.focusX ?? 50}% ${activePreviewSlide.focusY ?? 50}%`,
-                        transformOrigin: `${activePreviewSlide.focusX ?? 50}% ${activePreviewSlide.focusY ?? 50}%`,
-                        transform: (activePreviewSlide.zoom ?? 1) > 1 ? `scale(${activePreviewSlide.zoom})` : undefined,
-                        display: 'block',
-                      }}
-                    />
-                  ) : (
-                    <img
-                      src={resolvePreviewMediaUrl(activePreviewSlide.imageDataUrl, serverBaseUrl, settings.site.url)}
-                      alt={activePreviewSlide.title ?? ''}
-                      style={{
-                        width: '100%',
-                        height: '100%',
-                        objectFit: 'cover',
-                        objectPosition: `${activePreviewSlide.focusX ?? 50}% ${activePreviewSlide.focusY ?? 50}%`,
-                        transformOrigin: `${activePreviewSlide.focusX ?? 50}% ${activePreviewSlide.focusY ?? 50}%`,
-                        transform: (activePreviewSlide.zoom ?? 1) > 1 ? `scale(${activePreviewSlide.zoom})` : undefined,
-                        display: 'block',
-                      }}
-                    />
-                  )}
+                  <TvSlideMedia
+                    slide={activePreviewSlide}
+                    src={resolvePreviewMediaUrl(activePreviewSlide.imageDataUrl, serverBaseUrl, settings.site.url)}
+                    isVideo={isVideoMediaRef(activePreviewSlide.imageDataUrl)}
+                    alt={activePreviewSlide.title ?? ''}
+                  />
                   {activePreviewSlide.mode === 'with_text' && (activePreviewSlide.title || activePreviewSlide.subtitle) && (
                     <div
                       style={{
@@ -3197,7 +3172,8 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
               const fy = slide.focusY ?? 50;
               const zoom = slide.zoom ?? 1;
               const openSpoiler = slideSpoiler[slide.id] ?? null;
-              const hasCropCustom = fx !== 50 || fy !== 50 || zoom !== 1;
+              const hasCropCustom = fx !== 50 || fy !== 50 || zoom !== 1 || slide.fit === 'contain';
+              const slideScreens = slide.screens ?? [];
               const hasScheduleCustom = Boolean(
                 slide.startAt ||
                   slide.endAt ||
@@ -3270,38 +3246,12 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                   <div className="tv-slide-media-wrap">
                     <div className="tv-slide-media-box">
                       {slide.imageDataUrl && (
-                        isVid ? (
-                          <video
-                            src={previewSrc}
-                            muted
-                            playsInline
-                            loop
-                            autoPlay
-                            style={{
-                              width: '100%',
-                              height: '100%',
-                              objectFit: 'cover',
-                              objectPosition: `${fx}% ${fy}%`,
-                              transformOrigin: `${fx}% ${fy}%`,
-                              transform: zoom > 1 ? `scale(${zoom})` : undefined,
-                              display: 'block',
-                            }}
-                          />
-                        ) : (
-                          <img
-                            src={previewSrc}
-                            alt={slide.title || tr('tv.slideNum', { num: idx + 1 })}
-                            style={{
-                              width: '100%',
-                              height: '100%',
-                              objectFit: 'cover',
-                              objectPosition: `${fx}% ${fy}%`,
-                              transformOrigin: `${fx}% ${fy}%`,
-                              transform: zoom > 1 ? `scale(${zoom})` : undefined,
-                              display: 'block',
-                            }}
-                          />
-                        )
+                        <TvSlideMedia
+                          slide={slide}
+                          src={previewSrc}
+                          isVideo={isVid}
+                          alt={slide.title || tr('tv.slideNum', { num: idx + 1 })}
+                        />
                       )}
                       {slide.mode === 'with_text' && (slide.title || slide.subtitle) && (
                         <div
@@ -3475,10 +3425,97 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                       {hasScheduleCustom && <span className="tv-spoiler-dot" />}
                       <ChevronDown size={13} className="tv-spoiler-chev" />
                     </button>
+
+                    <button
+                      type="button"
+                      className={`tv-spoiler-btn${openSpoiler === 'screens' ? ' open' : ''}`}
+                      onClick={() =>
+                        setSlideSpoiler((prev) => ({
+                          ...prev,
+                          [slide.id]: prev[slide.id] === 'screens' ? null : 'screens',
+                        }))
+                      }
+                    >
+                      <Monitor size={13} />
+                      <span>
+                        {slideScreens.length
+                          ? tr('tv.slideScreensSome', { count: slideScreens.length })
+                          : tr('tv.slideSpoilerScreens')}
+                      </span>
+                      {slideScreens.length > 0 && <span className="tv-spoiler-dot" />}
+                      <ChevronDown size={13} className="tv-spoiler-chev" />
+                    </button>
                   </div>
+
+                  {openSpoiler === 'screens' && (
+                    <div className="tv-spoiler-panel">
+                      <span className="hint" style={{ margin: 0 }}>
+                        {tr('tv.slideScreensHint')}
+                      </span>
+                      <div className="tv-day-chips">
+                        <button
+                          type="button"
+                          className={`tv-day-chip${slideScreens.length === 0 ? ' is-on' : ''}`}
+                          onClick={() =>
+                            mutateDraft((d) => {
+                              const item = d.slides.find((x) => x.id === slide.id);
+                              if (item) delete item.screens;
+                            })
+                          }
+                        >
+                          {tr('tv.slideScreensAll')}
+                        </button>
+                        {draft.screens.map((scr) => {
+                          const on = slideScreens.includes(scr.id);
+                          return (
+                            <button
+                              key={scr.id}
+                              type="button"
+                              className={`tv-day-chip${on ? ' is-on' : ''}`}
+                              title={scr.id}
+                              onClick={() =>
+                                mutateDraft((d) => {
+                                  const item = d.slides.find((x) => x.id === slide.id);
+                                  if (!item) return;
+                                  const set = new Set(item.screens ?? []);
+                                  if (set.has(scr.id)) set.delete(scr.id);
+                                  else set.add(scr.id);
+                                  // keep the order of the TV list; none left = every TV
+                                  const next = d.screens.map((s) => s.id).filter((id) => set.has(id));
+                                  if (next.length) item.screens = next;
+                                  else delete item.screens;
+                                })
+                              }
+                            >
+                              {screenNumberOf(scr.id)} · {screenDisplayName(scr)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {draft.screens.length === 0 && <span className="hint">{tr('tv.slideScreensNone')}</span>}
+                    </div>
+                  )}
 
                   {openSpoiler === 'crop' && (
                     <div className="tv-spoiler-panel">
+                      <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer' }}>
+                        <Switch
+                          on={slide.fit === 'contain'}
+                          label={tr('tv.slideFitContain')}
+                          onChange={(v) =>
+                            mutateDraft((d) => {
+                              const item = d.slides.find((x) => x.id === slide.id);
+                              if (!item) return;
+                              if (v) item.fit = 'contain';
+                              else delete item.fit;
+                            })
+                          }
+                        />
+                        <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <strong style={{ fontSize: 12.5 }}>{tr('tv.slideFitContain')}</strong>
+                          <span className="hint" style={{ margin: 0 }}>{tr('tv.slideFitHint')}</span>
+                        </span>
+                      </label>
                       <div className="tv-crop-controls" style={{ marginTop: 0 }}>
                         <label className="tv-crop-slider">
                           <span>{tr('tv.slideCropFocusX', { val: fx })}</span>
@@ -3540,6 +3577,7 @@ export function TvView({ settings, onSettingsSaved, pcs = [], setPcs, runtimes =
                                 delete item.focusX;
                                 delete item.focusY;
                                 delete item.zoom;
+                                delete item.fit;
                               })
                             }
                           >
