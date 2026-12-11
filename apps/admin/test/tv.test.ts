@@ -1490,8 +1490,10 @@ describe('TV server log as event codes + params (review fix 05)', () => {
       await server.start();
       const port = server.status().port;
       await server.restart();
+      // A current kiosk (same build id as the served tv.js): no "reload to the new kiosk" entry in this log.
+      const build = encodeURIComponent(server.kioskBuildId() ?? '');
       await new Promise<void>((resolve, reject) => {
-        const req = http.get(`http://127.0.0.1:${server.status().port}/api/events`, async (res) => {
+        const req = http.get(`http://127.0.0.1:${server.status().port}/api/events?b=${build}`, async (res) => {
           await readSseEvent(res, (e) => e === 'status').catch(reject);
           req.destroy();
           resolve();
