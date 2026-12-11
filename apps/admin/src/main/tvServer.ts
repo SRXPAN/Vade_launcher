@@ -118,6 +118,9 @@ interface SeenScreenInfo {
   lastSeen: string;
 }
 
+/** A screen that keeps connecting with an old kiosk is told to reload at most this often. */
+export const KIOSK_RELOAD_COOLDOWN_MS = 10 * 60 * 1000;
+
 function clampDim(raw: unknown): number {
   const n = Number(raw);
   if (!Number.isFinite(n) || n < 0) return 0;
@@ -149,6 +152,9 @@ export class TvServer extends EventEmitter<{
   private pingTimer: NodeJS.Timeout | null = null;
   private statusDebounceTimer: NodeJS.Timeout | null = null;
   private lifecycleChain: Promise<void> = Promise.resolve();
+  private kioskBuildCache: { file: string; mtimeMs: number; id: string | null } | null = null;
+  /** `remote|screen` -> when it was last told to reload for a newer kiosk */
+  private readonly kioskReloadSentAt = new Map<string, number>();
 
   constructor(private readonly d: TvServerDeps) {
     super();
@@ -1127,6 +1133,19 @@ export class TvServer extends EventEmitter<{
 
     try {
       writeEvent('welcome', { clientId, screen });
+      // A screen still running an older kiosk (loaded before an app update; older kiosks send no build id at all)
+      // reloads now instead of at 06:00, so new scenes, animations and switches reach it. Once per 10 min per screen.
+      const clientBuild = String(url.searchParams.get('b') ?? '').trim().slice(0, 64);
+      const serverBuild = this.kioskBuildId();
+      if (serverBuild && clientBuild !== serverBuild) {
+        const key = `${remote}|${screen}`;
+        const last = this.kioskReloadSentAt.get(key) ?? 0;
+        if (Date.now() - last > KIOSK_RELOAD_COOLDOWN_MS) {
+          this.kioskReloadSentAt.set(key, Date.now());
+          writeEvent('reload', { screen: '*' });
+          this.appendLog('info', 'client_kiosk_reload', { remote, screen });
+        }
+      }
       writeEvent('status', this.buildStatusPayload());
       writeEvent('config', this.d.getServedConfig());
       writeEvent('layout', this.d.getMapLayout());
@@ -1151,6 +1170,24 @@ export class TvServer extends EventEmitter<{
     req.on('close', cleanup);
     res.on('close', cleanup);
     res.on('error', cleanup);
+  }
+
+  /** Build id of the served kiosk (KIOSK_BUILD inside dist/tv.js, see packages/kiosk/scripts/build.mjs); null = unknown. */
+  kioskBuildId(): string | null {
+    const distDir = this.d.kioskDistDir !== undefined ? this.d.kioskDistDir : resolveKioskDistDir();
+    if (!distDir) return null;
+    const file = path.join(distDir, 'tv.js');
+    try {
+      const st = fs.statSync(file);
+      if (this.kioskBuildCache && this.kioskBuildCache.mtimeMs === st.mtimeMs && this.kioskBuildCache.file === file) {
+        return this.kioskBuildCache.id;
+      }
+      const m = /KIOSK_BUILD\s*=\s*"([0-9a-f]{8,64})"/.exec(fs.readFileSync(file, 'utf8'));
+      this.kioskBuildCache = { file, mtimeMs: st.mtimeMs, id: m ? m[1] : null };
+      return this.kioskBuildCache.id;
+    } catch {
+      return null;
+    }
   }
 
   private broadcastSse(event: string, data: unknown): void {

@@ -328,6 +328,7 @@ export const TV_SERVER_LOG_EVENTS = [
   'retry_scheduled',
   'client_connected',
   'client_disconnected',
+  'client_kiosk_reload',
   'screen_hello',
   'screen_command',
   'screen_command_undelivered',

@@ -8,6 +8,7 @@ import {
 import type { PublicTournament, TvAnnouncementOverlay, TvSceneOptions } from '../../protocol/src/types';
 import {
   explicitScreenId,
+  KIOSK_BUILD,
   KIOSK_VERSION,
   resolveKioskConfig,
   resolvePreviewAt,
@@ -414,6 +415,7 @@ import { renderTicker } from './ticker';
       `w=${encodeURIComponent(String(width))}`,
       `h=${encodeURIComponent(String(height))}`,
       `v=${encodeURIComponent(KIOSK_VERSION)}`,
+      `b=${encodeURIComponent(KIOSK_BUILD)}`,
     ].join('&');
     return `${kioskCfg.eventsUrl}${kioskCfg.eventsUrl.includes('?') ? '&' : '?'}${params}`;
   }
@@ -620,6 +622,25 @@ import { renderTicker } from './ticker';
       void sendSiteHeartbeat();
       setInterval(() => void sendSiteHeartbeat(), kioskCfg.heartbeatIntervalMs);
     }
+  }
+
+  // Website TVs: a new tv.js on the site (a deploy) shows up as a new ETag; reload to run it instead of waiting for
+  // 06:00. LAN TVs are told by the TV server over SSE (build id), so this runs in site mode only.
+  let scriptTag: string | null = null;
+  async function checkKioskScript(): Promise<void> {
+    try {
+      const r = await fetch(new URL('tv.js', location.href).toString(), { method: 'HEAD', cache: 'no-store' });
+      const tag = (r?.ok && (r.headers?.get?.('etag') || r.headers?.get?.('last-modified'))) || '';
+      if (!tag) return;
+      if (scriptTag === null) scriptTag = tag;
+      else if (tag !== scriptTag && !previewAt && !previewSceneId) location.reload();
+    } catch {
+      // offline / no HEAD support: the daily reload still applies
+    }
+  }
+  if (kioskCfg.mode === 'site') {
+    void checkKioskScript();
+    setInterval(() => void checkKioskScript(), 10 * 60_000);
   }
 
   // Clock tick + re-check of slide date windows (scenes re-render only when what they show has changed).

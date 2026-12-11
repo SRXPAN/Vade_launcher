@@ -8,6 +8,11 @@ import type {
 export type KioskMode = 'lan' | 'site';
 
 export const KIOSK_VERSION = '0.1.0' as const;
+/**
+ * Id of this kiosk build: scripts/build.mjs replaces the placeholder with a hash of the bundle. The LAN TV server
+ * compares it with the tv.js it serves and tells an outdated screen to reload (after an app update).
+ */
+export const KIOSK_BUILD: string = '__VADE_KIOSK_BUILD__';
 export const DEFAULT_SCREEN_ID = 'default' as const;
 export const SCREEN_ID_RE = /^[a-zA-Z0-9-]{1,32}$/;
 

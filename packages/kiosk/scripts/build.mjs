@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -67,7 +68,12 @@ export async function buildKiosk() {
   const jsOut = result.outputFiles?.find((o) => path.basename(o.path) === 'tv.js');
   if (!jsOut) throw new Error('esbuild produced no tv.js');
 
-  const outputs = new Map([['tv.js', normalizeLf(jsOut.text)]]);
+  // Build id: hash of the bundle (deterministic: same sources, same id), written over the placeholder in config.ts.
+  const PLACEHOLDER = '__VADE_KIOSK_BUILD__';
+  const bundled = normalizeLf(jsOut.text);
+  if (!bundled.includes(PLACEHOLDER)) throw new Error('kiosk build id placeholder missing from tv.js');
+  const buildId = crypto.createHash('sha256').update(bundled).digest('hex').slice(0, 12);
+  const outputs = new Map([['tv.js', bundled.split(PLACEHOLDER).join(buildId)]]);
   for (const name of STATIC_ASSETS) {
     outputs.set(name, normalizeLf(fs.readFileSync(path.join(kioskSrcDir, name), 'utf8')));
   }

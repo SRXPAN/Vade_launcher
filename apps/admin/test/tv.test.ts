@@ -137,6 +137,21 @@ function readSseEvent(
 }
 
 describe('TvStore', () => {
+  it('keeps the screen HUD switches and the animation through save, reload and the served config', () => {
+    const store = new TvStore(tmp);
+    const hud = { showClock: false, showFreeCount: false, showBusyCount: true };
+    const saved = store.save({ ...defaultTvConfig(), seasonalTheme: 'christmas', hud });
+    expect(saved.hud).toEqual(hud);
+    expect(saved.seasonalTheme).toBe('christmas');
+    expect(store.getLocalServedConfig().hud).toEqual(hud);
+    const reloaded = new TvStore(tmp);
+    expect(reloaded.getHydratedConfig().hud).toEqual(hud);
+    expect(reloaded.getLocalServedConfig()).toMatchObject({ hud, seasonalTheme: 'christmas' });
+    // switching everything off is a real setting, not "no setting"
+    const off = reloaded.save({ ...reloaded.getHydratedConfig(), hud: { showClock: false, showFreeCount: false, showBusyCount: false } });
+    expect(off.hud).toEqual({ showClock: false, showFreeCount: false, showBusyCount: false });
+  });
+
   it('extracts images to tv-assets, hydrates/serves URLs, cleans orphans, and reloads from disk', () => {
     const store = new TvStore(tmp);
     expect(fs.existsSync(store.configFile)).toBe(false);
@@ -1391,6 +1406,66 @@ describe('TvPublisher', () => {
     expect(audited).toHaveLength(auditsBeforeStop);
     const afterStopCheck = await publisher.checkRemote();
     expect(afterStopCheck.state).toBe('unknown');
+  });
+});
+
+describe('LAN TV server: screens running an older kiosk reload to the new one', () => {
+  /** Event names one SSE connection gets up to its first `config` event. */
+  function connectEvents(port: number, query: string): Promise<string[]> {
+    return new Promise((resolve, reject) => {
+      const names: string[] = [];
+      const req = http.get(`http://127.0.0.1:${port}/api/events${query}`, (res) => {
+        readSseEvent(res, (event) => {
+          names.push(event);
+          return event === 'config';
+        })
+          .then(() => {
+            req.destroy();
+            resolve(names);
+          })
+          .catch((err) => {
+            req.destroy();
+            reject(err);
+          });
+      });
+      req.on('error', reject);
+    });
+  }
+
+  it('tells a screen with a missing or different build id to reload, once per cooldown; the current build stays', async () => {
+    const store = new TvStore(tmp);
+    store.save({ ...defaultTvConfig(), localServerEnabled: true });
+    const kioskDir = path.join(tmp, 'kiosk-dist');
+    fs.mkdirSync(kioskDir, { recursive: true });
+    fs.writeFileSync(path.join(kioskDir, 'tv.html'), '<!doctype html><title>tv</title>');
+    fs.writeFileSync(path.join(kioskDir, 'tv.js'), '(() => {\n  var KIOSK_BUILD = "abcdef123456";\n})();\n');
+    const server = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: 0,
+      kioskDistDir: kioskDir,
+    });
+    try {
+      await server.start();
+      const port = server.status().port;
+      expect(server.kioskBuildId()).toBe('abcdef123456');
+
+      // an older kiosk (no build id) and an older build: told to reload
+      expect(await connectEvents(port, '?screen=tv-1')).toContain('reload');
+      expect(await connectEvents(port, '?screen=tv-2&b=000000000000')).toContain('reload');
+      // the same screen reconnecting right away is not told again (no reload loop)
+      expect(await connectEvents(port, '?screen=tv-1')).not.toContain('reload');
+      // the current build is left alone
+      expect(await connectEvents(port, '?screen=tv-3&b=abcdef123456')).not.toContain('reload');
+      expect(server.logs().filter((e) => e.event === 'client_kiosk_reload')).toHaveLength(2);
+    } finally {
+      await server.stop();
+    }
   });
 });
 

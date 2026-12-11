@@ -1166,7 +1166,7 @@ describe('@vade/kiosk TV scenes (task 13)', () => {
     expect(slideNodes[1].classList.contains('is-active')).toBe(true);
     carousel.stop();
 
-    // Direct test of seasonalCanvas respecting prefers-reduced-motion
+    // Direct test of seasonalCanvas under prefers-reduced-motion: a wall TV keeps a lighter animation (not hidden)
     const prevWin = (globalThis as Record<string, unknown>).window;
     const prevRaf = (globalThis as Record<string, unknown>).requestAnimationFrame;
     const prevCaf = (globalThis as Record<string, unknown>).cancelAnimationFrame;
@@ -1189,7 +1189,9 @@ describe('@vade/kiosk TV scenes (task 13)', () => {
     try {
       const fx = createSeasonalEffect(mockCanvas);
       fx.setTheme('snow');
-      expect(rafCalls).toBe(0);
+      expect(rafCalls).toBe(1);
+      expect(mockCanvas.hidden).toBe(false);
+      fx.setTheme('none');
       expect(mockCanvas.hidden).toBe(true);
       fx.destroy();
     } finally {

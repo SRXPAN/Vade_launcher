@@ -339,6 +339,8 @@ export class TvStore {
       localServerPort: cfg.localServerPort,
       autoPublish: cfg.autoPublish ?? true,
       ...(cfg.seasonalTheme ? { seasonalTheme: cfg.seasonalTheme } : {}),
+      // Clock / free / busy switches: dropping them here made every TV fall back to the old per-scene counters.
+      ...(cfg.hud ? { hud: { ...cfg.hud } } : {}),
       ...(cfg.ticker ? { ticker: structuredClone(cfg.ticker) } : {}),
       ...(cfg.announcement ? { announcement: structuredClone(cfg.announcement) } : {}),
       ...(cfg.announcementTemplates ? { announcementTemplates: [...cfg.announcementTemplates] } : {}),

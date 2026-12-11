@@ -55,9 +55,14 @@ export interface SeasonalEffectController {
   destroy(): void;
 }
 
-const FPS_THRESHOLD = 30;
+/**
+ * Many TV browsers draw at exactly 30 FPS (measured 29.x): that is fine. Below FPS_LIGHTEN the animation drops half
+ * of its particles once; it stops only after LOW_FPS_WINDOWS_TO_STOP seconds in a row below FPS_STOP.
+ */
+const FPS_STOP = 20;
+const FPS_LIGHTEN = 26;
 const WARMUP_MS = 1500;
-const LOW_FPS_WINDOWS_TO_STOP = 2;
+const LOW_FPS_WINDOWS_TO_STOP = 3;
 const MAX_SHORT_LIVED = 160;
 const TAU = Math.PI * 2;
 
@@ -716,7 +721,9 @@ export const DRAWABLE_THEMES = Object.keys(THEMES) as TvSeasonalTheme[];
 /**
  * Lightweight `<canvas>` animation over the TV (snow, Christmas, New Year fireworks, hearts, flowers, eggs, petals,
  * bubbles, leaves, Halloween, flag confetti, balloons, lanterns, stars, cyber rain).
- * Automatically disables when `prefers-reduced-motion: reduce` is active or rolling FPS drops below 30.
+ * The club chose it for a wall TV: `prefers-reduced-motion` (often just Windows "best performance" on a display PC)
+ * makes it lighter (half the particles) instead of hiding it; a slow TV gets it lighter too and loses it only below
+ * 20 FPS for 3 s in a row.
  */
 export function createSeasonalEffect(canvas: HTMLCanvasElement | null): SeasonalEffectController {
   let theme: TvSeasonalTheme = 'none';
@@ -732,6 +739,7 @@ export function createSeasonalEffect(canvas: HTMLCanvasElement | null): Seasonal
   let fpsFrames = 0;
   let lowFpsWindows = 0;
   let elapsed = 0;
+  let lightened = false;
   let particles: Particle[] = [];
   let shortLived: Particle[] = [];
   const emitter: Emitter = {
@@ -784,9 +792,10 @@ export function createSeasonalEffect(canvas: HTMLCanvasElement | null): Seasonal
     shortLived = [];
     emitter.timer = 0.4;
     elapsed = 0;
+    lightened = false;
     if (!def) return;
     syncSize();
-    const scale = Math.min(1.4, Math.max(0.5, (width * height) / (1920 * 1080)));
+    const scale = Math.min(1.4, Math.max(0.5, (width * height) / (1920 * 1080))) * (isReducedMotion() ? 0.5 : 1);
     const count = Math.max(8, Math.round(def.count * scale));
     for (let i = 0; i < count; i++) {
       const p = blank();
@@ -863,7 +872,11 @@ export function createSeasonalEffect(canvas: HTMLCanvasElement | null): Seasonal
         const fps = (fpsFrames * 1000) / sinceWindow;
         fpsWindowStart = now;
         fpsFrames = 0;
-        if (fps < FPS_THRESHOLD) {
+        if (fps < FPS_LIGHTEN && !lightened && particles.length > 8) {
+          lightened = true;
+          particles = particles.filter((_, i) => i % 2 === 0);
+        }
+        if (fps < FPS_STOP) {
           lowFpsWindows++;
           if (lowFpsWindows >= LOW_FPS_WINDOWS_TO_STOP) {
             disabledByFps = true;
@@ -885,7 +898,7 @@ export function createSeasonalEffect(canvas: HTMLCanvasElement | null): Seasonal
   };
 
   const evaluateState = () => {
-    if (!def || isReducedMotion() || disabledByFps || !canvas || !ctx || typeof requestAnimationFrame !== 'function') {
+    if (!def || disabledByFps || !canvas || !ctx || typeof requestAnimationFrame !== 'function') {
       stopLoop();
       return;
     }
@@ -903,7 +916,12 @@ export function createSeasonalEffect(canvas: HTMLCanvasElement | null): Seasonal
     }
   };
 
-  const onMotionChange = () => evaluateState();
+  // The reduced-motion preference only changes the density: start again with the new particle count.
+  const onMotionChange = () => {
+    if (!running) return evaluateState();
+    stopLoop();
+    evaluateState();
+  };
   const onResize = () => {
     const before = `${width}x${height}`;
     syncSize();
@@ -917,7 +935,7 @@ export function createSeasonalEffect(canvas: HTMLCanvasElement | null): Seasonal
     setTheme(nextTheme: TvSeasonalTheme) {
       const nextDef = THEMES[nextTheme] ?? null;
       const normalized: TvSeasonalTheme = nextDef ? nextTheme : 'none';
-      if (normalized === theme && (running || normalized === 'none' || isReducedMotion() || disabledByFps)) {
+      if (normalized === theme && (running || normalized === 'none' || disabledByFps)) {
         return;
       }
       theme = normalized;
