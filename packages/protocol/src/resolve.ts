@@ -367,12 +367,12 @@ export function isClockDrifted(
   return d != null && Math.abs(d) > thresholdSec;
 }
 
-export function formatClockDrift(driftSec: number): string {
+export function formatClockDrift(driftSec: number, units: readonly string[] = ['с', 'хв', 'год']): string {
   const sign = driftSec >= 0 ? '+' : '−';
   const abs = Math.abs(driftSec);
-  if (abs < 60) return `${sign}${abs} с`;
+  if (abs < 60) return `${sign}${abs} ${units[0]}`;
   const min = Math.round(abs / 60);
-  if (min < 60) return `${sign}${min} хв`;
+  if (min < 60) return `${sign}${min} ${units[1]}`;
   const hrs = Math.round(min / 60);
-  return `${sign}${hrs} год`;
+  return `${sign}${hrs} ${units[2]}`;
 }

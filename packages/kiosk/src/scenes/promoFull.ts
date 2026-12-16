@@ -60,7 +60,7 @@ export function createPromoFullScene(): KioskSceneModule {
 
         applySlideCrop(stage, slides);
         const defaultSec = Math.min(30, Math.max(5, Number(state.cfg.defaultSlideDurationSec) || 8));
-        carousel.start(slides, defaultSec);
+        carousel.start(slides, defaultSec, () => state.onMediaBroken?.(slides));
       } else {
         stage.innerHTML = `
           <div class="tv-scene tv-scene--promo-full">

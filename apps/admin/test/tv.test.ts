@@ -18,6 +18,7 @@ import { AdminStore } from '../src/main/store';
 import { FRESH_AFTER_PUBLISH_MS, parseRemoteUpdatedAt, REMOTE_META_MAX_BYTES, TvPublisher } from '../src/main/tvPublisher';
 import { fetchRemoteTvScreens, mergeTvScreens } from '../src/main/tvScreens';
 import {
+  CLIENT_SILENCE_MS,
   resolveKioskDistDir,
   TV_SERVER_MAX_LOGS,
   TV_SERVER_RETRY_DELAYS_MS,
@@ -2826,6 +2827,219 @@ describe('TvServer screen registry & remote merge (Task 12)', () => {
       expect(res.offline).toBe(1);
       expect(res.pcs.map((p) => p.id)).toEqual([1]);
     } finally {
+      await server.stop();
+    }
+  });
+});
+
+describe('TV editor, program changes and images', () => {
+  const twoScreens = (store: TvStore) =>
+    store.save({
+      ...store.getHydratedConfig(),
+      scenes: [
+        { id: 'map', name: 'Map', type: 'map_promo' },
+        { id: 'prices', name: 'Prices', type: 'prices' },
+        { id: 'promo', name: 'Promo', type: 'promo_full', screens: ['tv-2'] },
+      ],
+      screens: [
+        { id: 'tv-1', name: 'One', sceneId: 'map' },
+        { id: 'tv-2', name: 'Two', sceneId: 'map' },
+      ],
+    });
+
+  it('saving an editor draft does not undo what the program changed meanwhile', () => {
+    const store = new TvStore(tmp);
+    const draft = structuredClone(twoScreens(store));
+    const until = new Date(Date.now() + 600_000).toISOString();
+    store.update((c) => {
+      c.announcement = { text: 'Fire drill', until, severity: 'urgent' };
+    });
+    store.update((c) => {
+      c.screens[1].sceneId = 'prices';
+    });
+    draft.lang = 'en';
+    draft.screens[0].name = 'Reception';
+    const saved = store.saveDraft(draft);
+    expect(saved.announcement?.text).toBe('Fire drill');
+    expect(saved.screens.map((s) => [s.name, s.sceneId])).toEqual([['Reception', 'map'], ['Two', 'prices']]);
+    expect(saved.lang).toBe('en');
+    // the next save of the fresh copy is a plain save again: clearing works
+    expect(store.saveDraft({ ...saved, announcement: null }).announcement).toBeUndefined();
+  });
+
+  it('every save gets a new version number, also within one millisecond', () => {
+    const store = new TvStore(tmp);
+    const seen = new Set(Array.from({ length: 20 }, () => store.save(store.getRefConfig()).updatedAt));
+    expect(seen.size).toBe(20);
+  });
+
+  it('a picked video survives program saves until the editor saves it; a cancelled one is pruned after a restart', () => {
+    const file = path.join(tmp, 'v.mp4');
+    fs.writeFileSync(file, Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisom'), Buffer.alloc(32, 1)]));
+    const store = new TvStore(tmp);
+    const { ref } = store.importLocalVideoFile(file);
+    const draft = structuredClone(store.getHydratedConfig());
+    draft.slides.push({ id: 'v', enabled: true, imageDataUrl: ref, mode: 'image_only' });
+    store.update((c) => void (c.lang = 'en'));
+    expect(store.saveDraft(draft).slides[0].imageDataUrl).toBe(ref);
+    store.save({ ...store.getRefConfig(), slides: [] });
+    expect(fs.readdirSync(store.assetsDir)).toEqual([]);
+
+    store.importLocalVideoFile(file);
+    const restarted = new TvStore(tmp);
+    restarted.update(() => undefined);
+    expect(fs.readdirSync(restarted.assetsDir)).toEqual([]);
+  });
+
+  it('an image file that cannot be read for a moment never costs the banner its picture', () => {
+    const store = new TvStore(tmp);
+    store.save({ ...store.getHydratedConfig(), slides: [{ id: 's', enabled: true, imageDataUrl: PNG_DATA_URL, mode: 'image_only' }] });
+    const [name] = fs.readdirSync(store.assetsDir);
+    const away = path.join(tmp, name);
+    fs.renameSync(path.join(store.assetsDir, name), away);
+    store.update((c) => void (c.lang = 'ua')); // program save
+    const seen = store.getHydratedConfig();
+    expect(seen.slides[0].imageDataUrl).toBe('');
+    store.saveDraft({ ...seen, lang: 'en' }); // editor save of the copy without the picture
+    fs.renameSync(away, path.join(store.assetsDir, name));
+    expect(store.getHydratedConfig().slides[0].imageDataUrl).toBe(PNG_DATA_URL);
+  });
+
+  it('keeps all targeting fields through save, reload and the served config', () => {
+    const store = new TvStore(tmp);
+    const cfg = twoScreens(store);
+    cfg.slides = [{ id: 's', enabled: true, imageDataUrl: PNG_DATA_URL, mode: 'image_only', screens: ['tv-2'] }];
+    cfg.qrCards = [{ id: 'q', enabled: true, label: 'x', qrSource: 'generate', qrText: 'https://a.pl', bgType: 'color', bgColor: '#112233', screens: ['tv-1'] }];
+    cfg.ticker = { enabled: true, speed: 70, text: { pl: 'a' }, screens: ['tv-1'], items: [{ id: 'l', enabled: true, text: { pl: 'b' }, screens: ['tv-2'] }] };
+    cfg.schedule = [{ days: [1], from: '10:00', to: '11:00', sceneId: 'prices', screens: ['tv-1', 'tv-2'] }];
+    cfg.screens[0].override = { sceneId: 'prices', until: null };
+    cfg.screens[1].hud = { showClock: true, showFreeCount: false, showBusyCount: false };
+    const saved = store.save(cfg);
+    const again = new TvStore(tmp);
+    for (const c of [saved, again.getHydratedConfig(), again.getLocalServedConfig(), again.getRefConfig()]) {
+      expect(c.slides[0].screens).toEqual(['tv-2']);
+      expect(c.qrCards[0].screens).toEqual(['tv-1']);
+      expect(c.ticker).toEqual(cfg.ticker);
+      expect(c.schedule).toEqual(cfg.schedule);
+      expect(c.scenes[2].screens).toEqual(['tv-2']);
+      expect(c.screens).toEqual(cfg.screens);
+    }
+  });
+});
+
+describe('TvServer per-screen content', () => {
+  const start = async () => {
+    const store = new TvStore(tmp);
+    store.save({
+      ...store.getHydratedConfig(),
+      slides: [
+        { id: 'all', enabled: true, imageDataUrl: PNG_DATA_URL, mode: 'image_only' },
+        { id: 'two', enabled: true, imageDataUrl: PNG_DATA_URL, mode: 'image_only', screens: ['tv-2'] },
+      ],
+      screens: [
+        { id: 'tv-1', name: 'One', sceneId: 'map_promo' },
+        { id: 'tv-2', name: 'Two', sceneId: 'map_promo' },
+      ],
+    });
+    const server = new TvServer({
+      getConfig: () => store.getHydratedConfig(),
+      getServedConfig: () => store.getLocalServedConfig(),
+      resolveAsset: (name) => store.resolveAsset(name),
+      getPcs: () => [],
+      getRuntime: () => undefined,
+      getMapLayout: () => defaultMapLayout(),
+      getLocalIps: () => ['127.0.0.1'],
+      portOverride: 0,
+    });
+    await server.start();
+    return { store, server, base: `http://127.0.0.1:${server.status().port}` };
+  };
+  const connect = (base: string, query: string) =>
+    new Promise<{ req: http.ClientRequest; res: http.IncomingMessage }>((resolve, reject) => {
+      const req = http.get(`${base}/api/events?${query}`, (res) => resolve({ req, res }));
+      req.on('error', reject);
+    });
+  const hello = (base: string, body: object) =>
+    fetch(`${base}/api/tv-hello`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+  it('each TV gets its own banners over SSE and /api/tv-config?screen=; announcements go only to their TVs', async () => {
+    const { store, server, base } = await start();
+    const one = await connect(base, 'screen=tv-1');
+    const two = await connect(base, 'screen=tv-2');
+    one.req.on('error', () => undefined);
+    two.req.on('error', () => undefined);
+    try {
+      const slides = (e: { data: unknown }) => (e.data as TvDisplayConfig).slides.map((s) => s.id);
+      expect(slides(await readSseEvent(one.res, (e) => e === 'config'))).toEqual(['all']);
+      expect(slides(await readSseEvent(two.res, (e) => e === 'config'))).toEqual(['all', 'two']);
+      const get = async (q: string) => (await (await fetch(`${base}/api/tv-config${q}`)).json()) as TvDisplayConfig;
+      expect((await get('?screen=tv-1')).slides.map((s) => s.id)).toEqual(['all']);
+      expect((await get('?screen=tv-1')).screens.map((s) => s.id)).toEqual(['tv-1']);
+      expect((await get('')).slides).toHaveLength(2);
+
+      store.update((c) => void (c.slides[0].screens = ['tv-1']));
+      const pushed = [readSseEvent(one.res, (e) => e === 'config'), readSseEvent(two.res, (e) => e === 'config')];
+      await server.reconfigure();
+      expect((await Promise.all(pushed)).map(slides)).toEqual([['all'], ['two']]);
+
+      const ann = { text: 'Only two', until: new Date(Date.now() + 60_000).toISOString(), screens: ['tv-2'] };
+      const announced = [readSseEvent(one.res, (e) => e === 'announce'), readSseEvent(two.res, (e) => e === 'announce')];
+      server.notifyAnnouncement(ann);
+      const [a, b] = await Promise.all(announced);
+      expect(a.data).toBeNull();
+      expect(b.data).toMatchObject({ text: 'Only two' });
+    } finally {
+      one.req.destroy();
+      two.req.destroy();
+      await server.stop();
+    }
+  });
+
+  it('reports what a TV shows; the launcher preview frame is not a TV', async () => {
+    const { server, base } = await start();
+    const tv = await connect(base, 'screen=tv-1');
+    const frame = await connect(base, 'screen=tv-2&p=1');
+    tv.req.on('error', () => undefined);
+    frame.req.on('error', () => undefined);
+    try {
+      const { clientId } = (await readSseEvent(tv.res, (e) => e === 'welcome')).data as { clientId: string };
+      await readSseEvent(frame.res, (e) => e === 'welcome');
+      const logs = server.logs().length;
+      await hello(base, { clientId, screen: 'tv-1', width: 1920, height: 1080, scene: 'map_promo', sceneType: 'map_promo', emptyScene: 'live' });
+      await hello(base, { clientId, screen: 'tv-1', width: 1920, height: 1080, scene: 'map_promo', sceneType: 'map_promo', emptyScene: 'live' });
+      expect(server.logs().length).toBe(logs + 1); // the repeated "alive" report is not news
+      expect(server.screens()).toHaveLength(1);
+      expect(server.screens()[0]).toMatchObject({ id: 'tv-1', online: true, shown: { sceneId: 'map_promo', type: 'map_promo', emptySceneId: 'live' } });
+      expect(server.status().clients).toBe(1);
+      expect(server.sendScreenCommand('tv-2', 'reload').ok).toBe(false);
+      await hello(base, { clientId, screen: 'tv-1', scene: '<script>', sceneType: 'map_promo' });
+      expect(server.screens()[0].shown).toBeUndefined();
+    } finally {
+      tv.req.destroy();
+      frame.req.destroy();
+      await server.stop();
+    }
+  });
+
+  it('a TV that stops reporting goes offline; an older kiosk that never reports stays', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    const { server, base } = await start();
+    const quiet = await connect(base, 'screen=tv-1');
+    const old = await connect(base, 'screen=tv-2');
+    quiet.res.on('error', () => undefined);
+    quiet.req.on('error', () => undefined);
+    old.req.on('error', () => undefined);
+    try {
+      const { clientId } = (await readSseEvent(quiet.res, (e) => e === 'welcome')).data as { clientId: string };
+      await readSseEvent(old.res, (e) => e === 'welcome');
+      await hello(base, { clientId, screen: 'tv-1', scene: 'map_promo', sceneType: 'map_promo' });
+      vi.advanceTimersByTime(CLIENT_SILENCE_MS - 25_000);
+      expect(server.screens().filter((s) => s.online)).toHaveLength(2);
+      vi.advanceTimersByTime(75_000);
+      expect(server.screens().filter((s) => s.online).map((s) => s.id)).toEqual(['tv-2']);
+    } finally {
+      quiet.req.destroy();
+      old.req.destroy();
       await server.stop();
     }
   });

@@ -15,7 +15,7 @@ import { api, errorText } from './api';
 import { fmtBytes, fmtDateTime } from './format';
 import { useI18n } from './i18n';
 import { useRole } from './role';
-import { ConfirmDialog, useToast } from './ui';
+import { ConfirmDialog, PageHead, useToast } from './ui';
 import {
   matchesMediaFilter,
   mediaFilterCounts,
@@ -227,17 +227,9 @@ export function MediaView({ settings, onOpenSiteTab, onOpenTvTab, onOpenSiteCont
 
   return (
     <div className="page mviz-page">
-      <div className="page-title" style={{ flexWrap: 'wrap' }}>
-        <h1>
-          <Images size={20} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-          {t('media.title')}
-        </h1>
-        <span className="dim">{t('media.subtitle')}</span>
-        <span className="spacer" />
-        <span className="badge st-online">
-          {t('media.statsSummary', { count: items.length, size: fmtBytes(totalBytes) })}
-        </span>
-      </div>
+      <PageHead hint={t('media.subtitle')}>
+        <span className="pill">{t('media.statsSummary', { count: items.length, size: fmtBytes(totalBytes) })}</span>
+      </PageHead>
 
       {!isOwner && (
         <div className="notice warn" style={{ marginBottom: 14, alignItems: 'center', justifyContent: 'space-between' }}>

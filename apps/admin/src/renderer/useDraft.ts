@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import type { AppSettings } from '@vade/protocol';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { jsonEqual, merge3, type AppSettings } from '@vade/protocol';
 import { api, errorText } from './api';
 import { useI18n } from './i18n';
 import { useRole } from './role';
@@ -10,7 +10,11 @@ export interface EntityDraftOptions {
   savedToast?: string;
 }
 
-/** Generic local editable copy of any persisted entity with dirty tracking, owner-gated save, and reset. */
+/**
+ * Generic local editable copy of any persisted entity with dirty tracking, owner-gated save, and reset.
+ * When `source` changes underneath (theme switch, announcement, tournament, automation rule), unsaved edits are kept and
+ * applied on top of the new version; they used to be dropped without a word.
+ */
 export function useEntityDraft<T>(
   source: T,
   saveFn: (draft: T) => Promise<T>,
@@ -23,12 +27,17 @@ export function useEntityDraft<T>(
   const [draft, setDraft] = useState<T>(source);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  /** The version the draft was made from */
+  const baseRef = useRef<T>(source);
 
   useEffect(() => {
-    setDraft(source);
+    const base = baseRef.current;
+    if (base === source) return;
+    baseRef.current = source;
+    setDraft((cur) => (cur === base ? source : merge3(base, cur, source)));
   }, [source]);
 
-  const dirty = JSON.stringify(draft) !== JSON.stringify(source);
+  const dirty = useMemo(() => !jsonEqual(draft, source), [draft, source]);
 
   const update = useCallback((fn: (d: T) => void) => {
     setDraft((prev) => {
@@ -43,18 +52,31 @@ export function useEntityDraft<T>(
     setError(null);
   }, [source]);
 
+  /** Drops the draft in favour of `next` (pull, rollback, restore). Set the same object as the new `source`. */
+  const replaceDraft = useCallback((next: T) => {
+    baseRef.current = next;
+    setDraft(next);
+    setError(null);
+  }, []);
+
   const saveNow = useCallback(async (): Promise<T | null> => {
     setSaving(true);
     setError(null);
     try {
-      const saved = await saveFn(draft);
+      const sent = draft;
+      const saved = await saveFn(sent);
+      baseRef.current = saved;
+      // Edits typed while the request was running stay unsaved edits.
+      setDraft((cur) => (cur === sent ? saved : merge3(sent, cur, saved)));
       onSaved(saved);
       if (opts?.savedToast !== '') {
         toast('ok', opts?.savedToast ?? t('common.savedToast'));
       }
       return saved;
     } catch (e) {
-      setError(errorText(e));
+      const text = errorText(e);
+      setError(text);
+      toast('error', text);
       return null;
     } finally {
       setSaving(false);
@@ -67,7 +89,7 @@ export function useEntityDraft<T>(
     });
   }, [requireOwner, opts?.actionLabel, t, saveNow]);
 
-  return { draft, setDraft, update, dirty, reset, save, saveNow, error, saving };
+  return { draft, setDraft, update, dirty, reset, replaceDraft, save, saveNow, error, saving };
 }
 
 /** Local editable copy of AppSettings with dirty tracking and save/reset. */

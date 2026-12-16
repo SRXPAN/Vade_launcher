@@ -147,14 +147,13 @@ export const ACCENT_SWATCHES = ['#0891b2', '#5865f2', '#10b981', '#0284c7', '#7c
 export const DEFAULT_NAV_ITEMS: Array<{ id: string; labelKey: string }> = [
   { id: 'pcs', labelKey: 'nav.pcs' },
   { id: 'games', labelKey: 'nav.games' },
-  { id: 'schedule', labelKey: 'nav.schedule' },
-  { id: 'history', labelKey: 'nav.history' },
   { id: 'tv', labelKey: 'nav.tv' },
-  { id: 'site', labelKey: 'nav.site' },
-  { id: 'site-content', labelKey: 'nav.siteContent' },
   { id: 'media', labelKey: 'nav.media' },
-  { id: 'tournaments', labelKey: 'nav.tournaments' },
+  { id: 'site', labelKey: 'nav.site' },
+  { id: 'schedule', labelKey: 'nav.schedule' },
   { id: 'rules', labelKey: 'nav.rules' },
+  { id: 'tournaments', labelKey: 'nav.tournaments' },
+  { id: 'history', labelKey: 'nav.history' },
   { id: 'settings', labelKey: 'nav.settings' },
 ];
 

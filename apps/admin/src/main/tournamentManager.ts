@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import {
   DEFAULT_TV_SCENE_ID,
+  isForScreen,
   sanitizeTvScreenId,
   type AuditAction,
   type DiagNotifyArgs,
@@ -12,6 +13,7 @@ import {
   type TvScene,
 } from '@vade/protocol';
 import type { TournamentStore } from './tournamentStore';
+import { L } from '../shared/l10n';
 
 export const TOURNAMENT_SCENE_ID = 'tournament';
 const T10_MS = 10 * 60_000;
@@ -56,7 +58,7 @@ export class TournamentManager extends EventEmitter<{ changed: [Tournament[]] }>
   async save(raw: Tournament): Promise<{ ok: boolean; tournaments: Tournament[]; tournament?: Tournament; error?: string }> {
     const saved = this.d.store.save(raw);
     if (!saved) {
-      return { ok: false, tournaments: this.d.store.list(), error: 'Некоректні дані турніру' };
+      return { ok: false, tournaments: this.d.store.list(), error: L`Некоректні дані турніру` };
     }
     if (saved.status === 'active') {
       this.armT10Timer(saved);
@@ -82,7 +84,7 @@ export class TournamentManager extends EventEmitter<{ changed: [Tournament[]] }>
   async start(id: string): Promise<{ ok: boolean; tournaments: Tournament[]; error?: string }> {
     const target = this.d.store.get(id);
     if (!target) {
-      return { ok: false, tournaments: this.d.store.list(), error: 'Турнір не знайдено' };
+      return { ok: false, tournaments: this.d.store.list(), error: L`Турнір не знайдено` };
     }
 
     const currentActive = this.d.store.getActive();
@@ -90,7 +92,7 @@ export class TournamentManager extends EventEmitter<{ changed: [Tournament[]] }>
       return {
         ok: false,
         tournaments: this.d.store.list(),
-        error: `Спочатку завершіть активний турнір "${currentActive.name}"`,
+        error: L`Спочатку завершіть активний турнір "${currentActive.name}"`,
       };
     }
 
@@ -106,6 +108,7 @@ export class TournamentManager extends EventEmitter<{ changed: [Tournament[]] }>
     } else {
       tourneyScene.options = { ...(tourneyScene.options ?? {}), tournamentId: target.id };
     }
+    const sceneId = tourneyScene.id;
 
     const screens = Array.isArray(cfg.screens) ? cfg.screens.map((s) => ({ ...s })) : [];
     const targetScreenIds = (
@@ -121,11 +124,15 @@ export class TournamentManager extends EventEmitter<{ changed: [Tournament[]] }>
       const existingScreen = screens.find((s) => s.id === sid);
       if (existingScreen) {
         previousScreenScenes[sid] = existingScreen.sceneId || DEFAULT_TV_SCENE_ID;
-        existingScreen.sceneId = tourneyScene.id;
+        existingScreen.sceneId = sceneId;
+        // The TV's schedule would win over its base scene: force the tournament until it is finished.
+        existingScreen.override = { sceneId, until: null };
       } else {
         previousScreenScenes[sid] = DEFAULT_TV_SCENE_ID;
-        screens.push({ id: sid, name: sid, sceneId: tourneyScene.id });
+        screens.push({ id: sid, name: sid, sceneId, override: { sceneId, until: null } });
       }
+      // A tournament scene limited to other TVs would be skipped on this one.
+      if (!isForScreen(tourneyScene, sid)) tourneyScene.screens = [...(tourneyScene.screens ?? []), sid];
     }
 
     const updated: Tournament = {
@@ -157,23 +164,31 @@ export class TournamentManager extends EventEmitter<{ changed: [Tournament[]] }>
   async finish(id: string): Promise<{ ok: boolean; tournaments: Tournament[]; error?: string }> {
     const target = this.d.store.get(id);
     if (!target) {
-      return { ok: false, tournaments: this.d.store.list(), error: 'Турнір не знайдено' };
+      return { ok: false, tournaments: this.d.store.list(), error: L`Турнір не знайдено` };
     }
     this.clearTimer();
 
     const prevMap = target.previousScreenScenes ?? {};
     const cfg = structuredClone(this.d.getTvConfig());
     const validSceneIds = new Set((cfg.scenes ?? []).map((s) => s.id));
+    const tourneySceneIds = new Set((cfg.scenes ?? []).filter((s) => s.type === 'tournament').map((s) => s.id));
     const fallbackScene =
       (cfg.scenes ?? []).find((s) => s.type !== 'tournament')?.id ?? cfg.scenes?.[0]?.id ?? DEFAULT_TV_SCENE_ID;
 
     let screensChanged = false;
     cfg.screens = (cfg.screens ?? []).map((scr) => {
-      const restored = prevMap[scr.id];
-      if (!restored && scr.sceneId !== TOURNAMENT_SCENE_ID) return scr;
+      const { override, ...rest } = scr;
+      const forced = Boolean(override && tourneySceneIds.has(override.sceneId));
+      // A scene the admin chose for this TV during the tournament is kept.
+      if (!tourneySceneIds.has(scr.sceneId)) {
+        if (!forced) return scr;
+        screensChanged = true;
+        return rest;
+      }
       screensChanged = true;
-      const nextSceneId = restored && validSceneIds.has(restored) ? restored : fallbackScene;
-      return { ...scr, sceneId: nextSceneId };
+      const restored = prevMap[scr.id];
+      const nextSceneId = restored && validSceneIds.has(restored) && !tourneySceneIds.has(restored) ? restored : fallbackScene;
+      return { ...(forced ? rest : scr), sceneId: nextSceneId };
     });
 
     const updated: Tournament = {
@@ -212,6 +227,8 @@ export class TournamentManager extends EventEmitter<{ changed: [Tournament[]] }>
     if (!Number.isFinite(startMs)) return;
 
     const nowMs = (this.d.now ?? Date.now)();
+    // Already started (late launch, program restart during the tournament): "starts in 10 minutes" would be wrong.
+    if (startMs <= nowMs) return;
     const fireAtMs = startMs - T10_MS;
     const delayMs = Math.max(0, fireAtMs - nowMs);
     if (delayMs === 0) {
@@ -237,11 +254,12 @@ export class TournamentManager extends EventEmitter<{ changed: [Tournament[]] }>
     const list = this.d.store.list();
     this.emit('changed', list);
 
-    const msg = `${active.name}${active.game ? ` (${active.game})` : ''} — початок за 10 хв`;
+    const minutes = Math.max(1, Math.min(10, Math.round((Date.parse(active.startAt) - (this.d.now ?? Date.now)()) / 60_000) || 10));
+    const msg = L`${active.name}${active.game ? ` (${active.game})` : ''} — початок за ${minutes} хв`;
     await Promise.allSettled(
       targetIds.map((pcId) =>
         this.d.notifyPc(pcId, {
-          title: 'Турнір VADE',
+          title: L`Турнір VADE`,
           message: msg,
           timeoutSec: 25,
         }),

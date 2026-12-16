@@ -30,6 +30,7 @@ import {
 import { hashPin, newClubKey, verifyPin } from '@vade/protocol/auth';
 import type { PcServiceNoteInput } from '../shared/api';
 import { HistoryStore } from './history';
+import { L, localizeMessage } from '../shared/l10n';
 
 function readJson<T>(file: string): T | null {
   try {
@@ -180,14 +181,14 @@ export function sanitizeSectionGuides(raw: unknown): Record<string, string> | un
 export function sanitizeSettings(input: AppSettings, current: AppSettings): AppSettings {
   const s = mergeDefaults(current, input);
   const errors: string[] = [];
-  if (parseHHMM(s.schedule.startTime) == null) errors.push('Некоректний час старту (HH:MM).');
-  if (!parseCidr(s.network.subnet)) errors.push('Некоректна підмережа (наприклад 10.70.4.0/24).');
-  if (!isValidIPv4(s.network.broadcast)) errors.push('Некоректна broadcast-адреса.');
-  if (!/^[A-Za-z]:\\.+/.test(s.maintenance.steamPath)) errors.push('Шлях до Steam має бути повним, наприклад C:\\Program Files (x86)\\Steam.');
-  if (!/^[A-Za-z]:\\.+/.test(s.maintenance.steamcmdDir)) errors.push('Шлях до SteamCMD має бути повним, наприклад C:\\steamcmd.');
-  if (s.security.clubKey.trim().length < 16) errors.push('Ключ клубу закороткий (мінімум 16 символів).');
+  if (parseHHMM(s.schedule.startTime) == null) errors.push(L`Некоректний час старту (HH:MM).`);
+  if (!parseCidr(s.network.subnet)) errors.push(L`Некоректна підмережа (наприклад 192.168.1.0/24).`);
+  if (!isValidIPv4(s.network.broadcast)) errors.push(L`Некоректна broadcast-адреса.`);
+  if (!/^[A-Za-z]:\\.+/.test(s.maintenance.steamPath)) errors.push(L`Шлях до Steam має бути повним, наприклад C:\\Program Files (x86)\\Steam.`);
+  if (!/^[A-Za-z]:\\.+/.test(s.maintenance.steamcmdDir)) errors.push(L`Шлях до SteamCMD має бути повним, наприклад C:\\steamcmd.`);
+  if (s.security.clubKey.trim().length < 16) errors.push(L`Ключ клубу закороткий (мінімум 16 символів).`);
   s.site.url = s.site.url.trim();
-  if (s.site.enabled && !s.site.url) errors.push('Вкажіть Webhook URL або вимкніть синхронізацію з сайтом.');
+  if (s.site.enabled && !s.site.url) errors.push(L`Вкажіть Webhook URL або вимкніть синхронізацію з сайтом.`);
   if (s.site.url) {
     let ok = false;
     try {
@@ -195,7 +196,7 @@ export function sanitizeSettings(input: AppSettings, current: AppSettings): AppS
     } catch {
       ok = false;
     }
-    if (!ok) errors.push('Webhook URL має бути повною адресою: https://…');
+    if (!ok) errors.push(L`Webhook URL має бути повною адресою: https://…`);
   }
   if (errors.length) throw new Error(errors.join('\n'));
 
@@ -486,7 +487,7 @@ export class AdminStore {
   setPin(currentPin: string | undefined, newPin: string | null): { ok: boolean; settings?: AppSettings; error?: string } {
     const hasExisting = !!(this.settings.security.pinHash ?? '').trim();
     if (hasExisting && !verifyPin(currentPin ?? '', this.settings.security.pinHash)) {
-      return { ok: false, error: 'Невірний поточний PIN-код' };
+      return { ok: false, error: L`Невірний поточний PIN-код` };
     }
     if (newPin === null || newPin.trim() === '') {
       this.settings = { ...this.settings, security: { ...this.settings.security, pinHash: '' } };
@@ -499,7 +500,7 @@ export class AdminStore {
       writeJson(this.settingsFile, this.settings);
       return { ok: true, settings: this.settings };
     } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+      return { ok: false, error: localizeMessage(e instanceof Error ? e.message : String(e)) };
     }
   }
 
@@ -536,7 +537,7 @@ export class AdminStore {
     }
 
     const errors = validatePc(pc, this.pcs, originalId);
-    if (errors.length) return { ok: false, errors };
+    if (errors.length) return { ok: false, errors: errors.map(localizeMessage) };
     pc.mac = normalizeMac(pc.mac)!;
     const idx = originalId == null ? -1 : this.pcs.findIndex((p) => p.id === originalId);
     if (idx >= 0) this.pcs[idx] = pc;

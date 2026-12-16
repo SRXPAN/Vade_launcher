@@ -6,6 +6,7 @@ import { ipToInt, parseCidr } from '@vade/protocol';
 import { localIpv4 } from './scanner';
 import type { AdminStore } from './store';
 import { writeZipFile, type ZipEntry } from './zip';
+import { L } from '../shared/l10n';
 
 /** dist/package of apps/agent in development, resources/agent in the installed app. */
 export function agentPackageDir(): string {
@@ -25,10 +26,10 @@ export function agentPackageAvailable(): boolean {
 export async function exportAgentPackage(win: BrowserWindow, store: AdminStore): Promise<{ ok: boolean; path?: string; error?: string }> {
   const src = agentPackageDir();
   if (!agentPackageAvailable()) {
-    return { ok: false, error: `Пакет агента не знайдено (${src}). Зберіть його командою: npm run build:agent` };
+    return { ok: false, error: L`Пакет агента не знайдено (${src}). Зберіть його командою: npm run build:agent` };
   }
   const pick = await dialog.showOpenDialog(win, {
-    title: 'Куди зберегти пакет агента',
+    title: L`Куди зберегти пакет агента`,
     properties: ['openDirectory', 'createDirectory'],
   });
   if (pick.canceled || !pick.filePaths[0]) return { ok: false };
@@ -41,16 +42,16 @@ export async function exportAgentPackage(win: BrowserWindow, store: AdminStore):
   await fsp.writeFile(
     path.join(dest, 'README.txt'),
     [
-      'Vade Agent — встановлення на ігровий ПК',
+      L`Vade Agent — встановлення на ігровий ПК`,
       '',
-      '1. Скопіюйте цю папку на ігровий ПК (або запустіть з флешки / мережевої папки).',
-      '2. Двічі клацніть install.cmd і підтвердьте права адміністратора.',
-      '3. В адмін-панелі ПК стане Online. Виберіть його і виконайте «Вхід SteamCMD» (один раз).',
+      L`1. Скопіюйте цю папку на ігровий ПК (або запустіть з флешки / мережевої папки).`,
+      L`2. Двічі клацніть install.cmd і підтвердьте права адміністратора.`,
+      L`3. В адмін-панелі ПК стане Online. Виберіть його і виконайте «Вхід SteamCMD» (один раз).`,
       '',
-      'УВАГА: agent.json містить ключ клубу. Не залишайте цю папку на ігрових ПК',
-      'і не передавайте стороннім — з ключем можна керувати всіма ПК клубу.',
+      L`УВАГА: agent.json містить ключ клубу. Не залишайте цю папку на ігрових ПК`,
+      L`і не передавайте стороннім — з ключем можна керувати всіма ПК клубу.`,
       '',
-      'Видалення: C:\\Program Files\\VadeAgent\\uninstall.cmd',
+      L`Видалення: C:\\Program Files\\VadeAgent\\uninstall.cmd`,
     ].join('\r\n'),
   );
   shell.showItemInFolder(path.join(dest, 'install.cmd'));
@@ -84,12 +85,12 @@ const USB_FILES = [
 export async function exportAgentZip(win: BrowserWindow, store: AdminStore): Promise<{ ok: boolean; path?: string; error?: string }> {
   const src = agentPackageDir();
   if (!agentPackageAvailable()) {
-    return { ok: false, error: `Пакет агента не знайдено (${src}). Зберіть його командою: npm run build:agent` };
+    return { ok: false, error: L`Пакет агента не знайдено (${src}). Зберіть його командою: npm run build:agent` };
   }
   const pick = await dialog.showSaveDialog(win, {
-    title: 'Зберегти інсталятор агента для цього клубу (.zip)',
+    title: L`Зберегти інсталятор агента для цього клубу (.zip)`,
     defaultPath: 'VadeAgent-Club-Installer.zip',
-    filters: [{ name: 'ZIP архів', extensions: ['zip'] }],
+    filters: [{ name: L`ZIP архів`, extensions: ['zip'] }],
   });
   if (pick.canceled || !pick.filePath) return { ok: false };
 
@@ -98,7 +99,7 @@ export async function exportAgentZip(win: BrowserWindow, store: AdminStore): Pro
     const full = path.join(src, f.name);
     if (!fs.existsSync(full)) {
       if (f.name === 'VadeAgent.exe' || f.name === 'install.ps1' || f.name === 'install.cmd') {
-        return { ok: false, error: `Відсутній обов'язковий файл у пакеті агента: ${f.name}` };
+        return { ok: false, error: L`Відсутній обов'язковий файл у пакеті агента: ${f.name}` };
       }
       continue;
     }
@@ -118,15 +119,15 @@ export async function exportAgentZip(win: BrowserWindow, store: AdminStore): Pro
   entries.push({
     name: 'README.txt',
     data: [
-      'Vade Agent — готова флешка інсталятора для клубу',
+      L`Vade Agent — готова флешка інсталятора для клубу`,
       '',
-      '1. Розпакуйте вміст цього архіву на флешку або скопіюйте на ігровий ПК.',
-      '2. Двічі клацніть install.cmd (підтвердіть права адміністратора).',
-      '   Усі налаштування (clubKey, порт, IP адмін-ПК) зчитаються автоматично з preconfig.json.',
-      '3. У Vade Launcher ПК стане Online → виконайте для нього «Вхід SteamCMD».',
+      L`1. Розпакуйте вміст цього архіву на флешку або скопіюйте на ігровий ПК.`,
+      L`2. Двічі клацніть install.cmd (підтвердіть права адміністратора).`,
+      L`   Усі налаштування (clubKey, порт, IP адмін-ПК) зчитаються автоматично з preconfig.json.`,
+      L`3. У Vade Launcher ПК стане Online → виконайте для нього «Вхід SteamCMD».`,
       '',
-      `Адмін-ПК (allowFrom): ${adminIp || 'будь-який у підмережі'}`,
-      'УВАГА: preconfig.json містить секретний ключ клубу. Видаліть архів/папку після встановлення.',
+      L`Адмін-ПК (allowFrom): ${adminIp || L`будь-який у підмережі`}`,
+      L`УВАГА: preconfig.json містить секретний ключ клубу. Видаліть архів/папку після встановлення.`,
     ].join('\r\n'),
   });
 

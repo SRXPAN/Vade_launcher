@@ -68,7 +68,7 @@ export function createNightScene(): KioskSceneModule {
 
       if (slides.length) {
         const defaultSec = Math.min(30, Math.max(5, Number(state.cfg.defaultSlideDurationSec) || 8));
-        carousel.start(slides, defaultSec);
+        carousel.start(slides, defaultSec, () => state.onMediaBroken?.(slides));
       }
     },
 

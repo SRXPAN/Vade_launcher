@@ -7,7 +7,7 @@ import { fmtDateTime } from './format';
 import { useI18n } from './i18n';
 import { SaveBar } from './SaveBar';
 import { TvRemoteStatusBox, useTvRemoteStatus } from './TvRemoteStatus';
-import { Option } from './ui';
+import { Option, PageHead } from './ui';
 import { useDraft } from './useDraft';
 
 interface Props {
@@ -85,10 +85,7 @@ export function SiteView({ settings, onSaved, pcs, runtimes }: Props) {
 
   return (
     <div className="page">
-      <div className="page-title">
-        <h1>{t('site.title')}</h1>
-        <span className="dim">{t('site.subtitle')}</span>
-      </div>
+      <PageHead hint={t('site.subtitle')} />
       {error && <div className="errors">{error}</div>}
       <div className="cols">
         <div>

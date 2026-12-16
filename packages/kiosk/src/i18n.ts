@@ -88,10 +88,24 @@ const DEFAULT_UI: Record<string, unknown> = {
     },
     scenes: {
       pricesTitle: {
-        pl: 'Strefy i pakiety',
-        uk: 'Ціни зон і пакети',
-        en: 'Zones & Packages',
-        ru: 'Цены зон и пакеты',
+        pl: 'Cennik',
+        uk: 'Ціни',
+        en: 'Prices',
+        ru: 'Цены',
+      },
+      askPrice: {
+        pl: 'O cenę zapytaj administratora',
+        uk: 'Ціну уточнюйте в адміністратора',
+        en: 'Ask the administrator for the price',
+        ru: 'Цену уточняйте у администратора',
+      },
+      nowLabel: { pl: 'Teraz', uk: 'Зараз', en: 'Now', ru: 'Сейчас' },
+      bestDeal: { pl: 'Najlepsza cena', uk: 'Вигідно', en: 'Best deal', ru: 'Выгодно' },
+      pricesEmpty: {
+        pl: 'Cennik jest właśnie aktualizowany. Zapytaj administratora.',
+        uk: 'Прайс саме оновлюється. Запитайте адміністратора.',
+        en: 'The price list is being updated. Please ask the administrator.',
+        ru: 'Прайс сейчас обновляется. Спросите администратора.',
       },
       activeNow: {
         pl: 'Teraz obowiązuje: {tariff}',
@@ -295,8 +309,8 @@ export interface KioskI18n {
   t: (val: LocalizedValue | unknown, vars?: Record<string, unknown>) => string;
   zoneTitle: (zone: string) => string;
   formatClubTime: (date: Date) => string;
-  clubHourMinute: () => { hour: number; minute: number };
-  clubDayAndMinute: () => { day: number; hour: number; minute: number };
+  clubHourMinute: (now?: Date) => { hour: number; minute: number };
+  clubDayAndMinute: (now?: Date) => { day: number; hour: number; minute: number };
 }
 
 /** Creates localization helpers supporting both `window.VADE_CONFIG` overrides and standalone LAN defaults. */
@@ -356,25 +370,24 @@ export function createI18n(siteCfg: VadeSiteConfig, search: string): KioskI18n {
     }
   };
 
-  const clubHourMinute = (): { hour: number; minute: number } => {
+  const clubHourMinute = (now: Date = new Date()): { hour: number; minute: number } => {
     try {
       const parts = new Intl.DateTimeFormat('en-GB', {
         hour: '2-digit',
         minute: '2-digit',
         hourCycle: 'h23',
         timeZone,
-      }).formatToParts(new Date());
+      }).formatToParts(now);
       return {
         hour: Number(parts.find((p) => p.type === 'hour')?.value),
         minute: Number(parts.find((p) => p.type === 'minute')?.value),
       };
     } catch {
-      const d = new Date();
-      return { hour: d.getHours(), minute: d.getMinutes() };
+      return { hour: now.getHours(), minute: now.getMinutes() };
     }
   };
 
-  const clubDayAndMinute = (): { day: number; hour: number; minute: number } => {
+  const clubDayAndMinute = (now: Date = new Date()): { day: number; hour: number; minute: number } => {
     try {
       const parts = new Intl.DateTimeFormat('en-US', {
         weekday: 'short',
@@ -382,18 +395,17 @@ export function createI18n(siteCfg: VadeSiteConfig, search: string): KioskI18n {
         minute: '2-digit',
         hourCycle: 'h23',
         timeZone,
-      }).formatToParts(new Date());
+      }).formatToParts(now);
       const wk = parts.find((p) => p.type === 'weekday')?.value ?? '';
       const dayMap: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-      const hm = clubHourMinute();
+      const hm = clubHourMinute(now);
       return {
-        day: dayMap[wk] ?? new Date().getDay(),
+        day: dayMap[wk] ?? now.getDay(),
         hour: hm.hour,
         minute: hm.minute,
       };
     } catch {
-      const d = new Date();
-      return { day: d.getDay(), hour: d.getHours(), minute: d.getMinutes() };
+      return { day: now.getDay(), hour: now.getHours(), minute: now.getMinutes() };
     }
   };
 

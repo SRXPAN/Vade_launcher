@@ -177,7 +177,6 @@ function OpenHallModal({
     try {
       const res = await api.diagRestoreRefreshRate(pcId, targetHz);
       if (res.ok) {
-        void api.recordAudit('diag.restore_hz', [String(pcId)], `${targetHz} Hz`).catch(() => undefined);
       }
       toast(res.ok ? 'ok' : 'warn', res.message);
     } catch (e) {

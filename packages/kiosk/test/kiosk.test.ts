@@ -19,7 +19,7 @@ import { isSlideInWindow } from '../src/slideWindow';
 import { createI18n } from '../src/i18n';
 import { resolveActiveScene } from '../src/scenes';
 import { filterActiveSlides, isCardForScreen, resolveClubStreamEmbedUrl } from '../src/scenes/mediaHelpers';
-import { createPricesScene } from '../src/scenes/prices';
+import { buildPricePages, createPricesScene, PRICE_PAGE_SEC } from '../src/scenes/prices';
 import { activeSiteStreamUrl } from '../src/scenes/stream';
 
 const PNG_DATA_URL =
@@ -187,7 +187,7 @@ describe('@vade/kiosk config & dual status parsing (R3)', () => {
             }),
           };
         }
-        if (url === '/api/tv-config') {
+        if (url.split('?')[0] === '/api/tv-config') {
           return {
             ok: true,
             json: async () => ({
@@ -295,7 +295,7 @@ describe('@vade/kiosk config & dual status parsing (R3)', () => {
         return intervals.length;
       },
       fetch: async (url: string) => {
-        if (url === '/api/tv-config') {
+        if (url.split('?')[0] === '/api/tv-config') {
           return {
             ok: true,
             json: async () => ({
@@ -456,6 +456,8 @@ describe('@vade/kiosk config & dual status parsing (R3)', () => {
       height: 1080,
       userAgent: 'VadeKioskTest/1.0',
       kioskVersion: '0.1.0',
+      scene: 'map_promo',
+      sceneType: 'map_promo',
     });
 
     // Identify for another screen is ignored; matching screen displays overlay
@@ -747,7 +749,7 @@ describe('@vade/kiosk map layout loading (same rules as the website club-map.js)
       setInterval: () => 0,
       fetch: (url: string) => {
         if (url === '/api/map-layout') return layoutReq.promise;
-        if (url === '/api/tv-config') return Promise.resolve(okJson({ schemaVersion: 2, updatedAt: 1, slides: [], qrCards: [] }));
+        if (url.split('?')[0] === '/api/tv-config') return Promise.resolve(okJson({ schemaVersion: 2, updatedAt: 1, slides: [], qrCards: [] }));
         return Promise.resolve(okJson({ updated: 1700000100, pcs: [{ id: 'vade:1', zone: 'Standard', pos: 1, state: 'free' }] }));
       },
       location: { search: '' },
@@ -779,7 +781,7 @@ describe('@vade/kiosk map layout loading (same rules as the website club-map.js)
       clearTimeout,
       setInterval: () => 0,
       fetch: (url: string) => {
-        if (url === '/api/tv-config') {
+        if (url.split('?')[0] === '/api/tv-config') {
           return Promise.resolve(
             okJson({
               schemaVersion: 2,
@@ -861,7 +863,7 @@ describe('@vade/kiosk TV slide date windows (startAt / endAt, Europe/Warsaw)', (
         return intervals.length;
       },
       fetch: (url: string) => {
-        if (url === '/api/tv-config') {
+        if (url.split('?')[0] === '/api/tv-config') {
           return Promise.resolve(
             okJson({
               schemaVersion: 2,
@@ -1078,12 +1080,11 @@ describe('@vade/kiosk TV scenes (task 13)', () => {
     expect(stageEl.innerHTML).toContain('Нічний');
     expect(stageEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
 
+    // Twitch cannot play on a LAN page: the TV falls back to its map instead of a notice or a broken iframe
     pushScene('live');
-    expect(stageEl.innerHTML).toContain('tv-scene--stream');
-    // In LAN mode Twitch renders a friendly notice instead of a broken embed iframe
+    expect(rootEl.hidden).toBe(false);
+    expect(stageEl.hidden).toBe(true);
     expect(stageEl.innerHTML).not.toContain('<iframe');
-    expect(stageEl.innerHTML).toContain('Twitch');
-    expect(stageEl.innerHTML).not.toMatch(/\bstyle\s*=/i);
 
     pushScene('live-yt');
     expect(stageEl.innerHTML).toContain('tv-scene--stream');
@@ -1506,7 +1507,7 @@ describe('@vade/kiosk TV scenes (task 13)', () => {
             }),
           };
         }
-        if (url === '/api/tv-config') {
+        if (url.split('?')[0] === '/api/tv-config') {
           return {
             ok: true,
             json: async () => ({
@@ -1858,5 +1859,267 @@ describe('@vade/kiosk scene helpers and modules (task 13 port)', () => {
     expect(stage.innerHTML).toContain('tv-promofull__clock');
     expect(stage.innerHTML).toContain('tv-promofull__kpis');
     promo.destroy?.();
+  });
+});
+
+/** Just enough DOM for the scenes: real classes, attributes and listeners over a parsed tree of their HTML. */
+class Node2 {
+  children: Node2[] = [];
+  text = '';
+  attrs: Record<string, string> = {};
+  listeners: Record<string, Array<() => void>> = {};
+  style = { setProperty() {} } as never;
+  hidden = false;
+  error: unknown = null;
+  duration = Number.NaN;
+  currentTime = 0;
+  complete = false;
+  naturalWidth = 0;
+  constructor(readonly tag: string) {}
+  classList = {
+    has: (c: string) => (this.attrs.class ?? '').split(/\s+/).includes(c),
+    add: (c: string) => void (this.classList.has(c) || (this.attrs.class = `${this.attrs.class ?? ''} ${c}`.trim())),
+    remove: (c: string) => void (this.attrs.class = (this.attrs.class ?? '').split(/\s+/).filter((x) => x && x !== c).join(' ')),
+    toggle: (c: string, on?: boolean) => ((on ?? !this.classList.has(c)) ? this.classList.add(c) : this.classList.remove(c)),
+  };
+  set innerHTML(html: string) {
+    this.children = [];
+    const stack: Node2[] = [this];
+    for (const m of html.matchAll(/<(\/?)([a-z0-9]+)((?:\s+[a-z-]+(?:="[^"]*")?)*)\s*>|([^<]+)/gi)) {
+      const top = stack[stack.length - 1];
+      if (m[4] !== undefined) {
+        if (m[4].trim()) {
+          const t = new Node2('#text');
+          t.text = m[4].trim();
+          top.children.push(t);
+        }
+      } else if (m[1]) stack.pop();
+      else {
+        const el = new Node2(m[2].toLowerCase());
+        for (const a of m[3].matchAll(/([a-z-]+)(?:="([^"]*)")?/gi)) el.attrs[a[1]] = a[2] ?? '';
+        top.children.push(el);
+        if (!['img', 'br', 'input'].includes(el.tag)) stack.push(el);
+      }
+    }
+  }
+  get textContent(): string {
+    return this.text + this.children.map((c) => c.textContent).join(' ');
+  }
+  set textContent(v: string) {
+    this.children = [];
+    this.text = v;
+  }
+  querySelectorAll(sel: string): Node2[] {
+    const [, tag, cls] = /^([a-z0-9]*)(?:\.([\w-]+))?$/.exec(sel) ?? [];
+    const hit = (n: Node2) => (!tag || n.tag === tag) && (!cls || n.classList.has(cls));
+    return this.children.flatMap((c) => [...(hit(c) ? [c] : []), ...c.querySelectorAll(sel)]);
+  }
+  querySelector(sel: string) {
+    return this.querySelectorAll(sel)[0] ?? null;
+  }
+  getAttribute(k: string) {
+    return this.attrs[k] ?? null;
+  }
+  addEventListener(ev: string, fn: () => void) {
+    (this.listeners[ev] ??= []).push(fn);
+  }
+  removeEventListener(ev: string, fn: () => void) {
+    this.listeners[ev] = (this.listeners[ev] ?? []).filter((x) => x !== fn);
+  }
+  fire(ev: string) {
+    for (const fn of [...(this.listeners[ev] ?? [])]) fn();
+  }
+}
+
+describe('prices scene', () => {
+  const rate = (price: number, days: string) => ({ days, hours: '06:00', price });
+  const zone = (name: string, over: object = {}) => ({ name, rates: [rate(10, 'Pn – Czw'), rate(13, 'Pt – Nd')], specs: ['RTX 5070'], ...over });
+  const WEEKDAY = new Date('2026-12-15T14:00:00Z');
+  const WEEKEND = new Date('2026-12-19T14:00:00Z');
+  let stage: Node2;
+  const setup = (width = 1920, height = 1080) => {
+    stage = new Node2('div');
+    vi.stubGlobal('document', { getElementById: (id: string) => (id === 'tvSceneStage' ? stage : null) });
+    vi.stubGlobal('window', { innerWidth: width, innerHeight: height });
+    const scene = createPricesScene();
+    const render = (siteContent: unknown, opts: { options?: object; now?: Date; lang?: string } = {}) =>
+      scene.render({
+        scene: { id: 'p', type: 'prices', options: opts.options },
+        screenId: 'tv-1',
+        cfg: {},
+        status: null,
+        siteContent: siteContent as never,
+        now: opts.now ?? WEEKDAY,
+        kioskCfg: {} as never,
+        siteCfg: {},
+        i18n: createI18n({}, `?lang=${opts.lang ?? 'pl'}`),
+        mapRenderer: {} as never,
+        mapLabels: {},
+        mapReady: true,
+      } as never);
+    return { scene, render };
+  };
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  const main = () => stage.querySelectorAll('.tv-pz-main').map((m) => m.textContent.replace(/\s+/g, ' ').trim());
+
+  it('shows the tariff of the moment as the main price, the other one next to it', () => {
+    const { render } = setup();
+    render({ zones: [zone('Standard')] });
+    expect(main()[0]).toMatch(/^Teraz · Pn – Czw 10 zł/);
+    expect(stage.querySelector('.tv-pz-alt')?.textContent).toContain('13');
+    render({ zones: [zone('Standard')] }, { now: WEEKEND, lang: 'uk' });
+    expect(main()[0]).toMatch(/^Зараз · Pt – Nd 13 zł/);
+  });
+
+  it('three or more tariffs: no guess about which one is on', () => {
+    const { render } = setup();
+    render({ zones: [zone('VIP', { rates: [rate(18, 'Pn – Czw'), rate(22, 'Pt – Nd'), rate(25, 'Święta')] })] });
+    expect(stage.querySelector('.is-now')).toBeNull();
+    expect(stage.querySelector('.tv-pz-tariff')).toBeNull();
+    expect(stage.querySelectorAll('.tv-pz-alt')).toHaveLength(2);
+  });
+
+  it('a zone without a price says to ask the administrator, in every language', () => {
+    const { render } = setup();
+    const content = { zones: [zone('Standard'), { name: 'PS5', price: '' }] };
+    const expected: Record<string, string> = {
+      pl: 'O cenę zapytaj administratora',
+      uk: 'Ціну уточнюйте в адміністратора',
+      en: 'Ask the administrator for the price',
+      ru: 'Цену уточняйте у администратора',
+    };
+    for (const [lang, text] of Object.entries(expected)) {
+      render(content, { lang });
+      expect(stage.querySelectorAll('.tv-pz-ask').map((a) => a.textContent)).toEqual([expect.stringContaining(text)]);
+    }
+  });
+
+  it('a package shows złoty and its unit, and stands out only when the club marked it', () => {
+    const { render } = setup();
+    render({ packages: [{ name: 'Noc', price: 55, unit: 'pakiet' }, { name: '5h', price: 42, unit: 'zł', featured: true }, { name: '3h', price: 27, badge: 'Nowość' }] });
+    const cards = stage.querySelectorAll('.tv-pz-pack');
+    expect(cards.map((c) => c.querySelector('.tv-pz-price')?.textContent.replace(/\s+/g, ' ').trim())).toEqual(['55 zł pakiet', '42 zł', '27 zł']);
+    expect(cards.map((c) => c.querySelector('.tv-pz-badge')?.textContent.trim() ?? '')).toEqual(['', 'Najlepsza cena', 'Nowość']);
+    expect(cards.map((c) => c.classList.has('is-featured'))).toEqual([false, true, false]);
+  });
+
+  it('never drops a zone or a package: what does not fit goes to the next page', () => {
+    const { render } = setup();
+    const zones = Array.from({ length: 16 }, (_, i) => zone(`Z${i + 1}`, i % 4 === 3 ? { rates: undefined } : {}));
+    const packages = Array.from({ length: 16 }, (_, i) => ({ name: `P${i + 1}`, price: 10 + i }));
+    for (const [w, h] of [[1920, 1080], [1080, 1920]]) {
+      const one = setup(w, h);
+      one.render({ zones, packages });
+      const names = stage.querySelectorAll('h2').map((n) => n.textContent.trim());
+      for (const item of [...zones, ...packages]) expect(names).toContain(item.name);
+      expect(stage.querySelectorAll('.tv-pz-dot')).toHaveLength(stage.querySelectorAll('.tv-pz-page').length);
+      for (const page of stage.querySelectorAll('.tv-pz-page')) expect(page.querySelectorAll('.tv-pz-card').length).toBeLessThanOrEqual(4);
+    }
+    render({ zones: zones.slice(0, 2), packages: packages.slice(0, 1) });
+  });
+
+  it('pages: a few packages share the page of the zones, a full screen gives them their own', () => {
+    const z = (priced: boolean) => ({ rates: priced ? [{}] : [] }) as never;
+    const p = (n: number) => Array.from({ length: n }, () => ({}) as never);
+    const shape = (zones: never[], packs: never[], portrait = false) =>
+      buildPricePages(zones, packs, portrait).map((x) => [x.zones.length, x.asks.length, x.packages.length]);
+    expect(shape([z(true), z(true), z(false), z(false)], p(1))).toEqual([[2, 2, 1]]);
+    expect(shape([z(true), z(true), z(true), z(false)], p(2))).toEqual([[3, 1, 0], [0, 0, 2]]);
+    expect(shape([z(true), z(true), z(true), z(true)], p(3))).toEqual([[4, 0, 3]]);
+    expect(shape(Array.from({ length: 6 }, () => z(true)), p(5))).toEqual([[4, 0, 0], [2, 0, 0], [0, 0, 4], [0, 0, 1]]);
+    expect(shape([z(true), z(true), z(true)], p(1), true)).toEqual([[3, 0, 0], [0, 0, 1]]);
+    expect(shape([], [])).toEqual([]);
+  });
+
+  it('turns the pages by itself, keeps the page on a re-render, and stops when the scene is left', () => {
+    vi.useFakeTimers();
+    const { scene, render } = setup();
+    const content = { zones: Array.from({ length: 6 }, (_, i) => zone(`Z${i}`)) };
+    render(content);
+    const active = () => stage.querySelectorAll('.tv-pz-page').findIndex((x) => x.classList.has('is-active'));
+    expect(active()).toBe(0);
+    vi.advanceTimersByTime(PRICE_PAGE_SEC * 1000);
+    expect(active()).toBe(1);
+    render(content); // the 5 s tick: nothing changed
+    expect(active()).toBe(1);
+    render({ zones: content.zones.map((z) => ({ ...z, badge: 'Hit' })) });
+    expect(active()).toBe(1);
+    vi.advanceTimersByTime(PRICE_PAGE_SEC * 1000);
+    expect(active()).toBe(0);
+    scene.destroy?.();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('per-TV filter: chosen zones, only packages, and a placeholder instead of an empty screen', () => {
+    const { render } = setup();
+    const content = { zones: [zone('Standard'), zone('VIP')], packages: [{ name: 'Noc', price: 55 }] };
+    render(content, { options: { priceZones: ['vip'], pricesView: 'zones' } });
+    expect(stage.querySelectorAll('h2').map((n) => n.textContent.trim())).toEqual(['VIP']);
+    expect(stage.querySelector('.tv-pz-card')!.classList.has('tv-pz--c2')).toBe(true); // the zone keeps its colour on every TV
+    render(content, { options: { pricesView: 'packages' } });
+    expect(stage.querySelectorAll('.tv-pz-card')).toHaveLength(0);
+    expect(stage.querySelectorAll('.tv-pz-pack')).toHaveLength(1);
+    render({});
+    expect(stage.querySelector('.tv-pz-empty')?.textContent).toContain('Cennik');
+  });
+});
+
+describe('carousel with files that cannot be loaded', () => {
+  const build = (srcs: string[]) => {
+    const box = new Node2('div');
+    box.innerHTML = srcs.map((x) => `<div class="tv-slide">${/mp4/.test(x) ? `<video class="tv-slide__img" src="${x}"></video>` : `<img class="tv-slide__img" src="${x}">`}</div>`).join('');
+    const broken = vi.fn();
+    const carousel = createSlideCarousel(() => box as never);
+    carousel.start(srcs.map((x, i) => ({ id: String(i), imageDataUrl: x })), 8, broken);
+    const active = () => box.querySelectorAll('.tv-slide').findIndex((x) => x.classList.has('is-active'));
+    return { box, broken, carousel, active };
+  };
+  afterEach(() => void vi.useRealTimers());
+
+  it('a video that failed while it was waiting is skipped at once', () => {
+    vi.useFakeTimers();
+    const { box, active, broken, carousel } = build(['a.png', 'b.mp4', 'c.png']);
+    box.querySelector('video')!.fire('error');
+    expect(active()).toBe(0);
+    vi.advanceTimersByTime(8000);
+    expect(active()).toBe(2);
+    vi.advanceTimersByTime(8000);
+    expect(active()).toBe(0);
+    expect(broken).not.toHaveBeenCalled();
+    carousel.stop();
+  });
+
+  it('nothing can be loaded: the scene is told, so that a fallback replaces the black frame', () => {
+    vi.useFakeTimers();
+    const one = build(['a.png']);
+    one.box.querySelector('img')!.fire('error');
+    vi.advanceTimersByTime(1);
+    expect(one.broken).toHaveBeenCalledTimes(1);
+    const two = build(['a.png', 'b.mp4']);
+    two.box.querySelector('video')!.fire('error');
+    two.box.querySelector('img')!.fire('error');
+    vi.advanceTimersByTime(1);
+    expect(two.broken).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('ticker lines by screen', () => {
+  it('joins the lines of this TV and leaves out the others', async () => {
+    const { pickTickerText } = await import('../src/ticker');
+    const ticker = {
+      enabled: true,
+      text: { pl: 'wspólny' },
+      items: [
+        { id: 'a', enabled: true, text: { pl: 'bar', ua: 'бар' }, screens: ['bar'] },
+        { id: 'b', enabled: false, text: { pl: 'off' } },
+      ],
+    };
+    expect(pickTickerText(ticker, 'uk', 'bar')).toBe('wspólny   •   бар');
+    expect(pickTickerText(ticker, 'pl', 'hall')).toBe('wspólny');
+    expect(pickTickerText({ ...ticker, screens: ['hall'] }, 'pl', 'bar')).toBe('bar');
   });
 });

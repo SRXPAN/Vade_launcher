@@ -1,146 +1,146 @@
 /* ---------- Visual v2: schedule — maintenance timeline "before → after" ----------
-   Builds on viz.css (cards, before → after, risk card). Prefix: sv-. */
+   Builds on viz.css (cards, before → after, risk card). Prefix: sch-. */
 
-.sv-panel {
+.sch-panel {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
-.sv-panel > .hint {
+.sch-panel > .hint {
   margin: 0;
 }
-.sv-top {
+.sch-top {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 290px);
   gap: 12px;
   align-items: start;
 }
-.sv-left {
+.sch-left {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
 }
-.sv-sum {
+.sch-sum {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
-.sv-end-big {
+.sch-end-big {
   font-size: 22px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
-.sv-delta-inline {
+.sch-delta-inline {
   margin-left: 8px;
   font-size: 15px;
 }
-.sv-stats {
+.sch-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   margin: 0;
 }
-.sv-stats > div {
+.sch-stats > div {
   background: var(--panel-2);
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 8px 10px;
   min-width: 0;
 }
-.sv-stats dt {
+.sch-stats dt {
   font-size: 11.5px;
   color: var(--text-3);
   margin: 0 0 3px;
 }
-.sv-stats dd {
+.sch-stats dd {
   margin: 0;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
-.sv-was {
+.sch-was {
   color: var(--text-3);
   font-weight: 600;
 }
-.sv-arrow {
+.sch-arrow {
   color: var(--accent);
   margin: 0 5px;
   font-weight: 800;
 }
-.sv-risk-list {
+.sch-risk-list {
   margin: 0;
   padding-left: 18px;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
-.sv-hall {
+.sch-hall {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
 /* Legend */
-.sv-legend {
+.sch-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 14px;
   font-size: 12px;
   color: var(--text-2);
 }
-.sv-legend > span {
+.sch-legend > span {
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
-.sv-sw {
+.sch-sw {
   display: inline-block;
   width: 14px;
   height: 10px;
   border-radius: 3px;
 }
-.sv-sw.ghost {
+.sch-sw.ghost {
   border: 1.5px dashed var(--text-3);
   box-sizing: border-box;
 }
 
 /* Segment colours (shared by the bars and the legend swatches) */
-.sv-k-wake {
+.sch-k-wake {
   background: color-mix(in srgb, var(--text-3) 50%, transparent);
 }
-.sv-k-clean {
+.sch-k-clean {
   background: var(--accent);
 }
-.sv-k-queue {
+.sch-k-queue {
   background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--warn) 55%, transparent) 0 3px, transparent 3px 6px);
 }
-.sv-k-update {
+.sch-k-update {
   background: var(--warn);
 }
-.sv-k-after-sleep,
-.sv-k-after-hibernate {
+.sch-k-after-sleep,
+.sch-k-after-hibernate {
   background: var(--sleep);
 }
-.sv-k-after-shutdown {
+.sch-k-after-shutdown {
   background: var(--err);
 }
 
 /* Gantt */
-.sv-gantt {
+.sch-gantt {
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--panel);
   max-height: 540px;
   overflow: auto;
 }
-.sv-head,
-.sv-row {
+.sch-head,
+.sch-row {
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr) 46px;
   gap: 8px;
   align-items: center;
 }
-.sv-head {
+.sch-head {
   position: sticky;
   top: 0;
   z-index: 3;
@@ -148,16 +148,16 @@
   padding: 8px 12px 6px;
   border-bottom: 1px solid var(--border);
 }
-.sv-head-end {
+.sch-head-end {
   font-size: 11px;
   color: var(--text-3);
   text-align: right;
 }
-.sv-ticks {
+.sch-ticks {
   position: relative;
   height: 16px;
 }
-.sv-ticks > span {
+.sch-ticks > span {
   position: absolute;
   top: 0;
   transform: translateX(-50%);
@@ -166,20 +166,20 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.sv-rows {
+.sch-rows {
   padding: 6px 12px 10px;
   display: flex;
   flex-direction: column;
   gap: 3px;
 }
-.sv-row {
+.sch-row {
   height: 24px;
   border-radius: 6px;
 }
-.sv-row.sel {
+.sch-row.sel {
   background: var(--accent-soft);
 }
-.sv-label {
+.sch-label {
   font: inherit;
   font-size: 12.5px;
   font-weight: 700;
@@ -195,41 +195,41 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.sv-label:focus-visible {
+.sch-label:focus-visible {
   outline: 2px solid var(--accent);
 }
-.sv-row.risk .sv-label {
+.sch-row.risk .sch-label {
   color: var(--warn);
 }
-.sv-row.skip .sv-label {
+.sch-row.skip .sch-label {
   color: var(--tone-busy);
 }
-.sv-row.removed .sv-label {
+.sch-row.removed .sch-label {
   color: var(--text-3);
   text-decoration: line-through;
 }
-.sv-track {
+.sch-track {
   position: relative;
   height: 20px;
   border-radius: 5px;
   background: var(--panel-2);
   overflow: hidden;
 }
-.sv-grid {
+.sch-grid {
   position: absolute;
   top: 0;
   bottom: 0;
   width: 1px;
   background: var(--border);
 }
-.sv-seg {
+.sch-seg {
   position: absolute;
   top: 3px;
   bottom: 3px;
   border-radius: 3px;
   min-width: 3px;
 }
-.sv-ghost {
+.sch-ghost {
   position: absolute;
   top: 1px;
   bottom: 1px;
@@ -239,7 +239,7 @@
   box-sizing: border-box;
   pointer-events: none;
 }
-.sv-note {
+.sch-note {
   position: absolute;
   left: 8px;
   top: 50%;
@@ -250,32 +250,32 @@
   color: var(--tone-busy);
   white-space: nowrap;
 }
-.sv-note.muted {
+.sch-note.muted {
   color: var(--text-3);
 }
-.sv-end {
+.sch-end {
   font-size: 12px;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
-.sv-foot {
+.sch-foot {
   font-size: 12px;
   color: var(--text-3);
   line-height: 1.5;
 }
-.sv-empty {
+.sch-empty {
   padding: 14px 16px;
   color: var(--text-2);
 }
 
 @media (max-width: 980px) {
-  .sv-top {
+  .sch-top {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 720px) {
-  .sv-stats {
+  .sch-stats {
     grid-template-columns: minmax(0, 1fr);
   }
 }

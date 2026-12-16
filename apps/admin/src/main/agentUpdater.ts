@@ -13,6 +13,7 @@ import path from 'node:path';
 import type { LogLevel, PcRuntime } from '@vade/protocol';
 import type { AgentSource, AgentUpdateStatus } from '../shared/api';
 import { WorkQueue, type WorkerContext, type WorkerResult } from './workQueue';
+import { L } from '../shared/l10n';
 
 export async function sha256OfFile(file: string): Promise<string> {
   const hash = createHash('sha256');
@@ -40,7 +41,7 @@ export function exeVersion(file: string): Promise<string> {
     execFile(file, ['version'], { windowsHide: true, timeout: 20_000 }, (err, stdout) => {
       const v = String(stdout ?? '').trim();
       if (!err && /^\d+\.\d+/.test(v)) resolve(v);
-      else reject(new Error('не вдалося визначити версію — це точно VadeAgent.exe?'));
+      else reject(new Error(L`не вдалося визначити версію — це точно VadeAgent.exe?`));
     });
   });
 }
@@ -52,7 +53,7 @@ export async function fileSource(file: string): Promise<AgentSource> {
   const fd = fs.openSync(file, 'r');
   fs.readSync(fd, head, 0, 2, 0);
   fs.closeSync(fd);
-  if (head.toString('latin1') !== 'MZ') throw new Error('Це не .exe файл');
+  if (head.toString('latin1') !== 'MZ') throw new Error(L`Це не .exe файл`);
   return { path: file, version: await exeVersion(file), sha256: await sha256OfFile(file), size, bundled: false };
 }
 
@@ -147,7 +148,7 @@ export class AgentUpdater extends EventEmitter<{ status: [AgentUpdateStatus | nu
   }
 
   async start(pcIds: number[], source: AgentSource, includeSameVersion: boolean): Promise<void> {
-    if (this.isRunning()) throw new Error('Оновлення агентів уже триває');
+    if (this.isRunning()) throw new Error(L`Оновлення агентів уже триває`);
     await this.server.start(source.path, this.preferredPort);
     this.meta = { version: source.version, startedAt: new Date().toISOString() };
     const q = new WorkQueue<number>({
@@ -193,27 +194,27 @@ export class AgentUpdater extends EventEmitter<{ status: [AgentUpdateStatus | nu
   private async work(id: number, src: AgentSource, includeSame: boolean, ctx: WorkerContext): Promise<WorkerResult> {
     const { host } = this;
     const rt = host.runtime(id);
-    if (rt.link !== 'online') return { state: 'skipped', message: 'не в мережі' };
+    if (rt.link !== 'online') return { state: 'skipped', message: L`не в мережі` };
     const from = rt.info?.version ?? '?';
-    if (!includeSame && from === src.version) return { state: 'skipped', message: `вже ${src.version}` };
+    if (!includeSame && from === src.version) return { state: 'skipped', message: L`вже ${src.version}` };
     const addr = host.localAddressOf(id);
-    if (!addr) throw new Error('невідома адреса адмін-ПК для цього агента');
+    if (!addr) throw new Error(L`невідома адреса адмін-ПК для цього агента`);
 
-    ctx.setMessage('завантаження і перевірка sha256…');
+    ctx.setMessage(L`завантаження і перевірка sha256…`);
     host.log(id, 'info', `Оновлення агента ${from} → ${src.version}`);
     await host.selfUpdate(id, { url: this.server.url(addr), sha256: src.sha256, version: src.version });
 
-    ctx.setMessage('перезапуск служби…');
+    ctx.setMessage(L`перезапуск служби…`);
     const wentDown = await host.waitFor(id, (r) => r.link !== 'online', this.t.restartStartMs, ctx.signal);
-    if (!wentDown) throw new Error(ctx.signal.aborted ? 'скасовано' : 'служба не перезапустилась');
+    if (!wentDown) throw new Error(ctx.signal.aborted ? L`скасовано` : L`служба не перезапустилась`);
     const back = await host.waitFor(id, (r) => r.link === 'online' && r.info?.version === src.version, this.t.comeBackMs, ctx.signal);
     if (back) {
       host.log(id, 'info', `Агент оновлено до ${src.version}`);
       return { state: 'done', message: `${from} → ${src.version}` };
     }
-    if (ctx.signal.aborted) throw new Error('скасовано');
+    if (ctx.signal.aborted) throw new Error(L`скасовано`);
     const now = host.runtime(id);
-    if (now.link === 'online') throw new Error(`відкат: працює ${now.info?.version ?? '?'} (нова версія не стартувала)`);
-    throw new Error(`не повернувся на зв'язок за ${Math.round(this.t.comeBackMs / 60_000)} хв`);
+    if (now.link === 'online') throw new Error(L`відкат: працює ${now.info?.version ?? '?'} (нова версія не стартувала)`);
+    throw new Error(L`не повернувся на зв'язок за ${Math.round(this.t.comeBackMs / 60_000)} хв`);
   }
 }

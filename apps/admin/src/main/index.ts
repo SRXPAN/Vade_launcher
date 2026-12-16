@@ -4,6 +4,7 @@ import { BrowserWindow, ipcMain, Menu, nativeTheme, shell, Tray } from 'electron
 import {
   deriveSiteContentUrl,
   deriveTvConfigUrl,
+  forceTvScene,
   sanitizeAnnouncementTemplates,
   sanitizeMapLayout,
   isValidTvScreenId,
@@ -34,6 +35,7 @@ import {
   type QueueStartRequest,
   type SteamLoginRequest,
   type TvAnnounceRequest,
+  type TvForceSceneRequest,
   type TvPreviewOptions,
   type TvScreenCommand,
   type TvScreenCommandResult,
@@ -71,6 +73,7 @@ import { fetchRemoteTvScreens, mergeTvScreens } from './tvScreens';
 import { TvServer } from './tvServer';
 import { TvAssetImportError, TvStore } from './tvStore';
 import { AppUpdater } from './updater';
+import { L, setMessageLanguage } from '../shared/l10n';
 
 const DEV_URL = process.env.VADE_DEV_URL;
 const ACTIONS: PcAction[] = ['wake', 'test', 'run', 'cancel', 'sleep', 'hibernate', 'shutdown', 'restart', 'cancel-power', 'clean-logins', 'sync-time'];
@@ -85,6 +88,7 @@ app.commandLine.appendSwitch('disable-features', 'LocalNetworkAccessChecks,Local
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
+let updateTrayMenu: () => void = () => undefined;
 let isQuitting = false;
 let trayHintShown = false;
 
@@ -111,7 +115,7 @@ if (!app.requestSingleInstanceLock()) {
       } catch {
         // ignore log write failure
       }
-      dialog.showErrorBox('Vade Launcher — помилка запуску', detail);
+      dialog.showErrorBox(L`Vade Launcher — помилка запуску`, detail);
       isQuitting = true;
       app.quit();
     }
@@ -133,6 +137,7 @@ function applyAutostart(enabled: boolean): void {
 function start(): void {
   Menu.setApplicationMenu(null);
   const store = new AdminStore(path.join(app.getPath('userData'), 'data'));
+  setMessageLanguage(() => store.settings.ui.language ?? 'uk');
   nativeTheme.themeSource = store.settings.ui.theme;
   const audit = new AuditStore(path.join(store.dir, 'audit.json'));
   const operatorFile = path.join(store.dir, 'operator.json');
@@ -184,9 +189,25 @@ function start(): void {
     cachedKeyForSha256: (sha) => mediaClient.cachedKeyForSha256(sha),
   });
   const hub = new AgentHub(store, () => tournamentStore.getPublicActive());
+  /** Sends to the window while it exists: events keep coming from timers and sockets while the app is closing. */
+  const sendToUi = (channel: string, payload: unknown): void => {
+    if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, payload);
+  };
+  /** A change of the TV config made by the program itself (not the TV editor): the editor rebases its draft on it. */
+  const saveTvFromProgram = (cfg: TvDisplayConfig): TvDisplayConfig => {
+    const saved = tvStore.save(cfg);
+    sendToUi(IPC.tvConfigChanged, saved);
+    return saved;
+  };
+  const pushTvScreens = (): void => {
+    const merged = mergeTvScreens(tvServer.screens(), lastRemoteTvScreens, tvStore.getRefConfig().screens);
+    sendToUi(IPC.tvScreensUpdate, merged);
+    eventBus.observeTvScreens(merged);
+  };
   const tvServer = new TvServer({
     getConfig: () => tvStore.getHydratedConfig(),
     getServedConfig: () => tvStore.getLocalServedConfig(),
+    getServerSettings: () => tvStore.getRefConfig(),
     resolveAsset: (name) => tvStore.resolveAsset(name),
     resolveRemoteMedia: (key) => mediaClient.resolveCachedMedia(key),
     getPcs: () => store.pcs,
@@ -215,8 +236,9 @@ function start(): void {
     mapFile: store.mapFile,
     reloadFromDisk: () => store.reloadFromDisk(),
     tvReloadFromDisk: () => {
-      tvStore.reloadFromDisk();
+      const cfg = tvStore.reloadFromDisk();
       void tvServer.reconfigure();
+      sendToUi(IPC.tvConfigChanged, cfg);
     },
     siteContentReloadFromDisk: () => {
       siteContentStore.reloadFromDisk();
@@ -226,14 +248,12 @@ function start(): void {
       tournamentStore.reloadFromDisk();
       tvServer.notifyTournament();
       tvServer.notifyStatus();
-      if (win && !win.isDestroyed()) win.webContents.send(IPC.tournamentsChanged, tournamentStore.list());
+      sendToUi(IPC.tournamentsChanged, tournamentStore.list());
     },
     rulesReloadFromDisk: () => {
       const cfg = rulesStore.reloadFromDisk();
-      if (win && !win.isDestroyed()) {
-        win.webContents.send(IPC.rulesConfigUpdate, cfg);
-        win.webContents.send(IPC.rulesStatusUpdate, rulesEngine.status());
-      }
+      sendToUi(IPC.rulesConfigUpdate, cfg);
+      sendToUi(IPC.rulesStatusUpdate, rulesEngine.status());
     },
   };
   const autoBackup = new AutoBackupScheduler(backupStore, app.getVersion(), (iso) => {
@@ -292,12 +312,8 @@ function start(): void {
   });
   const tournaments = new TournamentManager({
     store: tournamentStore,
-    getTvConfig: () => tvStore.getHydratedConfig(),
-    saveTvConfig: (cfg) => {
-      const saved = tvStore.save(cfg);
-      if (win && !win.isDestroyed()) win.webContents.send(IPC.tvConfigChanged, saved);
-      return saved;
-    },
+    getTvConfig: () => tvStore.getRefConfig(),
+    saveTvConfig: saveTvFromProgram,
     getPcs: () => store.pcs,
     getRuntime: (id) => hub.runtime(id),
     notifyPc: (pcId, args) => hub.diagNotify(pcId, args),
@@ -305,7 +321,7 @@ function start(): void {
       await tvServer.reconfigure();
       tvServer.notifyTournament();
       tvPublisher.notifyLocalChange();
-      if (tvStore.getHydratedConfig().autoPublish !== false) {
+      if (tvStore.isAutoPublish()) {
         tvPublisher.schedulePublish();
       }
     },
@@ -316,7 +332,7 @@ function start(): void {
     onAudit: (action, targets, details) => recordAudit(action, targets, details),
   });
   tournaments.on('changed', (list) => {
-    if (win && !win.isDestroyed()) win.webContents.send(IPC.tournamentsChanged, list);
+    sendToUi(IPC.tournamentsChanged, list);
   });
   const mapPublisher = new MapPublisher({
     getSiteSettings: () => store.settings.site,
@@ -344,7 +360,7 @@ function start(): void {
     wake: (id, reason) => hub.wake(id, reason),
     runAction: (act, ids) => hub.runAction(act, ids),
     startQueue: (req) => {
-      if (queue.isRunning()) return { ok: false, error: 'Черга вже виконується' };
+      if (queue.isRunning()) return { ok: false, error: L`Черга вже виконується` };
       const s = store.settings.schedule;
       const ok = queue.start({
         pcIds: req.pcIds,
@@ -353,40 +369,37 @@ function start(): void {
         zoneOrder: s.zoneOrder,
         reason: 'правило автоматизації',
       });
-      return ok ? { ok: true } : { ok: false, error: 'Черга вже виконується' };
+      return ok ? { ok: true } : { ok: false, error: L`Черга вже виконується` };
     },
     setServiceNote: (pcId, note) => {
       const updated = store.setServiceNote(pcId, note);
       if (updated) {
         site.notifyChange();
         tvServer.notifyStatus();
-        win?.webContents.send(IPC.pcsChanged, store.pcs);
+        sendToUi(IPC.pcsChanged, store.pcs);
       }
     },
     diagScreenshot: (pcId) => hub.diagScreenshot(pcId),
     diagRestartLauncher: (pcId, appName) => hub.diagRestartLauncher(pcId, appName),
     displayPower: (pcId, state) => hub.displayPower(pcId, state),
     displayReload: (pcId) => hub.displayReload(pcId),
-    getTvConfig: () => tvStore.getHydratedConfig(),
+    getTvConfig: () => tvStore.getRefConfig(),
     saveTvConfig: (cfg) => {
-      const saved = tvStore.save(cfg);
+      const saved = saveTvFromProgram(cfg);
       void tvServer.reconfigure();
       tvPublisher.notifyLocalChange();
       if (saved.autoPublish !== false) {
         tvPublisher.schedulePublish();
       }
-      if (win && !win.isDestroyed()) win.webContents.send(IPC.tvConfigChanged, saved);
       return saved;
     },
     ensureTvServer: async () => {
       const st = tvServer.status();
       if (st.running) return st;
-      const curCfg = tvStore.getHydratedConfig();
-      if (!curCfg.localServerEnabled) {
-        const nextCfg = structuredClone(curCfg);
-        nextCfg.localServerEnabled = true;
-        const saved = tvStore.save(nextCfg);
-        if (win && !win.isDestroyed()) win.webContents.send(IPC.tvConfigChanged, saved);
+      const cfg = tvStore.getRefConfig();
+      if (!cfg.localServerEnabled) {
+        cfg.localServerEnabled = true;
+        saveTvFromProgram(cfg);
         await tvServer.reconfigure();
         return tvServer.status();
       }
@@ -409,59 +422,38 @@ function start(): void {
   eventBus.on('event', (ev) => {
     void rulesEngine.handleEvent(ev);
   });
-  eventBus.on('alert', (al) => {
-    if (win && !win.isDestroyed()) win.webContents.send(IPC.rulesAlert, al);
-  });
-  rulesEngine.on('config', (cfg) => {
-    if (win && !win.isDestroyed()) win.webContents.send(IPC.rulesConfigUpdate, cfg);
-  });
-  rulesEngine.on('status', (st) => {
-    if (win && !win.isDestroyed()) win.webContents.send(IPC.rulesStatusUpdate, st);
-  });
-  rulesEngine.on('logs', (logs) => {
-    if (win && !win.isDestroyed()) win.webContents.send(IPC.rulesLogsUpdate, logs);
-  });
+  eventBus.on('alert', (al) => sendToUi(IPC.rulesAlert, al));
+  rulesEngine.on('config', (cfg) => sendToUi(IPC.rulesConfigUpdate, cfg));
+  rulesEngine.on('status', (st) => sendToUi(IPC.rulesStatusUpdate, st));
+  rulesEngine.on('logs', (logs) => sendToUi(IPC.rulesLogsUpdate, logs));
   const icon = appIcon(32);
 
   hub.on('runtimes', (r) => {
-    win?.webContents.send(IPC.runtimesUpdate, r);
+    sendToUi(IPC.runtimesUpdate, r);
     site.notifyChange();
     tvServer.notifyStatus();
     eventBus.observeRuntimes(store.pcs, (id) => hub.runtime(id), store.settings.alerts);
   });
-  hub.on('logs', (b) => win?.webContents.send(IPC.logsAppend, b));
-  hub.on('pcsChanged', (pcs) => win?.webContents.send(IPC.pcsChanged, pcs));
-  hub.on('historyChanged', (h) => win?.webContents.send(IPC.historyUpdate, h));
-  audit.on('changed', (entries) => win?.webContents.send(IPC.auditUpdate, entries));
-  role.on('changed', (st) => win?.webContents.send(IPC.roleChanged, st));
-  site.on('status', (s) => win?.webContents.send(IPC.siteUpdate, s));
-  tvServer.on('status', (s) => {
-    if (win && !win.isDestroyed()) win.webContents.send(IPC.tvServerUpdate, s);
-  });
-  tvServer.on('logs', (logs) => {
-    if (win && !win.isDestroyed()) win.webContents.send(IPC.tvServerLogsUpdate, logs);
-  });
-  tvServer.on('screens', () => {
-    const merged = mergeTvScreens(tvServer.screens(), lastRemoteTvScreens, tvStore.getHydratedConfig().screens);
-    if (win && !win.isDestroyed()) {
-      win.webContents.send(IPC.tvScreensUpdate, merged);
-    }
-    eventBus.observeTvScreens(merged);
-  });
+  hub.on('logs', (b) => sendToUi(IPC.logsAppend, b));
+  hub.on('pcsChanged', (pcs) => sendToUi(IPC.pcsChanged, pcs));
+  hub.on('historyChanged', (h) => sendToUi(IPC.historyUpdate, h));
+  audit.on('changed', (entries) => sendToUi(IPC.auditUpdate, entries));
+  role.on('changed', (st) => sendToUi(IPC.roleChanged, st));
+  site.on('status', (s) => sendToUi(IPC.siteUpdate, s));
+  tvServer.on('status', (s) => sendToUi(IPC.tvServerUpdate, s));
+  tvServer.on('logs', (logs) => sendToUi(IPC.tvServerLogsUpdate, logs));
+  tvServer.on('screens', pushTvScreens);
   const tvOfflineWatchTimer = setInterval(() => {
-    const merged = mergeTvScreens(tvServer.screens(), lastRemoteTvScreens, tvStore.getHydratedConfig().screens);
-    eventBus.observeTvScreens(merged);
+    eventBus.observeTvScreens(mergeTvScreens(tvServer.screens(), lastRemoteTvScreens, tvStore.getRefConfig().screens));
   }, 60_000);
   tvOfflineWatchTimer.unref();
-  tvPublisher.on('status', (s) => win?.webContents.send(IPC.tvPublishUpdate, s));
-  mapPublisher.on('status', (st) => win?.webContents.send(IPC.mapPublishUpdate, st));
-  siteContentPublisher.on('status', (s) => {
-    if (win && !win.isDestroyed()) win.webContents.send(IPC.siteContentStatusUpdate, s);
-  });
-  queue.on('status', (s) => win?.webContents.send(IPC.queueUpdate, s));
-  updater.on('status', (s) => win?.webContents.send(IPC.agentUpdateUpdate, s));
-  deploy.on('status', (s) => win?.webContents.send(IPC.deployUpdate, s));
-  appUpdater.on('state', (s) => win?.webContents.send(IPC.appUpdateChanged, s));
+  tvPublisher.on('status', (s) => sendToUi(IPC.tvPublishUpdate, s));
+  mapPublisher.on('status', (st) => sendToUi(IPC.mapPublishUpdate, st));
+  siteContentPublisher.on('status', (s) => sendToUi(IPC.siteContentStatusUpdate, s));
+  queue.on('status', (s) => sendToUi(IPC.queueUpdate, s));
+  updater.on('status', (s) => sendToUi(IPC.agentUpdateUpdate, s));
+  deploy.on('status', (s) => sendToUi(IPC.deployUpdate, s));
+  appUpdater.on('state', (s) => sendToUi(IPC.appUpdateChanged, s));
 
   /* ---------------- IPC ---------------- */
   ipcMain.handle(IPC.appInfo, () => ({
@@ -470,12 +462,18 @@ function start(): void {
     localIps: localIpv4().map((x) => x.ip),
     agentPackageAvailable: agentPackageAvailable(),
   }));
+  let rendererHasDraft = false;
+  ipcMain.handle(IPC.draftState, (_e, dirty: boolean) => {
+    rendererHasDraft = dirty === true;
+  });
   ipcMain.handle(IPC.settingsGet, () => store.settings);
   ipcMain.handle(IPC.settingsSave, (_e, next: AppSettings) => {
     role.requireOwner('settings.edit');
     const prev = store.settings;
-    const saved = store.saveSettings(next);
+    // The time of the last automatic backup is written by the scheduler, never by the settings editor.
+    const saved = store.saveSettings({ ...next, backup: { ...next.backup, lastAutoBackupAt: prev.backup.lastAutoBackupAt } });
     if (prev.ui.autostart !== saved.ui.autostart) applyAutostart(saved.ui.autostart);
+    if (prev.ui.language !== saved.ui.language) updateTrayMenu();
     if (prev.ui.theme !== saved.ui.theme) nativeTheme.themeSource = saved.ui.theme;
     hub.sync();
     hub.pushConfigAll();
@@ -617,7 +615,7 @@ function start(): void {
     try {
       const clean = sanitizeMapLayout(layout);
       const r = await dialog.showSaveDialog(win, {
-        title: 'Експортувати карту клубу',
+        title: L`Експортувати карту клубу`,
         defaultPath: 'map_layout.json',
         filters: [{ name: 'JSON', extensions: ['json'] }],
       });
@@ -632,7 +630,7 @@ function start(): void {
     if (!win) return { ok: false };
     try {
       const r = await dialog.showOpenDialog(win, {
-        title: 'Імпортувати карту клубу',
+        title: L`Імпортувати карту клубу`,
         properties: ['openFile'],
         filters: [{ name: 'JSON', extensions: ['json'] }],
       });
@@ -641,13 +639,13 @@ function start(): void {
       const layout = sanitizeMapLayout(raw);
       return { ok: true, layout };
     } catch (e) {
-      return { ok: false, error: `Некоректний файл карти: ${e instanceof Error ? e.message : String(e)}` };
+      return { ok: false, error: L`Некоректний файл карти: ${e instanceof Error ? e.message : String(e)}` };
     }
   });
   ipcMain.handle(IPC.runtimesGet, () => hub.runtimes());
   ipcMain.handle(IPC.historyList, () => store.listHistory());
   ipcMain.handle(IPC.actionRun, async (_e, action: PcAction, ids: number[], opts?: ActionOptions) => {
-    if (!ACTIONS.includes(action)) throw new Error(`Невідома дія ${action}`);
+    if (!ACTIONS.includes(action)) throw new Error(L`Невідома дія ${action}`);
     const numIds = (ids ?? []).map(Number);
     const st = role.state();
     const occupiedCount = numIds.filter((id) => hub.runtime(id).status?.occupancy === 'occupied').length;
@@ -674,7 +672,7 @@ function start(): void {
   });
   ipcMain.handle(IPC.queueStatus, () => queue.status());
   ipcMain.handle(IPC.queueStart, (_e, req: QueueStartRequest) => {
-    if (queue.isRunning()) return { ok: false, error: 'Черга вже виконується' };
+    if (queue.isRunning()) return { ok: false, error: L`Черга вже виконується` };
     const s = store.settings.schedule;
     const pcIds = (req.pcIds ?? []).map(Number);
     const ok = queue.start({
@@ -685,7 +683,7 @@ function start(): void {
       reason: 'запуск адміністратора',
     });
     if (ok) recordAudit('queue.start', pcIds, req.mode);
-    return ok ? { ok } : { ok, error: 'Черга вже виконується' };
+    return ok ? { ok } : { ok, error: L`Черга вже виконується` };
   });
   ipcMain.handle(IPC.queueCancel, () => {
     queue.cancel();
@@ -695,7 +693,7 @@ function start(): void {
   ipcMain.handle(IPC.agentPick, async () => {
     if (!win) return null;
     const r = await dialog.showOpenDialog(win, {
-      title: 'Виберіть VadeAgent.exe',
+      title: L`Виберіть VadeAgent.exe`,
       properties: ['openFile'],
       filters: [{ name: 'VadeAgent', extensions: ['exe'] }],
     });
@@ -708,7 +706,7 @@ function start(): void {
     try {
       role.requireOwner('agent.update');
       const src = req.source === 'bundled' ? await readBundledSource(agentPackageDir()) : pickedSources.get(req.source);
-      if (!src) return { ok: false, error: 'Файл агента не знайдено' };
+      if (!src) return { ok: false, error: L`Файл агента не знайдено` };
       const ids = (req.pcIds ?? []).map(Number);
       await updater.start(ids, src, req.includeSameVersion === true);
       recordAudit('agent.update', ids, src.version);
@@ -846,7 +844,7 @@ function start(): void {
           void tvPublisher.checkRemote();
         }
         mapPublisher.schedulePublish();
-        win?.webContents.send(IPC.pcsChanged, store.pcs);
+        sendToUi(IPC.pcsChanged, store.pcs);
         recordAudit('backup.import', [], r.path);
         return { ...r, settings: store.settings, pcs: store.pcs };
       }
@@ -858,7 +856,7 @@ function start(): void {
   ipcMain.handle(IPC.backupPickDir, async () => {
     if (!win) return null;
     const r = await dialog.showOpenDialog(win, {
-      title: 'Папка для автобекапів',
+      title: L`Папка для автобекапів`,
       properties: ['openDirectory', 'createDirectory'],
     });
     return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
@@ -877,9 +875,9 @@ function start(): void {
   ipcMain.handle(IPC.tvConfigGet, () => tvStore.getHydratedConfig());
   ipcMain.handle(IPC.tvConfigSave, async (_e, cfg: TvDisplayConfig) => {
     role.requireOwner('tv.edit');
-    const prevCfg = tvStore.getHydratedConfig();
+    const prevCfg = tvStore.getRefConfig();
     const prevEnabled = prevCfg.localServerEnabled;
-    const saved = tvStore.save(cfg);
+    const saved = tvStore.saveDraft(cfg);
     await tvServer.reconfigure();
     tvPublisher.notifyLocalChange();
     if (saved.autoPublish !== false) {
@@ -903,9 +901,7 @@ function start(): void {
     if (prevEnabled !== saved.localServerEnabled) {
       recordAudit('tv.server_toggle', [], saved.localServerEnabled ? 'enabled' : 'disabled');
     }
-    if (win && !win.isDestroyed()) {
-      win.webContents.send(IPC.tvScreensUpdate, mergeTvScreens(tvServer.screens(), lastRemoteTvScreens, saved.screens));
-    }
+    pushTvScreens();
     return saved;
   });
   ipcMain.handle(IPC.tvServerStatus, () => tvServer.status());
@@ -917,7 +913,7 @@ function start(): void {
   });
   ipcMain.handle(IPC.tvServerLogs, () => tvServer.logs());
   ipcMain.handle(IPC.tvScreensList, async (_e, includeRemote = true) => {
-    const cfgScreens = tvStore.getHydratedConfig().screens;
+    const cfgScreens = tvStore.getRefConfig().screens;
     const lanScreens = tvServer.screens();
     const remoteRes = includeRemote
       ? await fetchRemoteTvScreens(store.settings.site, `VadeLauncher/${app.getVersion()}`)
@@ -937,7 +933,7 @@ function start(): void {
       return { ok: false, delivered: 0, code: 'invalid_screen_id', error: 'invalid_screen_id' } satisfies TvScreenCommandResult;
     }
     const cleanId = screenId.trim();
-    const configured = tvStore.getHydratedConfig().screens.find((s) => s.id === cleanId);
+    const configured = tvStore.getRefConfig().screens.find((s) => s.id === cleanId);
     // The launcher sends the label it shows for this TV ("Телевізор 2" when it has no name yet), so the TV shows
     // the same caption; the saved name wins when the renderer sends none.
     const label = typeof opts?.name === 'string' ? opts.name.trim().slice(0, 60) : '';
@@ -947,6 +943,22 @@ function start(): void {
     });
     recordAudit('tv.screen_command', [cleanId], `${cmd}${res.ok ? ` (${res.delivered} tab)` : ' (offline)'}`);
     return res;
+  });
+  ipcMain.handle(IPC.tvForceScene, async (_e, req: TvForceSceneRequest) => {
+    role.requireOwner('tv.edit');
+    const screenId = String(req?.screenId ?? '').trim();
+    const sceneId = typeof req?.sceneId === 'string' ? req.sceneId : null;
+    if (!isValidTvScreenId(screenId)) return { ok: false };
+    const minutes = req?.minutes == null || !Number.isFinite(Number(req.minutes)) ? null : Number(req.minutes);
+    const cfg = tvStore.getRefConfig();
+    if (!forceTvScene(cfg, screenId, sceneId, minutes)) return { ok: false };
+    const saved = saveTvFromProgram(cfg);
+    await tvServer.reconfigure();
+    tvPublisher.notifyLocalChange();
+    if (tvStore.isAutoPublish()) tvPublisher.schedulePublish();
+    pushTvScreens();
+    recordAudit('tv.force_scene', [screenId], sceneId === null ? 'cleared' : `${sceneId}${minutes === null ? '' : ` ${minutes} min`}`);
+    return { ok: true, config: saved };
   });
   ipcMain.handle(IPC.tvPublish, async () => {
     role.requireOwner('tv.edit');
@@ -981,7 +993,7 @@ function start(): void {
     role.requireOwner('tv.edit');
     if (!win) return { canceled: true };
     const r = await dialog.showOpenDialog(win, {
-      title: 'Виберіть відео-банер (MP4 / WebM)',
+      title: L`Виберіть відео-банер (MP4 / WebM)`,
       properties: ['openFile'],
       filters: [{ name: 'Video (MP4, WebM)', extensions: ['mp4', 'webm'] }],
     });
@@ -997,12 +1009,8 @@ function start(): void {
   });
   ipcMain.handle(IPC.tvAnnounce, async (_e, req: TvAnnounceRequest) => {
     const res = await executeTvAnnouncement(req, {
-      getConfig: () => tvStore.getHydratedConfig(),
-      saveConfig: (cfg) => {
-        const saved = tvStore.save(cfg);
-        if (win && !win.isDestroyed()) win.webContents.send(IPC.tvConfigChanged, saved);
-        return saved;
-      },
+      getConfig: () => tvStore.getRefConfig(),
+      saveConfig: saveTvFromProgram,
       getPcs: () => store.pcs,
       getRuntime: (id) => hub.runtime(id),
       notifyPc: (pcId, args) => hub.diagNotify(pcId, args),
@@ -1018,10 +1026,7 @@ function start(): void {
     return res;
   });
   ipcMain.handle(IPC.tvAnnounceClear, () => {
-    const nextCfg = structuredClone(tvStore.getHydratedConfig());
-    nextCfg.announcement = null;
-    const saved = tvStore.save(nextCfg);
-    if (win && !win.isDestroyed()) win.webContents.send(IPC.tvConfigChanged, saved);
+    const saved = saveTvFromProgram({ ...tvStore.getRefConfig(), announcement: null });
     tvServer.notifyAnnouncement(null);
     tvPublisher.notifyLocalChange();
     if (deriveTvConfigUrl(store.settings.site.url)) {
@@ -1031,11 +1036,7 @@ function start(): void {
     return { ok: true, config: saved };
   });
   ipcMain.handle(IPC.tvSaveAnnounceTemplates, (_e, templates: string[]) => {
-    const nextCfg = structuredClone(tvStore.getHydratedConfig());
-    nextCfg.announcementTemplates = sanitizeAnnouncementTemplates(templates);
-    const saved = tvStore.save(nextCfg);
-    if (win && !win.isDestroyed()) win.webContents.send(IPC.tvConfigChanged, saved);
-    return saved;
+    return saveTvFromProgram({ ...tvStore.getRefConfig(), announcementTemplates: sanitizeAnnouncementTemplates(templates) });
   });
   ipcMain.handle(IPC.displayOpen, async (_e, pcId: number, url: string) => {
     const id = Number(pcId);
@@ -1057,7 +1058,6 @@ function start(): void {
     if (res.ok) recordAudit('display.power', [id], `${powerState} (${res.method ?? 'unknown'})`);
     return res;
   });
-  ipcMain.handle(IPC.displayStatus, (_e, pcId: number) => hub.displayStatus(Number(pcId)));
   ipcMain.handle(IPC.rulesGet, () => rulesEngine.getConfig());
   ipcMain.handle(IPC.rulesSave, (_e, cfg: RulesConfig) => {
     role.requireOwner('rules.edit');
@@ -1092,7 +1092,7 @@ function start(): void {
     role.requireOwner('media.manage');
     if (!win) return { canceled: true, results: [] };
     const r = await dialog.showOpenDialog(win, {
-      title: 'Завантажити медіа в R2',
+      title: L`Завантажити медіа в R2`,
       properties: ['openFile', 'multiSelections'],
       filters: [{ name: 'Media (WebP, JPEG, PNG, MP4, WebM)', extensions: ['webp', 'jpg', 'jpeg', 'png', 'mp4', 'webm'] }],
     });
@@ -1125,7 +1125,7 @@ function start(): void {
   ipcMain.handle(IPC.deployPickFile, async () => {
     if (!win) return null;
     const r = await dialog.showOpenDialog(win, {
-      title: 'Виберіть файл для роздачі на ПК',
+      title: L`Виберіть файл для роздачі на ПК`,
       properties: ['openFile'],
     });
     if (r.canceled || !r.filePaths[0]) return null;
@@ -1142,7 +1142,7 @@ function start(): void {
       if (role.state().pinEnabled && role.state().role !== 'owner') {
         if (req.pin?.trim()) {
           const u = role.unlock(req.pin);
-          if (!u.ok) return { ok: false, error: u.error ?? 'Невірний PIN-код адміністратора' };
+          if (!u.ok) return { ok: false, error: u.error ?? L`Невірний PIN-код адміністратора` };
         } else {
           role.requireOwner('deploy');
         }
@@ -1164,7 +1164,7 @@ function start(): void {
       if (role.state().pinEnabled && role.state().role !== 'owner') {
         if (req.pin?.trim()) {
           const u = role.unlock(req.pin);
-          if (!u.ok) return { ok: false, error: u.error ?? 'Невірний PIN-код адміністратора' };
+          if (!u.ok) return { ok: false, error: u.error ?? L`Невірний PIN-код адміністратора` };
         } else {
           role.requireOwner('deploy');
         }
@@ -1211,7 +1211,20 @@ function start(): void {
   });
   win.webContents.on('before-input-event', (_e, input) => {
     if (input.type === 'keyDown' && input.key === 'F12') win?.webContents.toggleDevTools();
-    if (input.type === 'keyDown' && input.key === 'F5') win?.webContents.reload();
+    if (input.type === 'keyDown' && input.key === 'F5' && win) {
+      if (rendererHasDraft) {
+        const pick = dialog.showMessageBoxSync(win, {
+          type: 'warning',
+          message: L`Є незбережені зміни. Перезавантажити вікно і втратити їх?`,
+          buttons: [L`Залишитися`, L`Перезавантажити`],
+          defaultId: 0,
+          cancelId: 0,
+        });
+        if (pick !== 1) return;
+      }
+      rendererHasDraft = false;
+      win.webContents.reload();
+    }
   });
   win.on('close', (e) => {
     if (isQuitting || !store.settings.ui.closeToTray) return;
@@ -1220,8 +1233,8 @@ function start(): void {
     if (!trayHintShown && tray) {
       trayHintShown = true;
       tray.displayBalloon({
-        title: 'Vade Launcher працює у фоні',
-        content: 'Нічний Wake-on-LAN і моніторинг активні. Вихід — через меню значка в треї.',
+        title: L`Vade Launcher працює у фоні`,
+        content: L`Нічний Wake-on-LAN і моніторинг активні. Вихід — через меню значка в треї.`,
         iconType: 'info',
       });
     }
@@ -1272,19 +1285,21 @@ function start(): void {
   /* ---------------- tray ---------------- */
   tray = new Tray(appIcon(16));
   tray.setToolTip('Vade Launcher');
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: 'Відкрити Vade Launcher', click: showWindow },
-      { type: 'separator' },
-      {
-        label: 'Вийти (нічний WoL зупиниться)',
-        click: () => {
-          cleanupAll();
-          app.quit();
+  updateTrayMenu = () =>
+    tray?.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: L`Відкрити Vade Launcher`, click: showWindow },
+        { type: 'separator' },
+        {
+          label: L`Вийти (нічний WoL зупиниться)`,
+          click: () => {
+            cleanupAll();
+            app.quit();
+          },
         },
-      },
-    ]),
-  );
+      ]),
+    );
+  updateTrayMenu();
   tray.on('click', showWindow);
 
   hub.sync();

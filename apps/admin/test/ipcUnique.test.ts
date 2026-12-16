@@ -8,6 +8,52 @@ import { IPC } from '../src/shared/api';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const indexPath = path.resolve(here, '../src/main/index.ts');
 
+const srcDir = path.resolve(here, '../src');
+const mainSrc = fs
+  .readdirSync(path.join(srcDir, 'main'))
+  .filter((f) => f.endsWith('.ts'))
+  .map((f) => fs.readFileSync(path.join(srcDir, 'main', f), 'utf8'))
+  .join('\n');
+const preloadSrc = fs.readFileSync(path.join(srcDir, 'preload/index.ts'), 'utf8');
+const keysOf = (src: string, re: RegExp) => new Set([...src.matchAll(re)].map((m) => m[1]));
+
+describe('IPC wiring', () => {
+  const invoked = keysOf(preloadSrc, /ipcRenderer\.invoke\(\s*IPC\.(\w+)/g);
+  const subscribed = keysOf(preloadSrc, /subscribe(?:<[^>]*>)?\(\s*IPC\.(\w+)/g);
+  // The site content handlers are registered from a map of channels: IPC.x: handler
+  const handled = new Set([
+    ...keysOf(mainSrc, /ipcMain\.handle\(\s*IPC\.(\w+)/g),
+    ...keysOf(fs.readFileSync(path.join(srcDir, 'main/siteContentIpc.ts'), 'utf8'), /\[IPC\.(\w+)\]/g),
+  ]);
+  const sent = keysOf(mainSrc, /(?:sendToUi|\.send)\(\s*IPC\.(\w+)/g);
+  const minus = (a: Set<string>, b: Set<string>) => [...a].filter((x) => !b.has(x));
+
+  it('has a handler in the main process for every call of the preload', () => {
+    expect(invoked.size).toBeGreaterThan(80);
+    expect(minus(invoked, handled)).toEqual([]);
+  });
+
+  it('has no handler nobody can call', () => {
+    expect(minus(handled, invoked)).toEqual([]);
+  });
+
+  it('sends every event the renderer waits for, and nothing it does not listen to', () => {
+    expect(minus(subscribed, sent)).toEqual([]);
+    expect(minus(sent, subscribed)).toEqual([]);
+  });
+
+  it('has no channel left without a use', () => {
+    expect(minus(new Set(Object.keys(IPC)), new Set([...invoked, ...subscribed]))).toEqual([]);
+  });
+
+  it('covers the per-screen TV calls', () => {
+    for (const key of ['tvForceScene', 'draftState']) {
+      expect(invoked, key).toContain(key);
+      expect(handled, key).toContain(key);
+    }
+  });
+});
+
 describe('IPC channel uniqueness', () => {
   it('assigns a unique channel string to every IPC key', () => {
     const seen = new Map<string, string>();

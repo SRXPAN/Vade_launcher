@@ -7,6 +7,8 @@ import {
   MEDIA_MAX_VIDEO_BYTES,
   isSafeMediaImageUrl,
   isSafeMediaUrl,
+  merge3,
+  pruneExpiredOverrides,
   sanitizeTvConfig,
   TV_SCHEMA_VERSION,
   type TvDisplayConfig,
@@ -37,6 +39,9 @@ const MIME_BY_EXT: Record<string, string> = {
   mp4: 'video/mp4',
   webm: 'video/webm',
 };
+
+/** A picked video nobody saved is kept this long, then pruned like any other unused file. */
+const PENDING_IMPORT_TTL_MS = 24 * 3600_000;
 
 function writeAtomicWithBak(file: string, content: Buffer | string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -114,6 +119,10 @@ export class TvStore {
   readonly configFile: string;
   readonly assetsDir: string;
   private storedConfig: TvDisplayConfig;
+  /** Videos picked in the editor but not saved yet (file name -> time): background saves must not delete them. */
+  private readonly pendingImports = new Map<string, number>();
+  /** Recent stored versions by `updatedAt`: the common ancestor when a draft made from an older one is saved. */
+  private readonly versions = new Map<number, TvDisplayConfig>();
 
   constructor(readonly dataDir: string) {
     fs.mkdirSync(dataDir, { recursive: true });
@@ -136,6 +145,7 @@ export class TvStore {
       const localMatch = LOCAL_ASSET_URL_RE.exec(ref);
       return localMatch ? `@asset:${localMatch[1].toLowerCase()}` : ref;
     });
+    this.rememberVersion();
     return this.getHydratedConfig();
   }
 
@@ -144,8 +154,10 @@ export class TvStore {
    * preserving `/media/...` URLs, pruning unreferenced local asset files, and updating `updatedAt`.
    */
   save(rawCfg: unknown): TvDisplayConfig {
-    const sanitized = sanitizeTvConfig(preprocessTvRefsForSanitize(rawCfg), defaultTvConfig());
-    sanitized.updatedAt = Date.now();
+    const sanitized = sanitizeTvConfig(preprocessTvRefsForSanitize(this.restoreUnreadableRefs(rawCfg)), defaultTvConfig());
+    // Strictly increasing: the editor and the website compare it to tell versions apart.
+    sanitized.updatedAt = Math.max(Date.now(), (this.storedConfig.updatedAt ?? 0) + 1);
+    pruneExpiredOverrides(sanitized.screens);
 
     const referenced = new Set<string>();
     const stored = this.mapConfigImages(sanitized, (ref, kind) => {
@@ -168,21 +180,46 @@ export class TvStore {
 
       const localMatch = LOCAL_ASSET_URL_RE.exec(ref);
       if (localMatch) {
+        // Kept even when the file cannot be read right now (locked, antivirus): the reference must not be lost.
         const filename = localMatch[1].toLowerCase();
-        if (this.resolveAsset(filename)) {
-          referenced.add(filename);
-          return `@asset:${filename}`;
-        }
-        return '';
+        referenced.add(filename);
+        return `@asset:${filename}`;
       }
 
       return '';
     });
 
     this.storedConfig = stored;
+    this.rememberVersion();
+    for (const name of referenced) this.pendingImports.delete(name);
     writeAtomicWithBak(this.configFile, JSON.stringify(stored, null, 2));
     this.pruneOrphanedAssets(referenced);
     return this.getHydratedConfig();
+  }
+
+  /**
+   * Applies a change made by the program itself (announcement, tournament, automation, "show now") to the stored
+   * config. Images stay references, so an unreadable image file can never be saved as "no image".
+   */
+  update(mutate: (cfg: TvDisplayConfig) => void): TvDisplayConfig {
+    const next = this.getRefConfig();
+    mutate(next);
+    return this.save(next);
+  }
+
+  /** A copy of the stored config with image references (`/tv-assets/<file>`) instead of image data. */
+  getRefConfig(): TvDisplayConfig {
+    return preprocessTvRefsForSanitize(structuredClone(this.storedConfig)) as TvDisplayConfig;
+  }
+
+  /**
+   * Saves an editor's draft (its `updatedAt` is the version it was made from). When the stored config changed meanwhile
+   * (an announcement, a tournament, an automation rule), the draft's changes are applied on top instead of undoing that.
+   */
+  saveDraft(draft: TvDisplayConfig): TvDisplayConfig {
+    const base = draft.updatedAt === this.getUpdatedAt() ? undefined : this.versions.get(draft.updatedAt);
+    if (!base) return this.save(draft);
+    return this.save(merge3(this.hydrate(base), draft, this.getHydratedConfig()));
   }
 
   /** `updatedAt` of the stored config; cheap (no image hydration). */
@@ -209,12 +246,17 @@ export class TvStore {
     const hash16 = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16);
     const filename = `${hash16}.${sig.ext}`;
     writeAssetAtomic(path.join(this.assetsDir, filename), bytes);
+    this.pendingImports.set(filename, Date.now());
     return { ref: `/tv-assets/${filename}`, contentType: sig.contentType, size: bytes.length };
   }
 
   /** Returns the config with image `@asset:<file>` hydrated as data URIs and video assets kept as `/tv-assets/<file>`. */
   getHydratedConfig(): TvDisplayConfig {
-    return this.mapConfigImages(this.storedConfig, (ref) => {
+    return this.hydrate(this.storedConfig);
+  }
+
+  private hydrate(cfg: TvDisplayConfig): TvDisplayConfig {
+    return this.mapConfigImages(cfg, (ref) => {
       if (isSafeMediaUrl(ref)) return ref;
       const m = ASSET_REF_RE.exec(ref);
       if (!m) return ref;
@@ -301,6 +343,11 @@ export class TvStore {
     return null;
   }
 
+  private rememberVersion(): void {
+    this.versions.set(this.getUpdatedAt(), this.storedConfig);
+    while (this.versions.size > 60) this.versions.delete(this.versions.keys().next().value as number);
+  }
+
   private mapConfigImages(cfg: TvDisplayConfig, transform: (val: string, kind: 'slide' | 'card') => string): TvDisplayConfig {
     const slides: TvSlide[] = cfg.slides.map((s) => ({
       ...s,
@@ -308,58 +355,67 @@ export class TvStore {
     }));
 
     const qrCards: TvQrCard[] = cfg.qrCards.map((c) => {
-      const next: TvQrCard = {
-        id: c.id,
-        enabled: c.enabled,
-        label: c.label,
-        ...(c.sublabel ? { sublabel: c.sublabel } : {}),
-        qrSource: c.qrSource,
-        ...(c.qrText ? { qrText: c.qrText } : {}),
-        bgType: c.bgType,
-        bgColor: c.bgColor,
-        ...(c.scope ? { scope: c.scope } : {}),
-      };
-      if (c.qrImageDataUrl) {
-        const mapped = transform(c.qrImageDataUrl.trim(), 'card');
-        if (mapped) next.qrImageDataUrl = mapped;
-      }
-      if (c.bgImageDataUrl) {
-        const mapped = transform(c.bgImageDataUrl.trim(), 'card');
-        if (mapped) next.bgImageDataUrl = mapped;
-      }
-      return next;
+      const { qrImageDataUrl, bgImageDataUrl, ...next } = c;
+      const qrImage = qrImageDataUrl ? transform(qrImageDataUrl.trim(), 'card') : '';
+      const bgImage = bgImageDataUrl ? transform(bgImageDataUrl.trim(), 'card') : '';
+      return { ...next, ...(qrImage ? { qrImageDataUrl: qrImage } : {}), ...(bgImage ? { bgImageDataUrl: bgImage } : {}) };
     });
 
+    // Everything else is copied as a whole: listing the fields here silently dropped each new one on save.
+    const { slides: _slides, qrCards: _qrCards, announcement, activeTournament, ...rest } = cfg;
     return {
+      ...structuredClone(rest),
       schemaVersion: TV_SCHEMA_VERSION,
-      updatedAt: cfg.updatedAt,
-      lang: cfg.lang,
-      defaultSlideDurationSec: cfg.defaultSlideDurationSec,
-      localServerEnabled: cfg.localServerEnabled,
-      localServerPort: cfg.localServerPort,
       autoPublish: cfg.autoPublish ?? true,
-      ...(cfg.seasonalTheme ? { seasonalTheme: cfg.seasonalTheme } : {}),
-      // Clock / free / busy switches: dropping them here made every TV fall back to the old per-scene counters.
-      ...(cfg.hud ? { hud: { ...cfg.hud } } : {}),
-      ...(cfg.ticker ? { ticker: structuredClone(cfg.ticker) } : {}),
-      ...(cfg.announcement ? { announcement: structuredClone(cfg.announcement) } : {}),
-      ...(cfg.announcementTemplates ? { announcementTemplates: [...cfg.announcementTemplates] } : {}),
-      ...(cfg.activeTournament ? { activeTournament: structuredClone(cfg.activeTournament) } : {}),
+      ...(announcement ? { announcement: structuredClone(announcement) } : {}),
+      ...(activeTournament ? { activeTournament: structuredClone(activeTournament) } : {}),
       slides,
       qrCards,
-      scenes: Array.isArray(cfg.scenes)
-        ? cfg.scenes.map((sc) => ({ ...sc, ...(sc.options ? { options: { ...sc.options } } : {}) }))
-        : [],
-      screens: Array.isArray(cfg.screens) ? structuredClone(cfg.screens) : [],
+    };
+  }
+
+  /**
+   * The editor sees an image whose file could not be read as "no image". Saving the same item with an empty image then
+   * means "unchanged", so its stored reference is put back while the file is unreadable.
+   */
+  private restoreUnreadableRefs(rawCfg: unknown): unknown {
+    if (!rawCfg || typeof rawCfg !== 'object' || Array.isArray(rawCfg)) return rawCfg;
+    const src = rawCfg as Record<string, unknown>;
+    const lostRef = (ref: string | undefined): string => {
+      const m = ref ? ASSET_REF_RE.exec(ref) : null;
+      return m && !this.resolveAsset(m[1].toLowerCase()) ? ref! : '';
+    };
+    const fix = <T extends { id: string }>(items: unknown, stored: T[], keys: Array<keyof T & string>): unknown => {
+      if (!Array.isArray(items)) return items;
+      return items.map((item) => {
+        if (!item || typeof item !== 'object') return item;
+        const rec = item as Record<string, unknown>;
+        const prev = stored.find((s) => s.id === rec.id);
+        if (!prev) return item;
+        const next = { ...rec };
+        for (const key of keys) {
+          if (!next[key]) {
+            const ref = lostRef(prev[key] as string | undefined);
+            if (ref) next[key] = ref;
+          }
+        }
+        return next;
+      });
+    };
+    return {
+      ...src,
+      slides: fix(src.slides, this.storedConfig.slides, ['imageDataUrl']),
+      qrCards: fix(src.qrCards, this.storedConfig.qrCards, ['qrImageDataUrl', 'bgImageDataUrl']),
     };
   }
 
   private pruneOrphanedAssets(referenced: Set<string>): void {
     if (!fs.existsSync(this.assetsDir)) return;
+    for (const [name, at] of this.pendingImports) if (Date.now() - at > PENDING_IMPORT_TTL_MS) this.pendingImports.delete(name);
     try {
       for (const entry of fs.readdirSync(this.assetsDir, { withFileTypes: true })) {
         if (!entry.isFile()) continue;
-        if (referenced.has(entry.name.toLowerCase())) continue;
+        if (referenced.has(entry.name.toLowerCase()) || this.pendingImports.has(entry.name.toLowerCase())) continue;
         try {
           fs.unlinkSync(path.join(this.assetsDir, entry.name));
         } catch {

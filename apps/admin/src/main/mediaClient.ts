@@ -13,6 +13,7 @@ import {
   type SiteSettings,
 } from '@vade/protocol';
 import type { MediaDeleteResult, MediaListResult, MediaUploadResult } from '../shared/api';
+import { L } from '../shared/l10n';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 /** A 404 for a /media/ key is remembered this long, so a dead URL does not hit the site on every kiosk request. */
@@ -47,7 +48,7 @@ export function mediaBytesMatchKey(key: string, bytes: Uint8Array): boolean {
   if (!sig || sig.ext !== m[2] || bytes.byteLength > sig.maxBytes) return false;
   return crypto.createHash('sha256').update(bytes).digest('hex').startsWith(m[1]);
 }
-const INSECURE_URL_ERROR = 'Токен передається лише через https:// (http — тільки для localhost)';
+const insecureUrlError = () => L`Токен передається лише через https:// (http — тільки для localhost)`;
 
 export interface MediaClientDeps {
   dataDir: string;
@@ -193,7 +194,7 @@ export class MediaClient {
     if (!sig) {
       return {
         ok: false,
-        error: `Непідтримуваний або пошкоджений файл${filenameHint ? `: ${filenameHint}` : ''}`,
+        error: L`Непідтримуваний або пошкоджений файл${filenameHint ? `: ${filenameHint}` : ''}`,
         ms: Date.now() - started,
       };
     }
@@ -201,7 +202,7 @@ export class MediaClient {
       const limitMb = Math.round(sig.maxBytes / (1024 * 1024));
       return {
         ok: false,
-        error: `Файл перевищує ліміт ${limitMb} МБ`,
+        error: L`Файл перевищує ліміт ${limitMb} МБ`,
         ms: Date.now() - started,
       };
     }
@@ -209,11 +210,11 @@ export class MediaClient {
     const site = this.d.getSiteSettings();
     const apiUrl = deriveMediaApiUrl(site.url);
     if (!apiUrl) {
-      return { ok: false, error: 'URL сайту не вказано або некоректний', ms: Date.now() - started };
+      return { ok: false, error: L`URL сайту не вказано або некоректний`, ms: Date.now() - started };
     }
 
     if (!isSecureTokenUrl(apiUrl)) {
-      return { ok: false, code: 'insecure_url', error: INSECURE_URL_ERROR, ms: Date.now() - started };
+      return { ok: false, code: 'insecure_url', error: insecureUrlError(), ms: Date.now() - started };
     }
 
     const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
@@ -296,7 +297,7 @@ export class MediaClient {
       const err = e as Error & { cause?: { code?: string } };
       return {
         ok: false,
-        error: err.name === 'TimeoutError' ? 'сайт не відповів вчасно' : (err.cause?.code ?? err.message),
+        error: err.name === 'TimeoutError' ? L`сайт не відповів вчасно` : (err.cause?.code ?? err.message),
         ms: Date.now() - started,
       };
     }
@@ -308,10 +309,10 @@ export class MediaClient {
     try {
       const stat = fs.statSync(filePath);
       if (!stat.isFile()) {
-        return { ok: false, error: 'Не є файлом', ms: Date.now() - started };
+        return { ok: false, error: L`Не є файлом`, ms: Date.now() - started };
       }
       if (stat.size > MEDIA_MAX_VIDEO_BYTES) {
-        return { ok: false, error: 'Файл перевищує максимальний ліміт 30 МБ', ms: Date.now() - started };
+        return { ok: false, error: L`Файл перевищує максимальний ліміт 30 МБ`, ms: Date.now() - started };
       }
       const bytes = fs.readFileSync(filePath);
       return await this.uploadBuffer(bytes, path.basename(filePath));
@@ -326,10 +327,10 @@ export class MediaClient {
     const site = this.d.getSiteSettings();
     const apiUrl = deriveMediaApiUrl(site.url);
     if (!apiUrl) {
-      return { ok: false, items: [], error: 'URL сайту не вказано або некоректний', ms: Date.now() - started };
+      return { ok: false, items: [], error: L`URL сайту не вказано або некоректний`, ms: Date.now() - started };
     }
     if (!isSecureTokenUrl(apiUrl)) {
-      return { ok: false, items: [], code: 'insecure_url', error: INSECURE_URL_ERROR, ms: Date.now() - started };
+      return { ok: false, items: [], code: 'insecure_url', error: insecureUrlError(), ms: Date.now() - started };
     }
 
     const timeoutMs = this.d.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -396,16 +397,16 @@ export class MediaClient {
     const started = Date.now();
     const key = extractMediaKey(keyOrUrl);
     if (!key) {
-      return { ok: false, error: 'Некоректний ключ медіафайлу', ms: Date.now() - started };
+      return { ok: false, error: L`Некоректний ключ медіафайлу`, ms: Date.now() - started };
     }
 
     const site = this.d.getSiteSettings();
     const apiUrl = deriveMediaApiUrl(site.url);
     if (!apiUrl) {
-      return { ok: false, error: 'URL сайту не вказано або некоректний', ms: Date.now() - started };
+      return { ok: false, error: L`URL сайту не вказано або некоректний`, ms: Date.now() - started };
     }
     if (!isSecureTokenUrl(apiUrl)) {
-      return { ok: false, code: 'insecure_url', error: INSECURE_URL_ERROR, ms: Date.now() - started };
+      return { ok: false, code: 'insecure_url', error: insecureUrlError(), ms: Date.now() - started };
     }
 
     const timeoutMs = this.d.timeoutMs ?? DEFAULT_TIMEOUT_MS;

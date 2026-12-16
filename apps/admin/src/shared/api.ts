@@ -13,7 +13,6 @@ import type {
   DiagScreenshotResult,
   DisplayActionResult,
   DisplayPowerState,
-  DisplayStatusResult,
   GamesInstallResult,
   GamesMoveResult,
   GamesUninstallResult,
@@ -38,6 +37,7 @@ import type {
   TvAnnouncementSeverity,
   TvAnnouncementText,
   TvDisplayConfig,
+  TvSceneType,
   UiPalette,
 } from '@vade/protocol';
 
@@ -390,6 +390,20 @@ export interface TvScreenStatus {
   userAgent?: string;
   kioskVersion?: string;
   lastSeen: string | null;
+  /** What the TV reports it shows right now (LAN TVs only) */
+  shown?: { sceneId: string; type: TvSceneType; /** Scene that should be on but has nothing to show */ emptySceneId?: string };
+}
+
+/** "Show now" on one TV: `sceneId` null returns it to its schedule; `minutes` null = until it is cleared. */
+export interface TvForceSceneRequest {
+  screenId: string;
+  sceneId: string | null;
+  minutes: number | null;
+}
+
+export interface TvForceSceneResult {
+  ok: boolean;
+  config?: TvDisplayConfig;
 }
 
 export interface TvScreenCommandResult {
@@ -733,6 +747,8 @@ export interface VadeApi {
   getTvServerLogs(): Promise<TvServerLogEntry[]>;
   listTvScreens(includeRemote?: boolean): Promise<TvScreensListResult>;
   sendTvScreenCommand(screenId: string, command: TvScreenCommand, opts?: { durationMs?: number; name?: string }): Promise<TvScreenCommandResult>;
+  /** Forces a scene on one TV (over its schedule) or clears it; takes effect at once, without the editor's draft. */
+  forceTvScene(req: TvForceSceneRequest): Promise<TvForceSceneResult>;
   onTvServerStatus(cb: (s: TvServerStatus) => void): () => void;
   onTvServerLogs(cb: (logs: TvServerLogEntry[]) => void): () => void;
   onTvScreens(cb: (screens: TvScreenStatus[]) => void): () => void;
@@ -749,7 +765,8 @@ export interface VadeApi {
   displayOpen(pcId: number, url: string): Promise<DisplayActionResult>;
   displayReload(pcId: number): Promise<DisplayActionResult>;
   displayPower(pcId: number, state: DisplayPowerState): Promise<DisplayActionResult>;
-  displayStatus(pcId: number): Promise<DisplayStatusResult>;
+  /** The main process asks before F5 reloads a window with unsaved changes. */
+  setDraftState(dirty: boolean): Promise<void>;
   getRulesConfig(): Promise<RulesConfig>;
   saveRulesConfig(cfg: RulesConfig): Promise<RulesConfig>;
   setRulesStopped(stopped: boolean): Promise<RulesConfig>;
@@ -788,6 +805,7 @@ export interface VadeApi {
 
 export const IPC = {
   appInfo: 'app:info',
+  draftState: 'app:draft-state',
   settingsGet: 'settings:get',
   settingsSave: 'settings:save',
   uiSetTheme: 'ui:set-theme',
@@ -870,6 +888,7 @@ export const IPC = {
   tvServerLogs: 'tv:server-logs',
   tvScreensList: 'tv:screens-list',
   tvScreenCommand: 'tv:screen-command',
+  tvForceScene: 'tv:force-scene',
   tvPublish: 'tv:publish',
   tvPublishStatus: 'tv:publish-status',
   tvCheckRemote: 'tv:check-remote',
@@ -882,7 +901,6 @@ export const IPC = {
   displayOpen: 'display:open',
   displayReload: 'display:reload',
   displayPower: 'display:power',
-  displayStatus: 'display:status',
   rulesGet: 'rules:get',
   rulesSave: 'rules:save',
   rulesSetStopped: 'rules:set-stopped',

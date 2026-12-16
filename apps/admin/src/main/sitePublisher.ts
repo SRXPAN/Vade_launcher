@@ -11,6 +11,7 @@ import {
   type SiteSettings,
 } from '@vade/protocol';
 import type { SiteAttempt, SiteEvent, SiteStatus, SiteTestResult } from '../shared/api';
+import { L } from '../shared/l10n';
 
 export interface PublisherDeps {
   getSettings(): SiteSettings;
@@ -195,9 +196,9 @@ export class SitePublisher extends EventEmitter<{ status: [SiteStatus] }> {
     const started = Date.now();
     try {
       const u = new URL(url);
-      if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('URL має починатися з https://');
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error(L`URL має починатися з https://`);
       if (!isSecureTokenUrl(u)) {
-        return { ok: false, error: 'insecure_url: токен передається лише через https:// (http — тільки для localhost)', ms: Date.now() - started };
+        return { ok: false, error: L`insecure_url: токен передається лише через https:// (http — тільки для localhost)`, ms: Date.now() - started };
       }
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -217,7 +218,7 @@ export class SitePublisher extends EventEmitter<{ status: [SiteStatus] }> {
       return { ok: res.ok, status: res.status, statusText: res.statusText, ms: Date.now() - started, ...(res.ok ? {} : { error: `HTTP ${res.status} ${res.statusText}`.trim() }) };
     } catch (e) {
       const err = e as Error & { cause?: { code?: string } };
-      const msg = err.name === 'TimeoutError' ? 'сайт не відповів за 10 с' : (err.cause?.code ?? err.message);
+      const msg = err.name === 'TimeoutError' ? L`сайт не відповів за 10 с` : (err.cause?.code ?? err.message);
       return { ok: false, error: msg, ms: Date.now() - started };
     }
   }

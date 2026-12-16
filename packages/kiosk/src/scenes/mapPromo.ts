@@ -1,3 +1,4 @@
+import { isForScreen, TV_LIMITS } from '../../../protocol/src/tv';
 import type { TvQrCardPayload } from '../config';
 import { esc } from '../i18n';
 import { applySlideCrop, buildSlidesHtml, createSlideCarousel } from './carousel';
@@ -117,11 +118,11 @@ export function createMapPromoScene(): KioskSceneModule {
       const slides = filterActiveSlides(state.activeSlides, state.kioskCfg, undefined, state.now.getTime(), state.timeZone);
       const cardsWithQr: Array<{ card: TvQrCardPayload; qrSrc: string }> = [];
       for (const c of Array.isArray(state.cfg.qrCards) ? state.cfg.qrCards : []) {
-        if (!isCardForScreen(c, state.kioskCfg.mode)) continue;
+        if (!isCardForScreen(c, state.kioskCfg.mode) || !isForScreen(c, state.screenId)) continue;
         const qrSrc = resolveQrSrc(c, state.kioskCfg, state.screenId, state.qrApi);
         if (!qrSrc) continue;
         cardsWithQr.push({ card: c, qrSrc });
-        if (cardsWithQr.length >= 4) break;
+        if (cardsWithQr.length >= TV_LIMITS.maxQrCardsPerScreen) break;
       }
 
       const refSig = (v: unknown): string => {
@@ -131,7 +132,7 @@ export function createMapPromoScene(): KioskSceneModule {
       const cardsSig = cardsWithQr
         .map(
           ({ card: c }) =>
-            `${c.id}:${c.enabled}:${c.scope || 'both'}:${c.label}:${c.sublabel}:${c.qrSource}:${c.qrText}:${c.bgType}:${c.bgColor}:${c.accentColor || ''}:${refSig(c.qrImageDataUrl)}:${refSig(c.bgImageDataUrl)}`,
+            `${c.id}:${c.enabled}:${c.scope || 'both'}:${c.label}:${c.sublabel}:${c.qrSource}:${c.qrText}:${c.bgType}:${c.bgColor}:${c.accentColor || ''}:${(c.screens || []).join(',')}:${refSig(c.qrImageDataUrl)}:${refSig(c.bgImageDataUrl)}`,
         )
         .join('|');
       const sig = `${state.scene.id}:${state.screenId}:${state.kioskCfg.siteUrl}:${state.cfg.lang}:${state.cfg.defaultSlideDurationSec}:${slideSignature(slides, cardsSig)}`;
@@ -159,7 +160,7 @@ export function createMapPromoScene(): KioskSceneModule {
         bannersEl.innerHTML = `${slidesHtml}${dotsHtml}<div class="tv-slide__bar-track"><div class="tv-slide__bar"></div></div>`;
         applySlideCrop(bannersEl, slides);
         const defaultSec = Math.min(30, Math.max(5, Number(state.cfg.defaultSlideDurationSec) || 8));
-        carousel.start(slides, defaultSec);
+        carousel.start(slides, defaultSec, () => state.onMediaBroken?.(slides));
       } else {
         bannersEl.innerHTML = `
           <div class="tv-promo-fallback">

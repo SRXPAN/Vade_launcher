@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { AppSettings, AutomationRule, PcRecord, PcRuntime, SiteContentHours } from '@vade/protocol';
+import { localizeMessage } from '../../shared/l10n';
 import { api } from '../api';
 import { HallLegend, HallMini, type HallPcLook, type HallTone } from './HallMini';
 import {
@@ -48,6 +49,7 @@ import {
   type SkipReason,
   type Tr,
 } from './rulesPlan';
+import { VizPanel } from './VizPanel';
 import './rules.css';
 
 export interface RuleVizData {
@@ -491,33 +493,31 @@ export function RuleVizBody({ rule, data, tr }: { rule: AutomationRule; data: Ru
 }
 
 /** Page panel: pick a rule, see it as a diagram, check it against the hall right now. */
-export function RuleVizSection(props: { rules: AutomationRule[]; selectedId: string | null; onSelect: (id: string) => void; data: RuleVizData; tr: Tr }) {
+export function RuleVizSection(props: { rules: AutomationRule[]; selectedId: string | null; onSelect: (id: string) => void; data: RuleVizData; revealTick?: number; tr: Tr }) {
   const { rules, tr } = props;
   const rule = rules.find((r) => r.id === props.selectedId) ?? rules[0];
   if (rules.length === 0) return null;
   return (
-    <section className="section rviz-section" id="rules-viz">
-      <div className="rviz-section-head">
-        <h2>
-          <Workflow size={16} /> {tr('rulesViz.panel.title')}
-        </h2>
-        <span className="dim">{tr('rulesViz.panel.sub')}</span>
-      </div>
-      <div className="rviz-chips">
-        {rules.map((r) => (
-          <button key={r.id} type="button" className={`viz-chip${r.id === rule?.id ? ' active' : ''}`} onClick={() => props.onSelect(r.id)}>
-            <i className={`rviz-dot${r.enabled ? ' on' : ''}`} />
-            {r.name}
-          </button>
-        ))}
-      </div>
-      {rule && (
+    <VizPanel id="rules" icon={<Workflow size={17} />} title={tr('rulesViz.panel.title')} hint={tr('rulesViz.panel.sub')} revealTick={props.revealTick}>
+      {() => (
         <>
-          {!rule.enabled && <div className="rviz-note">{tr('rulesViz.panel.disabled')}</div>}
-          <RuleVizBody key={rule.id} rule={rule} data={props.data} tr={tr} />
+          <div className="rviz-chips">
+            {rules.map((r) => (
+              <button key={r.id} type="button" className={`viz-chip${r.id === rule?.id ? ' active' : ''}`} onClick={() => props.onSelect(r.id)}>
+                <i className={`rviz-dot${r.enabled ? ' on' : ''}`} />
+                {localizeMessage(r.name)}
+              </button>
+            ))}
+          </div>
+          {rule && (
+            <>
+              {!rule.enabled && <div className="rviz-note">{tr('rulesViz.panel.disabled')}</div>}
+              <RuleVizBody key={rule.id} rule={rule} data={props.data} tr={tr} />
+            </>
+          )}
         </>
       )}
-    </section>
+    </VizPanel>
   );
 }
 

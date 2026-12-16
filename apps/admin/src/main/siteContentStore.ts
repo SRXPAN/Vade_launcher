@@ -6,6 +6,7 @@ import {
   sanitizeSiteContent,
   type SiteContent,
 } from '@vade/protocol';
+import { L } from '../shared/l10n';
 
 function writeAtomicWithBak(file: string, content: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -78,12 +79,12 @@ export class SiteContentStore {
   save(raw: unknown): SiteContent {
     const clean = sanitizeSiteContent(raw);
     if (!clean) {
-      throw new Error('Некоректний формат контенту сайту');
+      throw new Error(L`Некоректний формат контенту сайту`);
     }
     const compactBytes = Buffer.byteLength(JSON.stringify(clean), 'utf8');
     if (compactBytes > MAX_SITE_CONTENT_BYTES) {
       throw new Error(
-        `Розмір контенту сайту (${Math.ceil(compactBytes / 1024)} КБ) перевищує ліміт ${Math.round(MAX_SITE_CONTENT_BYTES / 1024)} КБ`,
+        L`Розмір контенту сайту (${Math.ceil(compactBytes / 1024)} КБ) перевищує ліміт ${Math.round(MAX_SITE_CONTENT_BYTES / 1024)} КБ`,
       );
     }
     this.content = clean;

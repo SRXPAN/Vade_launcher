@@ -341,6 +341,7 @@ export type AuditAction =
   | 'tv.video_import'
   | 'site.content_save'
   | 'tv.screen_command'
+  | 'tv.force_scene'
   | 'tv.announce'
   | 'tournament.start'
   | 'tournament.finish'
@@ -856,7 +857,7 @@ export type TvSeasonalTheme =
   | 'stars'
   | 'cyber';
 
-/** What the TV shows besides the hall: the clock and the free / busy PC counters (one setting for every screen). */
+/** What the TV shows besides the hall: the clock and the free / busy PC counters (a screen can have its own). */
 export interface TvHudConfig {
   showClock: boolean;
   showFreeCount: boolean;
@@ -931,16 +932,30 @@ export interface TvSceneOptions {
   showClock?: boolean;
   largeCounters?: boolean;
   tournamentId?: string;
+  /** Prices scene: both blocks (default), only the hourly zones, or only the packages */
+  pricesView?: TvPricesView;
+  /** Prices scene: only these zones (tvZoneKey of the zone name); missing = every zone */
+  priceZones?: string[];
 }
 
-export interface TvScene {
+export type TvPricesView = 'all' | 'zones' | 'packages';
+
+/**
+ * Which TVs show an item (banner, scene, QR card, ticker line, schedule rule, announcement): screen ids.
+ * Missing or empty = every TV; TV_TARGET_NOBODY as the only id = no TV.
+ */
+export interface TvScreenTargeted {
+  screens?: string[];
+}
+
+export interface TvScene extends TvScreenTargeted {
   id: string;
   name: string;
   type: TvSceneType;
   options?: TvSceneOptions;
 }
 
-export interface TvSlide {
+export interface TvSlide extends TvScreenTargeted {
   id: string;
   enabled: boolean;
   imageDataUrl: string;
@@ -959,13 +974,11 @@ export interface TvSlide {
   zoom?: number;
   /** cover (default): fill the frame, cropping; contain: the whole picture, the rest filled with its blurred copy */
   fit?: TvSlideFit;
-  /** Show only on these TVs (screen ids); missing / empty = every TV */
-  screens?: string[];
 }
 
 export type TvSlideFit = 'cover' | 'contain';
 
-export interface TvQrCard {
+export interface TvQrCard extends TvScreenTargeted {
   id: string;
   enabled: boolean;
   label: string;
@@ -986,12 +999,24 @@ export interface TvScreenScheduleRule {
   sceneId: string;
 }
 
+/** A rule of the shared schedule: the same as a screen's own rule, plus the TVs it applies to. */
+export interface TvScheduleRule extends TvScreenScheduleRule, TvScreenTargeted {}
+
+/** A scene forced on one TV ("show now", a running tournament): wins over the schedule until `until` (null = until cleared). */
+export interface TvScreenOverride {
+  sceneId: string;
+  until: string | null;
+}
+
 export interface TvScreenConfig {
   id: string;
   name: string;
   sceneId: string;
   schedule?: TvScreenScheduleRule[];
   seasonalTheme?: TvSeasonalTheme;
+  /** Own clock / counter switches; missing = the common ones */
+  hud?: TvHudConfig;
+  override?: TvScreenOverride;
 }
 
 export interface TvTickerText {
@@ -1000,10 +1025,19 @@ export interface TvTickerText {
   en?: string;
 }
 
-export interface TvTickerConfig {
+/** One more line of the running ticker, with its own TVs. */
+export interface TvTickerItem extends TvScreenTargeted {
+  id: string;
+  enabled: boolean;
+  text: TvTickerText;
+}
+
+export interface TvTickerConfig extends TvScreenTargeted {
   enabled: boolean;
   speed: number;
+  /** The main line (`screens` of the ticker are the TVs of this line) */
   text: TvTickerText;
+  items?: TvTickerItem[];
 }
 
 export interface TvDisplayConfig {
@@ -1025,6 +1059,8 @@ export interface TvDisplayConfig {
   qrCards: TvQrCard[];
   scenes: TvScene[];
   screens: TvScreenConfig[];
+  /** Shared schedule: checked after a screen's own `schedule`, the first matching rule wins */
+  schedule?: TvScheduleRule[];
 }
 
 /**
@@ -1036,6 +1072,8 @@ export interface PublicTvScreenConfig {
   sceneId: string;
   schedule?: TvScreenScheduleRule[];
   seasonalTheme?: TvSeasonalTheme;
+  hud?: TvHudConfig;
+  override?: TvScreenOverride;
 }
 
 /** A scene as published to the website: no name (an editor label that stays in the LAN). */
@@ -1043,7 +1081,7 @@ export type PublicTvScene = Omit<TvScene, 'name'>;
 
 export type PublicTvDisplayConfig = Omit<
   TvDisplayConfig,
-  'localServerEnabled' | 'localServerPort' | 'autoPublish' | 'announcementTemplates' | 'screens' | 'scenes'
+  'localServerEnabled' | 'localServerPort' | 'autoPublish' | 'announcementTemplates' | 'screens' | 'scenes' | 'schedule'
 > & {
   /** Missing in configs stored by schemaVersion 1/2 launchers: readers treat it as one map_promo scene. */
   scenes?: PublicTvScene[];

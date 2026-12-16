@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   appendTvQrUtm,
+  applySceneFallback,
   autoSeasonalTheme,
   DEFAULT_ANNOUNCEMENT_TEMPLATES,
   DEFAULT_TV_PORT,
@@ -13,6 +14,9 @@ import {
   deriveTvHeartbeatUrl,
   effectiveTvHud,
   encodeQrMatrix,
+  filterTvConfigForScreen,
+  forceTvScene,
+  isForScreen,
   isSafePublicTvImageRef,
   isSafeQrText,
   isSafeTvImageRef,
@@ -21,13 +25,25 @@ import {
   isSlideInDateWindow,
   isValidTvScreenId,
   isWifiQrText,
+  listTvScheduleRules,
   looksLikeWifiLabel,
+  merge3,
+  pruneExpiredOverrides,
+  removeScreenFromTargets,
   qrToSvg,
   orthodoxEaster,
   qrToSvgDataUrl,
   resolveActiveAnnouncement,
+  resolvePricesView,
   resolveScreenState,
+  resolveTickerLines,
   resolveTvHud,
+  selectPriceItems,
+  setTvScheduleRules,
+  switchTvScene,
+  TV_FALLBACK_SCENE_ID,
+  TV_TARGET_NOBODY,
+  tvZoneKey,
   sanitizeTvHud,
   TV_ANIMATED_THEMES,
   westernEaster,
@@ -116,7 +132,7 @@ describe('TV Display config contracts', () => {
       defaultSlideDurationSec: 999,
       localServerEnabled: false,
       localServerPort: 80,
-      slides: Array.from({ length: 12 }, (_, i) => ({
+      slides: Array.from({ length: TV_LIMITS.maxSlides + 4 }, (_, i) => ({
         id: i < 2 ? 'dup' : `s-${i}`,
         enabled: i !== 1,
         imageDataUrl: i === 0 ? validPng : i === 2 ? 'javascript:alert(1)' : '/tv-assets/0123456789abcdef.webp',
@@ -125,7 +141,7 @@ describe('TV Display config contracts', () => {
         subtitle: '  Promo  ',
         durationSec: 2,
       })),
-      qrCards: Array.from({ length: 7 }, (_, i) => ({
+      qrCards: Array.from({ length: TV_LIMITS.maxQrCards + 3 }, (_, i) => ({
         id: 'card',
         enabled: true,
         label: `Card ${i}`,
@@ -208,8 +224,6 @@ describe('TV Display config contracts', () => {
     expect(sanitized.qrCards.map((c) => c.scope)).toEqual(['both', 'lan', 'lan', 'public']);
 
     // Explicitly marked 'public'/'both' non-Wi-Fi cards keep their valid scopes.
-    // sanitizeTvConfig keeps at most TV_LIMITS.maxQrCards cards, so the five cards are checked in two batches
-    // (a single 5-card config would silently drop the trailing 'both' card).
     const explicitCards = [
       { id: 'lan-only', label: 'LAN Note', qrSource: 'generate', qrText: 'Rule #1', scope: 'lan' },
       { id: 'wifi-forced-pub', label: 'WiFi pub', qrSource: 'generate', qrText: 'WIFI:T:WPA;S:ClubNet;P:Secret99;;', scope: 'public' },
@@ -217,7 +231,6 @@ describe('TV Display config contracts', () => {
       { id: 'pub', label: 'Instagram', qrSource: 'generate', qrText: 'https://instagram.com/vade', scope: 'public' },
       { id: 'both', label: 'Telegram', qrSource: 'generate', qrText: 'https://t.me/vade', scope: 'both' },
     ];
-    expect(explicitCards.length).toBeGreaterThan(TV_LIMITS.maxQrCards);
     const explicitBatches = [explicitCards.slice(0, 3), explicitCards.slice(3)].map((qrCards) =>
       sanitizeTvConfig({ updatedAt: 1700000556, localServerEnabled: true, localServerPort: 7425, qrCards }),
     );
@@ -1238,5 +1251,269 @@ describe('TV screen HUD (clock / counters) and animations', () => {
     const pub = toPublicTvConfig(clean);
     expect(pub.hud).toEqual({ showClock: true, showFreeCount: true, showBusyCount: false });
     expect(sanitizePublicTvConfig({ hud: { showClock: 'true', note: 'private' } }).hud).toEqual({ showClock: false, showFreeCount: false, showBusyCount: false });
+  });
+});
+
+describe('content targeting by screen', () => {
+  const IMG = '/media/0123456789abcdef01234567.webp';
+  const build = (over: Record<string, unknown> = {}) =>
+    sanitizeTvConfig({
+      updatedAt: 5,
+      slides: [
+        { id: 'all', imageDataUrl: IMG },
+        { id: 'one', imageDataUrl: IMG, screens: ['tv-1', 'tv-2'] },
+        { id: 'three', imageDataUrl: IMG, screens: ['tv-3'] },
+      ],
+      qrCards: [
+        { id: 'q-all', label: 'A', qrText: 'https://a.pl' },
+        { id: 'q-1', label: 'B', qrText: 'https://b.pl', screens: ['tv-1'] },
+      ],
+      scenes: [
+        { id: 'map', name: 'Map', type: 'map_promo' },
+        { id: 'promo', name: 'Promo', type: 'promo_full' },
+        { id: 'vip', name: 'VIP prices', type: 'prices', screens: ['tv-3'] },
+      ],
+      screens: [
+        { id: 'tv-1', name: 'One', sceneId: 'map' },
+        { id: 'tv-2', name: 'Two', sceneId: 'promo' },
+        { id: 'tv-3', name: 'Three', sceneId: 'vip' },
+      ],
+      ticker: {
+        enabled: true,
+        speed: 70,
+        text: { pl: 'common', ua: 'спільний' },
+        items: [
+          { id: 'l1', text: { pl: 'only one' }, screens: ['tv-1'] },
+          { id: 'l2', text: { pl: 'off' }, enabled: false },
+        ],
+      },
+      schedule: [
+        { days: [], from: '10:00', to: '12:00', sceneId: 'promo', screens: ['tv-1', 'tv-3'] },
+        { days: [], from: '10:00', to: '12:00', sceneId: 'map' },
+      ],
+      ...over,
+    });
+
+  it('configs saved before targeting existed mean "every TV"', () => {
+    const old = sanitizeTvConfig({
+      slides: [{ id: 'a', imageDataUrl: IMG }],
+      qrCards: [{ id: 'q', label: 'x', qrText: 'https://a.pl' }],
+      scenes: [{ id: 'map', name: 'Map', type: 'map_promo' }],
+      screens: [{ id: 'tv-1', name: '', sceneId: 'map' }],
+      ticker: { enabled: true, speed: 70, text: { pl: 'hej' } },
+    });
+    expect(old.ticker).toEqual({ enabled: true, speed: 70, text: { pl: 'hej' } });
+    for (const item of [old.slides[0], old.qrCards[0], old.scenes[0], old.ticker!]) {
+      expect(item).not.toHaveProperty('screens');
+      expect(isForScreen(item, 'anything')).toBe(true);
+    }
+    expect(old).not.toHaveProperty('schedule');
+    expect(sanitizeTvConfig(JSON.parse(JSON.stringify(old)))).toEqual(old);
+  });
+
+  it('a list without one valid id shows the item nowhere, never everywhere', () => {
+    const cfg = sanitizeTvConfig({ slides: [{ id: 'a', imageDataUrl: IMG, screens: ['bad id!', 7] }, { id: 'b', imageDataUrl: IMG, screens: [] }] });
+    expect(cfg.slides[0].screens).toEqual([TV_TARGET_NOBODY]);
+    expect(isForScreen(cfg.slides[0], 'default')).toBe(false);
+    expect(isForScreen(cfg.slides[0], TV_TARGET_NOBODY)).toBe(false);
+    expect(sanitizeTvConfig(cfg).slides[0].screens).toEqual([TV_TARGET_NOBODY]);
+    expect(cfg.slides[1]).not.toHaveProperty('screens');
+    expect(isValidTvScreenId(TV_TARGET_NOBODY)).toBe(false);
+  });
+
+  it('a deleted TV leaves the lists; an item made only for it is shown nowhere', () => {
+    expect(removeScreenFromTargets(undefined, 'tv-1')).toBeUndefined();
+    expect(removeScreenFromTargets(['tv-1', 'tv-2'], 'tv-1')).toEqual(['tv-2']);
+    expect(removeScreenFromTargets(['tv-1'], 'tv-1')).toEqual([TV_TARGET_NOBODY]);
+  });
+
+  it('filterTvConfigForScreen: a TV receives only its own banners, scenes, cards, ticker lines, rules and record', () => {
+    const cfg = build();
+    const one = filterTvConfigForScreen(cfg, 'tv-1');
+    expect(one.slides.map((s) => s.id)).toEqual(['all', 'one']);
+    expect(one.qrCards.map((c) => c.id)).toEqual(['q-all', 'q-1']);
+    expect(one.scenes.map((s) => s.id)).toEqual(['map', 'promo']);
+    expect(one.screens.map((s) => s.id)).toEqual(['tv-1']);
+    expect(one.screens[0].schedule?.map((r) => r.sceneId)).toEqual(['promo', 'map']);
+    expect(one).not.toHaveProperty('schedule');
+    expect(resolveTickerLines(one.ticker, 'tv-1', 'pl')).toEqual(['common', 'only one']);
+
+    const three = filterTvConfigForScreen(cfg, 'tv-3');
+    expect(three.slides.map((s) => s.id)).toEqual(['all', 'three']);
+    expect(three.scenes.map((s) => s.id)).toEqual(['map', 'promo', 'vip']);
+    expect(resolveTickerLines(three.ticker, 'tv-3', 'uk')).toEqual(['спільний']);
+
+    // a TV nobody registered gets the common content and the rules made for every TV
+    const unknown = filterTvConfigForScreen(cfg, 'new-tv');
+    expect(unknown.slides.map((s) => s.id)).toEqual(['all']);
+    expect(unknown.screens).toEqual([{ id: 'new-tv', name: '', sceneId: 'map', schedule: [{ days: [], from: '10:00', to: '12:00', sceneId: 'map' }] }]);
+    expect(cfg).toEqual(build());
+  });
+
+  it('filtering first gives the same picture as filtering in the kiosk', () => {
+    const cfg = build();
+    for (const at of ['2026-12-15T10:30:00Z', '2026-12-15T15:00:00Z']) {
+      for (const id of ['tv-1', 'tv-2', 'tv-3', 'new-tv']) {
+        const whole = resolveScreenState(cfg, id, at);
+        const own = resolveScreenState(filterTvConfigForScreen(cfg, id), id, at);
+        expect(own.scene.id).toBe(whole.scene.id);
+        expect(own.slides.map((s) => s.id)).toEqual(whole.slides.map((s) => s.id));
+      }
+    }
+  });
+
+  it('a scene meant for other TVs is skipped, in the schedule and as the main scene', () => {
+    const cfg = build({ screens: [{ id: 'tv-1', name: '', sceneId: 'vip' }], schedule: [{ days: [], from: '00:00', to: '00:00', sceneId: 'vip' }] });
+    expect(resolveScreenState(cfg, 'tv-1').scene.id).toBe('map');
+    expect(resolveScreenState(cfg, 'tv-3').scene.id).toBe('vip');
+  });
+
+  it('the website gets targets, forced scenes and each screen with its full schedule, but no shared list or names', () => {
+    const cfg = build();
+    forceTvScene(cfg, 'tv-2', 'map', null);
+    const pub = toPublicTvConfig(cfg);
+    expect(pub).not.toHaveProperty('schedule');
+    expect(pub.screens?.find((s) => s.id === 'tv-1')?.schedule).toHaveLength(2);
+    expect(pub.screens?.find((s) => s.id === 'tv-2')).toMatchObject({ override: { sceneId: 'map', until: null } });
+    expect(pub.scenes?.find((s) => s.id === 'vip')?.screens).toEqual(['tv-3']);
+    expect(pub.qrCards.find((c) => c.id === 'q-1')?.screens).toEqual(['tv-1']);
+    expect(pub.ticker?.items).toEqual([{ id: 'l1', enabled: true, text: { pl: 'only one' }, screens: ['tv-1'] }]);
+    expect(JSON.stringify(pub)).not.toMatch(/One|Two|VIP prices/);
+    expect(sanitizePublicTvConfig(pub)).toEqual(pub);
+  });
+
+  it('ticker lines with Wi-Fi details never leave the hall', () => {
+    const cfg = build({ ticker: { enabled: true, speed: 70, text: {}, items: [{ id: 'w', text: { pl: 'WIFI:T:WPA;S:a;P:b;;', en: 'Wi-Fi password: 123' } }] } });
+    expect(resolveTickerLines(cfg.ticker, 'tv-1', 'pl')).toHaveLength(1);
+    expect(toPublicTvConfig(cfg).ticker).toEqual({ enabled: true, speed: 70, text: {} });
+  });
+
+  it('a screen can have its own clock and counters', () => {
+    const cfg = build({ hud: { showClock: true }, screens: [{ id: 'tv-1', sceneId: 'map', hud: { showFreeCount: true } }, { id: 'tv-2', sceneId: 'map' }] });
+    expect(resolveTvHud(cfg, null, 'tv-1')).toEqual({ clock: false, free: true, busy: false });
+    expect(resolveTvHud(cfg, null, 'tv-2')).toEqual({ clock: true, free: false, busy: false });
+    expect(toPublicTvConfig(cfg).screens?.[0].hud).toEqual({ showClock: false, showFreeCount: true, showBusyCount: false });
+  });
+
+  it('one schedule list: own rules of the screens and shared rules, stored without duplicates', () => {
+    const cfg = build({ screens: [{ id: 'tv-1', name: '', sceneId: 'map', schedule: [{ days: [1], from: '08:00', to: '09:00', sceneId: 'promo' }] }], schedule: [{ days: [], from: '20:00', to: '21:00', sceneId: 'promo' }] });
+    const rules = listTvScheduleRules(cfg);
+    expect(rules.map((r) => r.screens)).toEqual([['tv-1'], undefined]);
+    setTvScheduleRules(cfg, rules);
+    expect(cfg.screens[0]).not.toHaveProperty('schedule');
+    expect(listTvScheduleRules(sanitizeTvConfig(cfg))).toEqual(rules);
+    setTvScheduleRules(cfg, []);
+    expect(cfg).not.toHaveProperty('schedule');
+  });
+});
+
+describe('forced scenes and the safe fallback', () => {
+  const NOW = Date.parse('2026-12-15T10:30:00Z'); // 11:30 in Warsaw
+  const IMG = '/media/0123456789abcdef01234567.webp';
+  const build = () =>
+    sanitizeTvConfig({
+      scenes: [
+        { id: 'map', name: 'Map', type: 'map_promo' },
+        { id: 'price', name: 'Prices', type: 'prices' },
+        { id: 'promo', name: 'Promo', type: 'promo_full' },
+        { id: 'cup', name: 'Cup', type: 'tournament' },
+        { id: 'other', name: 'Other TV', type: 'map_only', screens: ['tv-2'] },
+      ],
+      screens: [{ id: 'tv-1', name: '', sceneId: 'map', schedule: [{ days: [], from: '11:00', to: '13:00', sceneId: 'price' }] }],
+    });
+
+  it('a forced scene wins over the schedule until its time, then the schedule is back', () => {
+    const cfg = build();
+    expect(resolveScreenState(cfg, 'tv-1', NOW).scene.id).toBe('price');
+    expect(forceTvScene(cfg, 'tv-1', 'cup', 30, NOW)).toBe(true);
+    const forced = resolveScreenState(cfg, 'tv-1', NOW);
+    expect(forced.scene.id).toBe('cup');
+    expect(forced.override?.until).toBe('2026-12-15T11:00:00.000Z');
+    expect(resolveScreenState(cfg, 'tv-1', NOW + 31 * 60_000).scene.id).toBe('price');
+    pruneExpiredOverrides(cfg.screens, NOW + 31 * 60_000);
+    expect(cfg.screens[0]).not.toHaveProperty('override');
+  });
+
+  it('refuses unknown scenes and scenes of other TVs; registers a new TV; clears', () => {
+    const cfg = build();
+    expect(forceTvScene(cfg, 'tv-1', 'nope', null)).toBe(false);
+    expect(forceTvScene(cfg, 'tv-1', 'other', null)).toBe(false);
+    expect(forceTvScene(cfg, 'tv-9', 'promo', null)).toBe(true);
+    expect(cfg.screens.map((s) => s.id)).toEqual(['tv-1', 'tv-9']);
+    expect(forceTvScene(cfg, 'tv-9', null, null)).toBe(true);
+    expect(forceTvScene(cfg, 'tv-9', null, null)).toBe(false);
+  });
+
+  it('an override with an unreadable end is dropped, not kept forever', () => {
+    const raw = (until: unknown) => sanitizeTvConfig({ ...build(), screens: [{ id: 'tv-1', sceneId: 'map', override: { sceneId: 'cup', until } }] }).screens[0].override;
+    expect(raw('soon')).toBeUndefined();
+    expect(raw(null)).toEqual({ sceneId: 'cup', until: null });
+  });
+
+  it('switchTvScene makes the new scene visible now and hands over to the next rule', () => {
+    const cfg = build();
+    expect(switchTvScene(cfg, 'tv-1', 'promo', NOW)).toBe(true);
+    expect(cfg.screens[0]).toMatchObject({ sceneId: 'promo', override: { sceneId: 'promo', until: '2026-12-15T12:00:00.000Z' } });
+    // outside the schedule no force is needed
+    const later = Date.parse('2026-12-15T14:00:00Z');
+    expect(switchTvScene(cfg, 'tv-1', 'map', later)).toBe(true);
+    expect(cfg.screens[0]).not.toHaveProperty('override');
+  });
+
+  it('an empty scene is replaced by one with content, at the end by the hall map', () => {
+    const cfg = build();
+    cfg.screens[0] = { id: 'tv-1', name: '', sceneId: 'promo' };
+    const at = (facts = {}, c = cfg) => applySceneFallback(c, resolveScreenState(c, 'tv-1', NOW), facts, NOW);
+    expect(at()).toMatchObject({ scene: { id: 'map' }, emptyScene: { id: 'promo' } });
+    cfg.slides.push({ id: 's', enabled: true, imageDataUrl: IMG, mode: 'image_only', screens: ['tv-2'] });
+    expect(at().scene.id).toBe('map');
+    cfg.slides[0].screens = ['tv-1'];
+    expect(at()).toMatchObject({ scene: { id: 'promo' }, emptyScene: null });
+
+    cfg.screens[0].sceneId = 'cup';
+    expect(at().emptyScene).toBeNull(); // not known yet: no jump while the page loads
+    expect(at({ hasTournament: false }).scene.id).toBe('map');
+
+    const only = sanitizeTvConfig({ scenes: [{ id: 'live', name: 'Live', type: 'stream' }], screens: [{ id: 'tv-1', sceneId: 'live' }] });
+    expect(at({ hasStream: false }, only).scene).toEqual({ id: TV_FALLBACK_SCENE_ID, type: 'map_only' });
+    const prices = sanitizeTvConfig({ scenes: [{ id: 'p', name: 'P', type: 'prices' }] });
+    expect(at({ content: null }, prices).scene.id).toBe(TV_FALLBACK_SCENE_ID);
+    expect(at({ content: { packages: [{ name: 'Night' }] } }, prices).emptyScene).toBeNull();
+  });
+
+  it('price lists: view, zone filter, and a filter that matches nothing any more', () => {
+    const content = { zones: [{ name: { pl: ' Standard ', uk: 'Стандарт' } }, { name: 'VIP  Room' }], packages: [{ name: 'Night' }] };
+    const names = (o: object) => selectPriceItems<{ name: unknown }, { name: unknown }>(content, o);
+    expect(tvZoneKey(content.zones[0].name)).toBe('standard');
+    expect(names({}).zones).toHaveLength(2);
+    expect(names({ priceZones: ['vip room'] }).zones).toEqual([content.zones[1]]);
+    expect(names({ priceZones: ['gone'] }).zones).toHaveLength(2);
+    expect(names({ pricesView: 'packages' })).toEqual({ zones: [], packages: content.packages });
+    expect(names({ showPackages: false }).packages).toEqual([]);
+    expect(resolvePricesView({ showPackages: false, pricesView: 'all' })).toBe('zones');
+    const scene = sanitizeScenes([{ id: 'p', name: 'P', type: 'prices', options: { pricesView: 'packages', priceZones: [' VIP  Room ', 'vip room', ''] } }])[0];
+    expect(scene.options).toEqual({ pricesView: 'packages', priceZones: ['vip room'] });
+  });
+});
+
+describe('merge3 (editor draft over a changed config)', () => {
+  it('keeps both sides, item by item, and the editor wins a real conflict', () => {
+    const base = { lang: 'pl', ann: null as string | null, slides: [{ id: 'a', t: 1 }, { id: 'b', t: 1 }, { id: 'c', t: 1 }], hud: { x: 1, y: 1 } };
+    const mine = { ...base, lang: 'en', slides: [{ id: 'b', t: 5 }, { id: 'a', t: 1 }, { id: 'n', t: 9 }], hud: { x: 2, y: 1 } };
+    const theirs = { ...base, lang: 'ua', ann: 'Fire drill', slides: [{ id: 'a', t: 7 }, { id: 'b', t: 1 }, { id: 'c', t: 1 }, { id: 'z', t: 3 }], hud: { x: 1, y: 3 } };
+    expect(merge3(base, mine, theirs)).toEqual({
+      lang: 'en',
+      ann: 'Fire drill',
+      slides: [{ id: 'b', t: 5 }, { id: 'a', t: 7 }, { id: 'n', t: 9 }, { id: 'z', t: 3 }],
+      hud: { x: 2, y: 3 },
+    });
+    expect(merge3(base, base, theirs)).toBe(theirs);
+    expect(merge3(base, mine, base)).toBe(mine);
+  });
+
+  it('an item edited here survives its deletion there; an untouched one goes; removed fields stay removed', () => {
+    const base = { l: [{ id: 1, v: 1 }, { id: 2, v: 1 }], opt: { a: 1 } as { a?: number } };
+    expect(merge3(base, { ...base, l: [{ id: 1, v: 2 }, { id: 2, v: 1 }] }, { ...base, l: [] }).l).toEqual([{ id: 1, v: 2 }]);
+    expect(merge3(base, { ...base, opt: {} }, { ...base, l: [] })).toEqual({ l: [], opt: {} });
   });
 });

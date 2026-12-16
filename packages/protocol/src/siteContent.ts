@@ -6,6 +6,8 @@ export const SITE_CONTENT_SCHEMA_VERSION = 1 as const;
 export const SUPPORTED_SITE_CONTENT_SCHEMA_VERSIONS = [1] as const;
 export const MAX_SITE_CONTENT_BYTES = 64 * 1024;
 export const MAX_SITE_CONTENT_VERSIONS = 30;
+/** Longer lists are cut on save: the editors stop adding at the same numbers. */
+export const SITE_CONTENT_LIMITS = { zones: 16, packages: 16, zoneRates: 14, zoneSpecs: 12, unitLen: 20 } as const;
 
 export const ALLOWED_CONTENT_KEYS = [
   'hours',
@@ -66,6 +68,9 @@ export interface SiteContentPackage {
   details?: LocalizedText;
   hours?: LocalizedText;
   bonus?: LocalizedText;
+  /** Highlighted on the TV price list ("best deal", or the text of `badge`) */
+  featured?: boolean;
+  badge?: LocalizedText;
 }
 
 export interface SiteContentLiveStream {
@@ -314,7 +319,7 @@ function sanitizeZones(raw: unknown): SiteContentZone[] {
   if (!Array.isArray(raw)) return [];
   const zones: SiteContentZone[] = [];
   for (const item of raw) {
-    if (zones.length >= 16) break;
+    if (zones.length >= SITE_CONTENT_LIMITS.zones) break;
     if (!isPlainObject(item)) continue;
     const name = sanitizeLocalized(item.name, 80);
     if (!hasText(name)) continue;
@@ -326,7 +331,7 @@ function sanitizeZones(raw: unknown): SiteContentZone[] {
     if (Array.isArray(item.rates)) {
       const rates: SiteContentZoneRate[] = [];
       for (const r of item.rates) {
-        if (rates.length >= 14) break;
+        if (rates.length >= SITE_CONTENT_LIMITS.zoneRates) break;
         if (!isPlainObject(r)) continue;
         const price = sanitizePrice(r.price);
         if (price === '') continue;
@@ -362,7 +367,7 @@ function sanitizePackages(raw: unknown): SiteContentPackage[] {
   if (!Array.isArray(raw)) return [];
   const packs: SiteContentPackage[] = [];
   for (const item of raw) {
-    if (packs.length >= 16) break;
+    if (packs.length >= SITE_CONTENT_LIMITS.packages) break;
     if (!isPlainObject(item)) continue;
     const name = sanitizeLocalized(item.name, 80);
     if (!hasText(name)) continue;
@@ -371,6 +376,7 @@ function sanitizePackages(raw: unknown): SiteContentPackage[] {
     const details = sanitizeLocalized(item.details, 120);
     const hours = sanitizeLocalized(item.hours, 80);
     const bonus = sanitizeLocalized(item.bonus, 120);
+    const badge = sanitizeLocalized(item.badge, 40);
     packs.push({
       name,
       price,
@@ -378,6 +384,8 @@ function sanitizePackages(raw: unknown): SiteContentPackage[] {
       ...(hasText(details) ? { details } : {}),
       ...(hasText(hours) ? { hours } : {}),
       ...(hasText(bonus) ? { bonus } : {}),
+      ...(item.featured === true ? { featured: true } : {}),
+      ...(hasText(badge) ? { badge } : {}),
     });
   }
   return packs;

@@ -131,6 +131,43 @@ export function ConfirmDialog(props: { title: string; text: ReactNode; confirmLa
   );
 }
 
+/** First line of a section: what it is for, its state and its actions. The section's name is in the window header. */
+export function PageHead({ hint, children }: { hint: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="page-head">
+      <span className="hint">{hint}</span>
+      <span className="spacer" />
+      {children}
+    </div>
+  );
+}
+
+/** "Nothing here yet", the same in every section. */
+export function EmptyState({ icon, title, children }: { icon?: ReactNode; title?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="empty-state">
+      {icon}
+      {title && <strong>{title}</strong>}
+      {children}
+    </div>
+  );
+}
+
+/** Instead of an editor whose data could not be loaded: an empty editor would offer to save "nothing" over it. */
+export function LoadFailed({ error, onRetry }: { error: string; onRetry: () => void }) {
+  const { t } = useI18n();
+  return (
+    <div className="page">
+      <div className="errors">
+        {t('common.loadFailed')}: {error}
+      </div>
+      <button type="button" className="btn" onClick={onRetry}>
+        {t('common.retry')}
+      </button>
+    </div>
+  );
+}
+
 /* ---------- popover menu ---------- */
 export function Menu({ trigger, children, down }: { trigger: (open: () => void) => ReactNode; children: (close: () => void) => ReactNode; down?: boolean }) {
   const [open, setOpen] = useState(false);

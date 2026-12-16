@@ -7,6 +7,7 @@ import {
   DEFAULT_TV_SCENE_ID,
   DEFAULT_TV_SCREEN_ID,
   extractMediaKey,
+  filterTvConfigForScreen,
   isDisplayPc,
   publicPcStatus,
   qrToSvg,
@@ -14,6 +15,7 @@ import {
   resolveActiveAnnouncement,
   resolvePcReservation,
   sanitizeTvScreenId,
+  TV_SCENE_TYPES,
   type MapLayout,
   type PcRecord,
   type PcRuntime,
@@ -21,6 +23,7 @@ import {
   type SiteContent,
   type TvAnnouncementOverlay,
   type TvDisplayConfig,
+  type TvSceneType,
 } from '@vade/protocol';
 import {
   TV_SERVER_MAX_LOGS,
@@ -34,6 +37,7 @@ import {
   type TvServerParams,
   type TvServerStatus,
 } from '../shared/api';
+import { L } from '../shared/l10n';
 
 export const TV_SERVER_RETRY_DELAYS_MS = [5_000, 30_000, 120_000] as const;
 export { TV_SERVER_MAX_LOGS };
@@ -50,9 +54,15 @@ function osErrorCode(code: unknown): string {
   return typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,31}$/.test(code) ? code : 'UNKNOWN';
 }
 
+export type TvServerSettings = Pick<TvDisplayConfig, 'localServerEnabled' | 'localServerPort'>;
+
 export interface TvServerDeps {
+  /** Config with embedded images: read from disk each time, so only for `/api/tv-config?inline=1`. */
   getConfig: () => TvDisplayConfig;
+  /** Config with image URLs: everything else. */
   getServedConfig: () => TvDisplayConfig;
+  /** On / off and port without loading images; `getConfig()` when omitted. */
+  getServerSettings?: () => TvServerSettings;
   resolveAsset: (name: string) => { filePath: string; contentType: string } | null;
   /** Verified local copy of an R2 `/media/<key>` file (see MediaClient.resolveCachedMedia). */
   resolveRemoteMedia?: (key: string) => Promise<{ filePath: string; contentType: string; size: number } | null>;
@@ -92,6 +102,11 @@ export interface TvStatusResponse {
 }
 
 const SSE_PING_MS = 25_000;
+/**
+ * A TV that has reported at least once (kiosks do every 45 s) and then stays silent this long is gone: unplugged, or its
+ * Wi-Fi is off. TCP alone notices that only after many minutes. Generous, because hidden tabs run timers once a minute.
+ */
+export const CLIENT_SILENCE_MS = 150_000;
 const STATUS_DEBOUNCE_MS = 250;
 const ASSET_PATH_PREFIX = '/tv-assets/';
 const MAX_HELLO_BYTES = 4_096;
@@ -107,6 +122,11 @@ interface SseClientInfo {
   kioskVersion: string;
   connectedAt: string;
   lastSeen: string;
+  /** Last report of the kiosk itself (hello); null = an older kiosk that only said hello once */
+  aliveAt: number | null;
+  shown: TvScreenStatus['shown'];
+  /** The launcher's live preview frame, not a TV */
+  preview: boolean;
 }
 
 interface SeenScreenInfo {
@@ -193,7 +213,7 @@ export class TvServer extends EventEmitter<{
   reconfigure(): Promise<void> {
     return this.enqueueLifecycle(async () => {
       if (this.stopped) return;
-      const cfg = this.d.getConfig();
+      const cfg = this.serverSettings();
       const desiredPort = this.desiredPort(cfg);
 
       if (!cfg.localServerEnabled) {
@@ -217,7 +237,8 @@ export class TvServer extends EventEmitter<{
         !this.lastError &&
         (this.d.portOverride !== undefined || this.boundPort === desiredPort)
       ) {
-        this.broadcastSse('config', this.d.getServedConfig());
+        const served = this.d.getServedConfig();
+        this.broadcastPerScreen('config', (screen) => filterTvConfigForScreen(served, screen));
         return;
       }
 
@@ -253,7 +274,8 @@ export class TvServer extends EventEmitter<{
   /** Immediately pushes or clears an emergency announcement overlay across connected LAN displays. */
   notifyAnnouncement(announcement: TvAnnouncementOverlay | null): void {
     if (!this.running || this.sseClients.size === 0) return;
-    this.broadcastSse('announce', announcement);
+    // Cleared everywhere else: an older announcement for other TVs is replaced by this one.
+    this.broadcastPerScreen('announce', (screen) => resolveActiveAnnouncement(announcement, screen));
   }
 
   /** Immediately pushes the updated active tournament (bracket/scores/seats) to connected LAN displays. */
@@ -271,10 +293,19 @@ export class TvServer extends EventEmitter<{
   screens(): TvScreenStatus[] {
     const active = new Map<
       string,
-      { tabCount: number; width: number; height: number; userAgent: string; kioskVersion: string; lastSeen: string }
+      {
+        tabCount: number;
+        width: number;
+        height: number;
+        userAgent: string;
+        kioskVersion: string;
+        lastSeen: string;
+        shown: TvScreenStatus['shown'];
+      }
     >();
 
     for (const info of this.sseClients.values()) {
+      if (info.preview) continue;
       const prev = active.get(info.screen);
       if (!prev) {
         active.set(info.screen, {
@@ -284,6 +315,7 @@ export class TvServer extends EventEmitter<{
           userAgent: info.userAgent,
           kioskVersion: info.kioskVersion,
           lastSeen: info.lastSeen,
+          shown: info.shown,
         });
       } else {
         prev.tabCount += 1;
@@ -294,6 +326,7 @@ export class TvServer extends EventEmitter<{
         if (info.userAgent) prev.userAgent = info.userAgent;
         if (info.kioskVersion) prev.kioskVersion = info.kioskVersion;
         if (info.lastSeen > prev.lastSeen) prev.lastSeen = info.lastSeen;
+        if (info.shown) prev.shown = info.shown;
       }
     }
 
@@ -309,6 +342,7 @@ export class TvServer extends EventEmitter<{
         height: info.height,
         ...(info.userAgent ? { userAgent: info.userAgent } : {}),
         ...(info.kioskVersion ? { kioskVersion: info.kioskVersion } : {}),
+        ...(info.shown ? { shown: info.shown } : {}),
         lastSeen: info.lastSeen,
       });
     }
@@ -365,7 +399,7 @@ export class TvServer extends EventEmitter<{
       if (info.screen !== targetScreen) continue;
       try {
         res.write(frame);
-        delivered += 1;
+        if (!info.preview) delivered += 1;
       } catch {
         if (this.removeSseClient(res, false)) dropped = true;
       }
@@ -380,12 +414,12 @@ export class TvServer extends EventEmitter<{
       return { ok: true, delivered };
     }
     this.appendLog('warn', 'screen_command_undelivered', { command, screen: targetScreen });
-    return { ok: false, delivered: 0, error: 'Екран зараз не підключений по LAN' };
+    return { ok: false, delivered: 0, error: L`Екран зараз не підключений по LAN` };
   }
 
   /** Returns current server runtime status, retry state, and reachable LAN URLs. */
   status(): TvServerStatus {
-    const cfg = this.d.getConfig();
+    const cfg = this.serverSettings();
     const port = this.running && this.boundPort > 0 ? this.boundPort : this.desiredPort(cfg);
     const ips = this.running ? [...new Set(this.d.getLocalIps().map((x) => x.trim()).filter(Boolean))] : [];
     return {
@@ -393,7 +427,7 @@ export class TvServer extends EventEmitter<{
       running: this.running,
       port,
       urls: this.running ? ips.map((ip) => `http://${ip}:${port}`) : [],
-      clients: this.sseClients.size,
+      clients: [...this.sseClients.values()].filter((c) => !c.preview).length,
       error: this.lastError?.code ?? null,
       errorParams: this.lastError ? { ...this.lastError.params } : null,
       retryAttempt: this.retryAttempt,
@@ -402,7 +436,11 @@ export class TvServer extends EventEmitter<{
     };
   }
 
-  private desiredPort(cfg: TvDisplayConfig): number {
+  private serverSettings(): TvServerSettings {
+    return this.d.getServerSettings ? this.d.getServerSettings() : this.d.getConfig();
+  }
+
+  private desiredPort(cfg: TvServerSettings): number {
     return this.d.portOverride !== undefined ? this.d.portOverride : cfg.localServerPort;
   }
 
@@ -428,7 +466,7 @@ export class TvServer extends EventEmitter<{
   }
 
   private scheduleRetry(): void {
-    if (this.stopped || !this.d.getConfig().localServerEnabled) {
+    if (this.stopped || !this.serverSettings().localServerEnabled) {
       return;
     }
     if (this.retryTimer) {
@@ -449,7 +487,7 @@ export class TvServer extends EventEmitter<{
       this.nextRetryAt = null;
       this.retryDelaySec = null;
       if (this.stopped) return;
-      if (!this.d.getConfig().localServerEnabled) {
+      if (!this.serverSettings().localServerEnabled) {
         this.clearRetryTimer(true);
         this.lastError = null;
         this.emitStatus();
@@ -477,7 +515,7 @@ export class TvServer extends EventEmitter<{
 
   private async startInner(): Promise<void> {
     if (this.stopped) return;
-    const cfg = this.d.getConfig();
+    const cfg = this.serverSettings();
     if (!cfg.localServerEnabled) {
       this.clearRetryTimer(true);
       this.lastError = null;
@@ -522,7 +560,7 @@ export class TvServer extends EventEmitter<{
         if (wasActive) {
           this.emitStatus();
           const afterRuntimeClose = () => {
-            if (!this.stopped && this.d.getConfig().localServerEnabled && !this.running && !this.server && !this.retryTimer) {
+            if (!this.stopped && this.serverSettings().localServerEnabled && !this.running && !this.server && !this.retryTimer) {
               this.scheduleRetry();
               this.emitStatus();
             }
@@ -542,7 +580,7 @@ export class TvServer extends EventEmitter<{
         } catch {
           // ignore cleanup close error
         }
-        if (!this.stopped && this.d.getConfig().localServerEnabled) {
+        if (!this.stopped && this.serverSettings().localServerEnabled) {
           this.scheduleRetry();
         }
         this.emitStatus();
@@ -617,9 +655,16 @@ export class TvServer extends EventEmitter<{
       let dropped = false;
       const nowIso = new Date().toISOString();
       for (const [res, info] of [...this.sseClients.entries()]) {
+        if (info.aliveAt !== null && Date.now() - info.aliveAt > CLIENT_SILENCE_MS) {
+          if (this.removeSseClient(res, false, info.lastSeen)) dropped = true;
+          res.destroy();
+          continue;
+        }
         try {
-          res.write(': ping\n\n');
-          info.lastSeen = nowIso;
+          // An event, not a comment: the kiosk sees it and reconnects by itself when the pings stop.
+          res.write('event: ping\ndata: {}\n\n');
+          // Kiosks that report themselves are seen when they do; a write to a dead socket proves nothing.
+          if (info.aliveAt === null) info.lastSeen = nowIso;
           this.recordSeenScreen(info);
         } catch {
           if (this.removeSseClient(res, false)) dropped = true;
@@ -659,13 +704,13 @@ export class TvServer extends EventEmitter<{
     }
   }
 
-  private removeSseClient(res: http.ServerResponse, emitStatusAfter = true): boolean {
+  private removeSseClient(res: http.ServerResponse, emitStatusAfter = true, lastSeen = new Date().toISOString()): boolean {
     const info = this.sseClients.get(res);
     if (!info) return false;
-    info.lastSeen = new Date().toISOString();
+    info.lastSeen = lastSeen;
     this.recordSeenScreen(info);
     this.sseClients.delete(res);
-    this.appendLog('info', 'client_disconnected', { remote: info.remote, screen: info.screen });
+    if (!info.preview) this.appendLog('info', 'client_disconnected', { remote: info.remote, screen: info.screen });
     if (emitStatusAfter) {
       this.emitStatus();
       this.emitScreens();
@@ -680,7 +725,9 @@ export class TvServer extends EventEmitter<{
     userAgent: string;
     kioskVersion: string;
     lastSeen: string;
+    preview?: boolean;
   }): void {
+    if (info.preview) return;
     this.seenScreens.delete(info.screen);
     this.seenScreens.set(info.screen, {
       id: info.screen,
@@ -835,7 +882,9 @@ export class TvServer extends EventEmitter<{
     if (pathname === '/api/tv-config') {
       const inline = searchParams.get('inline') === '1';
       const payload = inline ? this.d.getConfig() : this.d.getServedConfig();
-      this.sendJson(res, req.method, payload);
+      // Kiosks name their screen and get only its content; without it (older kiosks, tools) the whole config.
+      const screen = searchParams.get('screen');
+      this.sendJson(res, req.method, screen !== null ? filterTvConfigForScreen(payload, screen) : payload);
       return;
     }
 
@@ -1066,26 +1115,50 @@ export class TvServer extends EventEmitter<{
     const userAgent = typeof raw.userAgent === 'string' && raw.userAgent.trim() ? raw.userAgent.trim().slice(0, 200) : headerUa;
     const kioskVersion = typeof raw.kioskVersion === 'string' ? raw.kioskVersion.trim().slice(0, 32) : '';
     const nowIso = new Date().toISOString();
+    const preview = raw.preview === true;
+    const shown = parseShownScene(raw);
 
+    // Kiosks say hello again every 45 s: only news is worth a log line and an update of the launcher.
+    let changed = true;
     if (clientId) {
-      for (const info of this.sseClients.values()) {
+      for (const [sseRes, info] of this.sseClients.entries()) {
         if (info.clientId !== clientId) continue;
+        const movedScreen = info.screen !== screen;
+        changed =
+          info.aliveAt === null ||
+          movedScreen ||
+          JSON.stringify(info.shown) !== JSON.stringify(shown) ||
+          (width > 0 && info.width !== width) ||
+          (height > 0 && info.height !== height);
+        // Only kiosks that report their scene keep reporting; an older one says hello once and must not be dropped later.
+        if (shown) info.aliveAt = Date.now();
+        info.shown = shown;
+        info.preview = info.preview || preview;
         info.screen = screen;
         if (width > 0) info.width = width;
         if (height > 0) info.height = height;
         if (userAgent) info.userAgent = userAgent;
         if (kioskVersion) info.kioskVersion = kioskVersion;
         info.lastSeen = nowIso;
+        if (movedScreen) {
+          try {
+            sseRes.write(`event: config\ndata: ${JSON.stringify(filterTvConfigForScreen(this.d.getServedConfig(), screen))}\n\n`);
+          } catch {
+            // the close handler removes it
+          }
+        }
       }
     }
 
-    this.recordSeenScreen({ screen, width, height, userAgent, kioskVersion, lastSeen: nowIso });
-    this.appendLog('info', 'screen_hello', {
-      screen,
-      size: width > 0 && height > 0 ? `${width}×${height}` : '—',
-      version: kioskVersion || '—',
-    });
-    this.emitScreens();
+    this.recordSeenScreen({ screen, width, height, userAgent, kioskVersion, lastSeen: nowIso, preview });
+    if (changed && !preview) {
+      this.appendLog('info', 'screen_hello', {
+        screen,
+        size: width > 0 && height > 0 ? `${width}×${height}` : '—',
+        version: kioskVersion || '—',
+      });
+      this.emitScreens();
+    }
     this.sendJson(res, 'POST', { ok: true, screen, width, height });
   }
 
@@ -1120,10 +1193,13 @@ export class TvServer extends EventEmitter<{
       kioskVersion,
       connectedAt: nowIso,
       lastSeen: nowIso,
+      aliveAt: null,
+      shown: undefined,
+      preview: url.searchParams.get('p') === '1',
     };
     this.sseClients.set(res, info);
     this.recordSeenScreen(info);
-    this.appendLog('info', 'client_connected', { remote, screen });
+    if (!info.preview) this.appendLog('info', 'client_connected', { remote, screen });
     this.emitStatus();
     this.emitScreens();
 
@@ -1147,7 +1223,9 @@ export class TvServer extends EventEmitter<{
         }
       }
       writeEvent('status', this.buildStatusPayload());
-      writeEvent('config', this.d.getServedConfig());
+      writeEvent('ping', {});
+      const served = this.d.getServedConfig();
+      writeEvent('config', filterTvConfigForScreen(served, screen));
       writeEvent('layout', this.d.getMapLayout());
       if (this.d.getSiteContent) {
         writeEvent('content', this.d.getSiteContent());
@@ -1155,7 +1233,7 @@ export class TvServer extends EventEmitter<{
       if (this.d.getActiveTournament) {
         writeEvent('tournament', this.d.getActiveTournament());
       }
-      const activeAnn = resolveActiveAnnouncement(this.d.getConfig().announcement, screen);
+      const activeAnn = resolveActiveAnnouncement(served.announcement, screen);
       if (activeAnn) {
         writeEvent('announce', activeAnn);
       }
@@ -1191,10 +1269,20 @@ export class TvServer extends EventEmitter<{
   }
 
   private broadcastSse(event: string, data: unknown): void {
+    this.broadcastPerScreen(event, () => data);
+  }
+
+  /** Sends each TV its own version of the data (built once per screen id). */
+  private broadcastPerScreen(event: string, dataFor: (screen: string) => unknown): void {
     if (this.sseClients.size === 0) return;
-    const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    const frames = new Map<string, string>();
     let dropped = false;
-    for (const res of [...this.sseClients.keys()]) {
+    for (const [res, info] of [...this.sseClients.entries()]) {
+      let frame = frames.get(info.screen);
+      if (frame === undefined) {
+        frame = `event: ${event}\ndata: ${JSON.stringify(dataFor(info.screen))}\n\n`;
+        frames.set(info.screen, frame);
+      }
       try {
         res.write(frame);
       } catch {
@@ -1208,6 +1296,17 @@ export class TvServer extends EventEmitter<{
   }
 }
 
+
+const SCENE_ID_RE = /^[a-zA-Z0-9_-]{1,32}$/;
+
+/** The scene a kiosk says it shows (ids and a known type only; it is shown in the launcher). */
+function parseShownScene(raw: Record<string, unknown>): TvScreenStatus['shown'] {
+  const sceneId = typeof raw.scene === 'string' && SCENE_ID_RE.test(raw.scene) ? raw.scene : '';
+  const type = TV_SCENE_TYPES.find((t) => t === raw.sceneType) as TvSceneType | undefined;
+  if (!sceneId || !type) return undefined;
+  const emptySceneId = typeof raw.emptyScene === 'string' && SCENE_ID_RE.test(raw.emptyScene) ? raw.emptyScene : '';
+  return { sceneId, type, ...(emptySceneId ? { emptySceneId } : {}) };
+}
 
 /** Resolves the directory containing built @vade/kiosk assets. */
 export function resolveKioskDistDir(override?: string): string | null {

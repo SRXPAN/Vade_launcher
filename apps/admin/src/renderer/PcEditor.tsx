@@ -11,6 +11,7 @@ import {
   type AgentRole,
   type PcRecord,
 } from '@vade/protocol';
+import { localizeMessage } from '../shared/l10n';
 import { api, errorText } from './api';
 import { afterActionTitle } from './format';
 import { useI18n } from './i18n';
@@ -63,7 +64,7 @@ export function PcEditor({ initial, originalId, pcs, zones, onClose, onSaved }: 
       if (Object.keys(overrides).length) pc.overrides = overrides;
     }
     const errs = validatePc(pc, pcs, originalId);
-    return errs.length ? errs : pc;
+    return errs.length ? errs.map(localizeMessage) : pc;
   };
 
   const save = async () => {

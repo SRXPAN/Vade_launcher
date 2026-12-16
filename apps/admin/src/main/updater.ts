@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import { app } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import type { AppUpdateState } from '../shared/api';
+import { L } from '../shared/l10n';
 
 /**
  * The admin app runs for days on the club PC: besides the check at start it looks again this often. An update found
@@ -43,10 +44,10 @@ export class AppUpdater extends EventEmitter<{ state: [AppUpdateState] }> {
       this.update({ phase: 'checking', message: undefined, percent: undefined });
     });
     autoUpdater.on('update-available', (info) => {
-      this.update({ phase: 'available', availableVersion: info.version, message: `Знайдено версію ${info.version}` });
+      this.update({ phase: 'available', availableVersion: info.version, message: L`Знайдено версію ${info.version}` });
     });
     autoUpdater.on('update-not-available', () => {
-      this.update({ phase: 'not-available', message: 'Встановлено найновішу версію' });
+      this.update({ phase: 'not-available', message: L`Встановлено найновішу версію` });
     });
     autoUpdater.on('download-progress', (p) => {
       this.update({ phase: 'downloading', percent: Math.round(p.percent) });
@@ -56,11 +57,11 @@ export class AppUpdater extends EventEmitter<{ state: [AppUpdateState] }> {
         phase: 'downloaded',
         availableVersion: info.version,
         percent: 100,
-        message: `Готово до встановлення: v${info.version}`,
+        message: L`Готово до встановлення: v${info.version}`,
       });
     });
     autoUpdater.on('error', (err) => {
-      this.update({ phase: 'error', message: err?.message || 'Помилка перевірки оновлень' });
+      this.update({ phase: 'error', message: err?.message || L`Помилка перевірки оновлень` });
     });
   }
 
@@ -94,7 +95,7 @@ export class AppUpdater extends EventEmitter<{ state: [AppUpdateState] }> {
     if (!app.isPackaged) {
       this.update({
         phase: 'not-available',
-        message: 'Автооновлення доступне лише у зібраній версії застосунку',
+        message: L`Автооновлення доступне лише у зібраній версії застосунку`,
       });
       return this.current;
     }
@@ -109,10 +110,10 @@ export class AppUpdater extends EventEmitter<{ state: [AppUpdateState] }> {
 
   quitAndInstall(beforeQuit: () => void): { ok: boolean; error?: string } {
     if (!app.isPackaged) {
-      return { ok: false, error: 'Недоступно в режимі розробки' };
+      return { ok: false, error: L`Недоступно в режимі розробки` };
     }
     if (this.current.phase !== 'downloaded') {
-      return { ok: false, error: 'Оновлення ще не завантажено' };
+      return { ok: false, error: L`Оновлення ще не завантажено` };
     }
     beforeQuit();
     setImmediate(() => {

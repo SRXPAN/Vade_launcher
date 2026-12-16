@@ -128,6 +128,7 @@ export function mergeTvScreens(
       height: useLanDims && s.height > 0 ? s.height : prev.height || s.height,
       ...(s.userAgent ? { userAgent: s.userAgent } : {}),
       ...(s.kioskVersion ? { kioskVersion: s.kioskVersion } : {}),
+      ...(s.shown ? { shown: s.shown } : {}),
       lastSeen: lanMs >= prevMs ? s.lastSeen : prev.lastSeen,
     });
   }

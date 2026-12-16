@@ -11,6 +11,7 @@ function subscribe<T>(channel: string) {
 
 const api: VadeApi = {
   getAppInfo: () => ipcRenderer.invoke(IPC.appInfo),
+  setDraftState: (dirty) => ipcRenderer.invoke(IPC.draftState, dirty),
   getSettings: () => ipcRenderer.invoke(IPC.settingsGet),
   saveSettings: (s) => ipcRenderer.invoke(IPC.settingsSave, s),
   setTheme: (theme) => ipcRenderer.invoke(IPC.uiSetTheme, theme),
@@ -100,6 +101,7 @@ const api: VadeApi = {
   getTvServerLogs: () => ipcRenderer.invoke(IPC.tvServerLogs),
   listTvScreens: (includeRemote) => ipcRenderer.invoke(IPC.tvScreensList, includeRemote),
   sendTvScreenCommand: (screenId, command, opts) => ipcRenderer.invoke(IPC.tvScreenCommand, screenId, command, opts),
+  forceTvScene: (req) => ipcRenderer.invoke(IPC.tvForceScene, req),
   onTvServerStatus: subscribe(IPC.tvServerUpdate),
   onTvServerLogs: subscribe(IPC.tvServerLogsUpdate),
   onTvScreens: subscribe(IPC.tvScreensUpdate),
@@ -116,7 +118,6 @@ const api: VadeApi = {
   displayOpen: (pcId, url) => ipcRenderer.invoke(IPC.displayOpen, pcId, url),
   displayReload: (pcId) => ipcRenderer.invoke(IPC.displayReload, pcId),
   displayPower: (pcId, state) => ipcRenderer.invoke(IPC.displayPower, pcId, state),
-  displayStatus: (pcId) => ipcRenderer.invoke(IPC.displayStatus, pcId),
   getRulesConfig: () => ipcRenderer.invoke(IPC.rulesGet),
   saveRulesConfig: (cfg) => ipcRenderer.invoke(IPC.rulesSave, cfg),
   setRulesStopped: (stopped) => ipcRenderer.invoke(IPC.rulesSetStopped, stopped),

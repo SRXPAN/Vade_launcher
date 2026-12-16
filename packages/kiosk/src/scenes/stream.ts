@@ -3,6 +3,19 @@ import { clockHtml, countersHtml } from './hud';
 import { computeZoneGroups, resolveClubStreamEmbedUrl } from './mediaHelpers';
 import type { KioskRenderState, KioskSceneModule } from './types';
 
+/** The player URL of a stream scene on this TV, or '' when there is nothing it can play. */
+export function playableStreamUrl(
+  state: Pick<KioskRenderState, 'siteContent' | 'now' | 'kioskCfg' | 'scene'>,
+): { embedUrl: string; twitchBlockedInLan: boolean } {
+  // Own scene URL first; otherwise the club stream from SiteContent, only while it is switched on.
+  const rawUrl = (state.scene.options?.streamUrl || activeSiteStreamUrl(state) || '').trim();
+  const parentHost = (typeof location !== 'undefined' && location.hostname) ? location.hostname : 'localhost';
+  const embed = resolveClubStreamEmbedUrl(rawUrl, parentHost, state.scene.options?.muted !== false);
+  // Twitch embed requires an https:// domain parent (fails in LAN http://<IP>:7425).
+  const twitchBlockedInLan = Boolean(embed && embed.provider === 'twitch' && state.kioskCfg.mode === 'lan');
+  return { embedUrl: embed && !twitchBlockedInLan ? embed.embedUrl : '', twitchBlockedInLan };
+}
+
 /** SiteContent.liveStream.url while the stream is on (`active` and `autoOffAt` not passed), else ''. */
 export function activeSiteStreamUrl(state: Pick<KioskRenderState, 'siteContent' | 'now'>): string {
   const live = state.siteContent?.liveStream;
@@ -16,6 +29,7 @@ export function activeSiteStreamUrl(state: Pick<KioskRenderState, 'siteContent' 
 
 export function createStreamScene(): KioskSceneModule {
   let renderedEmbedUrl = '';
+  let renderedEmptyMsg = '';
 
   const buildHudHtml = (state: KioskRenderState) => {
     const hasPcs = Boolean(state.status && Array.isArray(state.status.pcs) && state.status.pcs.length);
@@ -42,33 +56,32 @@ export function createStreamScene(): KioskSceneModule {
       const stage = document.getElementById('tvSceneStage');
       if (!stage) return;
 
-      // Own scene URL first; otherwise the club stream from SiteContent, only while it is switched on.
-      const rawUrl = (state.scene.options?.streamUrl || activeSiteStreamUrl(state) || '').trim();
-      const parentHost = (typeof location !== 'undefined' && location.hostname) ? location.hostname : 'localhost';
-      const muted = state.scene.options?.muted !== false;
-      const embed = resolveClubStreamEmbedUrl(rawUrl, parentHost, muted);
-      // Twitch embed requires an https:// domain parent (fails in LAN http://<IP>:7425): show a clear notice in LAN mode.
-      const twitchBlockedInLan = Boolean(embed && embed.provider === 'twitch' && state.kioskCfg.mode === 'lan');
-      const activeEmbed = twitchBlockedInLan ? null : embed;
-      const nextUrl = activeEmbed ? activeEmbed.embedUrl : '';
+      const { embedUrl: nextUrl, twitchBlockedInLan } = playableStreamUrl(state);
+      const emptyMsg = nextUrl
+        ? ''
+        : twitchBlockedInLan
+          ? state.i18n.ui('availability.scenes.twitchSiteOnly')
+          : state.i18n.ui('availability.scenes.noActiveStream');
 
-      // Avoid tearing down a live stream iframe when only status/clock updates
-      if (nextUrl && nextUrl === renderedEmbedUrl && stage.querySelector('iframe.tv-stream__frame')) {
+      // Avoid tearing down a live stream iframe (or the notice) when only status/clock updates
+      const shown = nextUrl ? stage.querySelector('iframe.tv-stream__frame') : stage.querySelector('.tv-stream__empty');
+      if (shown && nextUrl === renderedEmbedUrl && emptyMsg === renderedEmptyMsg) {
         const hudEl = stage.querySelector('#tvStreamHud');
         if (hudEl) hudEl.innerHTML = buildHudHtml(state);
         return;
       }
 
       renderedEmbedUrl = nextUrl;
+      renderedEmptyMsg = emptyMsg;
       const site = state.siteCfg.site ?? {};
 
-      if (activeEmbed) {
+      if (nextUrl) {
         stage.innerHTML = `
           <div class="tv-scene tv-scene--stream">
             <div class="tv-stream__viewport">
               <iframe
                 class="tv-stream__frame"
-                src="${esc(activeEmbed.embedUrl)}"
+                src="${esc(nextUrl)}"
                 title="${esc(state.scene.name || state.i18n.ui('availability.scenes.liveStreamTitle'))}"
                 allow="autoplay; fullscreen; picture-in-picture"
                 sandbox="allow-scripts allow-same-origin allow-presentation"
@@ -79,9 +92,6 @@ export function createStreamScene(): KioskSceneModule {
             </div>
           </div>`;
       } else {
-        const emptyMsg = twitchBlockedInLan
-          ? state.i18n.ui('availability.scenes.twitchSiteOnly')
-          : state.i18n.ui('availability.scenes.noActiveStream');
         stage.innerHTML = `
           <div class="tv-scene tv-scene--stream">
             <div class="tv-stream__empty">
@@ -96,6 +106,7 @@ export function createStreamScene(): KioskSceneModule {
 
     destroy() {
       renderedEmbedUrl = '';
+      renderedEmptyMsg = '';
       const stage = document.getElementById('tvSceneStage');
       if (stage) stage.innerHTML = '';
     },

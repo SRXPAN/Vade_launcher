@@ -7,6 +7,7 @@ import {
   defaultTvConfig,
   ERR_RESERVED,
   generateSingleEliminationBracket,
+  resolveScreenState,
   type DiagNotifyArgs,
   type PcRuntime,
   type Tournament,
@@ -270,5 +271,77 @@ describe('Tasks 16 & 17: Announce, Reserved Maintenance Guard & Tournaments', ()
     expect(tvStore.getHydratedConfig().screens[0].sceneId).toBe('map_promo');
     expect(audits).toContain('tournament.finish');
     manager.dispose();
+  });
+});
+
+describe('tournament on a TV with a schedule', () => {
+  const setup = (startAt: string) => {
+    const tvStore = new TvStore(tmp);
+    tvStore.save({
+      ...tvStore.getHydratedConfig(),
+      scenes: [
+        { id: 'map_promo', name: 'Map', type: 'map_promo' },
+        { id: 'prices', name: 'Prices', type: 'prices' },
+      ],
+      screens: [
+        { id: 'tv-1', name: 'Hall', sceneId: 'map_promo', schedule: [{ days: [], from: '00:00', to: '00:00', sceneId: 'prices' }] },
+        { id: 'tv-2', name: 'Bar', sceneId: 'map_promo' },
+      ],
+    });
+    const notified: string[] = [];
+    const manager = new TournamentManager({
+      store: new TournamentStore(tmp),
+      getTvConfig: () => tvStore.getRefConfig(),
+      saveTvConfig: (c) => tvStore.save(c),
+      getPcs: () => [{ id: 1, ip: '127.0.0.1', mac: '', zone: 'Regular' }],
+      getRuntime: () => ({ link: 'online' }) as PcRuntime,
+      notifyPc: async (_id, args) => void notified.push(args.message),
+      onTvChanged: () => undefined,
+      onStatusChanged: () => undefined,
+      onAudit: () => undefined,
+    });
+    const t = { id: 't1', name: 'Cup', game: 'CS2', startAt, pcIds: [1], participants: ['A', 'B'], format: 'single_elimination', matches: [], status: 'draft', screenIds: ['tv-1'], createdAt: startAt, updatedAt: startAt } as Tournament;
+    const shown = (id: string) => resolveScreenState(tvStore.getRefConfig(), id).scene.type;
+    return { tvStore, manager, notified, t, shown };
+  };
+
+  it('shows the bracket over the schedule and gives the TV back to it afterwards', async () => {
+    const { tvStore, manager, t, shown } = setup(new Date(Date.now() + 3600_000).toISOString());
+    await manager.save(t);
+    expect(shown('tv-1')).toBe('prices');
+    expect((await manager.start('t1')).ok).toBe(true);
+    expect(shown('tv-1')).toBe('tournament');
+    expect(shown('tv-2')).toBe('map_promo');
+    await manager.finish('t1');
+    expect(shown('tv-1')).toBe('prices');
+    expect(tvStore.getRefConfig().screens[0]).toMatchObject({ sceneId: 'map_promo' });
+    expect(tvStore.getRefConfig().screens[0]).not.toHaveProperty('override');
+    manager.dispose();
+  });
+
+  it('keeps a main scene the admin chose during the tournament', async () => {
+    const { tvStore, manager, t } = setup(new Date(Date.now() + 3600_000).toISOString());
+    await manager.save(t);
+    await manager.start('t1');
+    tvStore.update((c) => void (c.screens[0].sceneId = 'prices'));
+    await manager.finish('t1');
+    expect(tvStore.getRefConfig().screens[0]).toMatchObject({ sceneId: 'prices' });
+    manager.dispose();
+  });
+
+  it('never announces "starts in 10 minutes" for a tournament that has begun; a late start says the real minutes', async () => {
+    const late = setup(new Date(Date.now() - 2 * 3600_000).toISOString());
+    await late.manager.save(late.t);
+    await late.manager.start('t1');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(late.notified).toEqual([]);
+    late.manager.dispose();
+    fs.rmSync(path.join(tmp, 'tournaments.json'), { force: true });
+    const soon = setup(new Date(Date.now() + 4 * 60_000).toISOString());
+    await soon.manager.save({ ...soon.t, id: 't2' });
+    await soon.manager.start('t2');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(soon.notified).toEqual(['Cup (CS2) — початок за 4 хв']);
+    soon.manager.dispose();
   });
 });

@@ -1,11 +1,13 @@
 import { Play, Plus, Save, Square, Trash2, Trophy } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   advanceBracketMatch,
   BYE_PARTICIPANT,
   computeTournamentStandings,
   generateSingleEliminationBracket,
   generateTableMatches,
+  jsonEqual,
+  merge3,
   type AppSettings,
   type PcRecord,
   type PcRuntime,
@@ -16,8 +18,9 @@ import {
 } from '@vade/protocol';
 import type { TvScreenStatus } from '../shared/api';
 import { api, errorText } from './api';
+import { useDraftGuard, useLeaveGuard } from './draftGuard';
 import { useI18n } from './i18n';
-import { Segmented, useToast } from './ui';
+import { ConfirmDialog, EmptyState, PageHead, Segmented, useToast } from './ui';
 import { TournamentsViz } from './viz/TournamentsViz';
 
 export interface TournamentsViewProps {
@@ -48,36 +51,77 @@ function toLocalInput(iso: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+const parseParticipants = (text: string): string[] =>
+  text
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 16);
+
+/** One team per line. Keeps what is being typed (an empty new line, a trailing space), reports the cleaned list. */
+function ParticipantsInput({ value, onChange }: { value: string[]; onChange: (next: string[]) => void }) {
+  const [text, setText] = useState(() => value.join('\n'));
+  const shown = jsonEqual(parseParticipants(text), value) ? text : value.join('\n');
+  return (
+    <textarea
+      className="input"
+      rows={4}
+      value={shown}
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(parseParticipants(e.target.value));
+      }}
+    />
+  );
+}
+
 export function TournamentsView({ pcs, runtimes = NO_RUNTIMES }: TournamentsViewProps) {
   const { t } = useI18n();
   const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const toast = useToast();
 
   const [list, setList] = useState<Tournament[]>([]);
+  const listRef = useRef<Tournament[]>([]);
+  const leave = useLeaveGuard();
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Tournament | null>(null);
   const [screens, setScreens] = useState<TvScreenStatus[]>([]);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void api.listTournaments().then((items) => {
-      setList(items);
-      if (items[0]) {
-        setSelectedId(items[0].id);
-        setDraft(structuredClone(items[0]));
-      }
-    });
+    void api
+      .listTournaments()
+      .then((items) => {
+        listRef.current = items;
+        setList(items);
+        if (items[0]) {
+          setSelectedId(items[0].id);
+          setDraft(structuredClone(items[0]));
+        }
+      })
+      .catch((e) => toast('error', errorText(e)));
     void api.listTvScreens(false).then((res) => setScreens(res.screens)).catch(() => undefined);
-    const off = api.onTournamentsChanged((items) => {
-      setList(items);
-      setDraft((cur) => {
-        if (!cur) return items[0] ? structuredClone(items[0]) : null;
-        const fresh = items.find((x) => x.id === cur.id);
-        return fresh ? structuredClone(fresh) : cur;
-      });
-    });
-    return off;
+    return api.onTournamentsChanged(applyList);
   }, []);
+
+  const saved = draft ? list.find((x) => x.id === draft.id) : undefined;
+  const dirty = Boolean(draft && saved && !jsonEqual(draft, saved));
+  useDraftGuard(dirty, () => draft && void persistDraft(draft));
+
+  /** A new list from the main process: a reminder or a score may have changed the open one, typed edits are kept. */
+  function applyList(items: Tournament[]) {
+    const before = listRef.current;
+    listRef.current = items;
+    setList(items);
+    setDraft((cur) => {
+      if (!cur) return items[0] ? structuredClone(items[0]) : null;
+      const fresh = items.find((x) => x.id === cur.id);
+      const base = before.find((x) => x.id === cur.id);
+      if (!fresh) return cur;
+      return structuredClone(base ? merge3(base, cur, fresh) : fresh);
+    });
+  }
 
   const selectTournament = (tItem: Tournament) => {
     setSelectedId(tItem.id);
@@ -103,22 +147,30 @@ export function TournamentsView({ pcs, runtimes = NO_RUNTIMES }: TournamentsView
       createdAt: nowIso,
       updatedAt: nowIso,
     };
-    const res = await api.saveTournament(fresh);
-    if (res.ok && res.tournament) {
-      setList(res.tournaments);
-      selectTournament(res.tournament);
-      toast('ok', tr('trn.savedToast'));
+    try {
+      const res = await api.saveTournament(fresh);
+      if (res.ok && res.tournament) {
+        applyList(res.tournaments);
+        selectTournament(res.tournament);
+        toast('ok', tr('trn.savedToast'));
+      } else toast('error', res.error || tr('common.saveFailed'));
+    } catch (e) {
+      toast('error', errorText(e));
     }
   };
 
   const persistDraft = async (next: Tournament, quiet = false) => {
     setDraft(next);
-    const res = await api.saveTournament(next);
-    if (res.ok && res.tournament) {
-      setList(res.tournaments);
-      if (!quiet) toast('ok', tr('trn.savedToast'));
-    } else if (!res.ok && res.error) {
-      toast('error', res.error);
+    try {
+      const res = await api.saveTournament(next);
+      if (res.ok && res.tournament) {
+        listRef.current = res.tournaments;
+        setList(res.tournaments);
+        setDraft(structuredClone(res.tournament));
+        if (!quiet) toast('ok', tr('trn.savedToast'));
+      } else toast('error', res.error || tr('common.saveFailed'));
+    } catch (e) {
+      toast('error', errorText(e));
     }
   };
 
@@ -135,12 +187,13 @@ export function TournamentsView({ pcs, runtimes = NO_RUNTIMES }: TournamentsView
     if (!draft || busy) return;
     setBusy(true);
     try {
-      await api.saveTournament(draft);
-      const res = await api.startTournament(draft.id);
+      const kept = await api.saveTournament(draft);
+      const res = kept.ok ? await api.startTournament(draft.id) : kept;
       if (!res.ok) {
-        toast('error', res.error || 'Error');
+        toast('error', res.error || tr('common.saveFailed'));
         return;
       }
+      listRef.current = res.tournaments;
       setList(res.tournaments);
       const updated = res.tournaments.find((x) => x.id === draft.id);
       if (updated) setDraft(structuredClone(updated));
@@ -158,9 +211,10 @@ export function TournamentsView({ pcs, runtimes = NO_RUNTIMES }: TournamentsView
     try {
       const res = await api.finishTournament(draft.id);
       if (!res.ok) {
-        toast('error', res.error || 'Error');
+        toast('error', res.error || tr('common.saveFailed'));
         return;
       }
+      listRef.current = res.tournaments;
       setList(res.tournaments);
       const updated = res.tournaments.find((x) => x.id === draft.id);
       if (updated) setDraft(structuredClone(updated));
@@ -173,11 +227,16 @@ export function TournamentsView({ pcs, runtimes = NO_RUNTIMES }: TournamentsView
   };
 
   const handleDelete = async (id: string) => {
-    const nextList = await api.deleteTournament(id);
-    setList(nextList);
-    if (selectedId === id) {
-      setSelectedId(nextList[0]?.id ?? null);
-      setDraft(nextList[0] ? structuredClone(nextList[0]) : null);
+    try {
+      const nextList = await api.deleteTournament(id);
+      listRef.current = nextList;
+      setList(nextList);
+      if (selectedId === id) {
+        setSelectedId(nextList[0]?.id ?? null);
+        setDraft(nextList[0] ? structuredClone(nextList[0]) : null);
+      }
+    } catch (e) {
+      toast('error', errorText(e));
     }
   };
 
@@ -201,26 +260,15 @@ export function TournamentsView({ pcs, runtimes = NO_RUNTIMES }: TournamentsView
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>
-            <Trophy size={20} style={{ verticalAlign: -4, marginRight: 8 }} />
-            {tr('trn.title')}
-          </h1>
-          <div className="hint">{tr('trn.subtitle')}</div>
-        </div>
-        <button type="button" className="btn primary" onClick={() => void createTournament()}>
-          <Plus size={15} />
+      <PageHead hint={tr('trn.subtitle')}>
+        <button type="button" className="btn small primary" onClick={() => leave(() => void createTournament())}>
+          <Plus size={13} />
           {tr('trn.createBtn')}
         </button>
-      </div>
+      </PageHead>
 
       {list.length === 0 && !draft ? (
-        <div className="section">
-          <p className="muted" style={{ margin: 0 }}>
-            {tr('trn.emptyList')}
-          </p>
-        </div>
+        <EmptyState icon={<Trophy size={24} />}>{tr('trn.emptyList')}</EmptyState>
       ) : (
         <div className="trn-layout">
           <aside className="trn-sidebar">
@@ -229,7 +277,7 @@ export function TournamentsView({ pcs, runtimes = NO_RUNTIMES }: TournamentsView
                 key={item.id}
                 type="button"
                 className={`trn-list-item ${draft?.id === item.id ? 'is-selected' : ''}`}
-                onClick={() => selectTournament(item)}
+                onClick={() => item.id !== draft?.id && leave(() => selectTournament(item))}
               >
                 <div className="trn-list-item__top">
                   <strong>{item.name}</strong>
@@ -302,21 +350,7 @@ export function TournamentsView({ pcs, runtimes = NO_RUNTIMES }: TournamentsView
 
                 <div className="field" style={{ marginTop: 10 }}>
                   <label>{tr('trn.participantsLabel')}</label>
-                  <textarea
-                    className="input"
-                    rows={4}
-                    value={draft.participants.join('\n')}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        participants: e.target.value
-                          .split(/\r?\n/)
-                          .map((s) => s.trim())
-                          .filter(Boolean)
-                          .slice(0, 16),
-                      })
-                    }
-                  />
+                  <ParticipantsInput key={draft.id} value={draft.participants} onChange={(participants) => setDraft({ ...draft, participants })} />
                 </div>
 
                 <div className="field" style={{ marginTop: 10 }}>
@@ -387,12 +421,23 @@ export function TournamentsView({ pcs, runtimes = NO_RUNTIMES }: TournamentsView
                       {tr('trn.finishBtn')}
                     </button>
                   )}
-                  <button type="button" className="btn danger ghost" onClick={() => void handleDelete(draft.id)}>
+                  <button type="button" className="btn danger ghost" onClick={() => setConfirmDelete(true)}>
                     <Trash2 size={14} />
                     {tr('trn.deleteBtn')}
                   </button>
                 </div>
               </section>
+
+              {confirmDelete && (
+                <ConfirmDialog
+                  danger
+                  title={tr('trn.deleteConfirmTitle', { name: draft.name })}
+                  text={tr(draft.status === 'active' ? 'trn.deleteConfirmActive' : 'trn.deleteConfirmText')}
+                  confirmLabel={tr('trn.deleteBtn')}
+                  onConfirm={() => void handleDelete(draft.id)}
+                  onClose={() => setConfirmDelete(false)}
+                />
+              )}
 
               <TournamentsViz
                 key={draft.id}

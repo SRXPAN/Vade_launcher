@@ -17,6 +17,7 @@ import {
   type SealedSecret,
 } from '@vade/protocol';
 import { agentProof, authMac, newNonce, safeEqual, seal, sessionKey } from '@vade/protocol/auth';
+import { L } from '../shared/l10n';
 
 export interface LinkOptions {
   host: string;
@@ -90,12 +91,12 @@ export class AgentLink extends EventEmitter<AgentLinkEvents> {
 
   request<C extends CommandName>(cmd: C, args: CommandArgs<C>, timeoutMs = 15_000): Promise<CommandResult<C>> {
     const ws = this.ws;
-    if (!ws || this.state !== 'online') return Promise.reject(new Error("Агент не на зв'язку"));
+    if (!ws || this.state !== 'online') return Promise.reject(new Error(L`Агент не на зв'язку`));
     const id = String(++this.seq);
     return new Promise<CommandResult<C>>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error('Агент не відповів вчасно'));
+        reject(new Error(L`Агент не відповів вчасно`));
       }, timeoutMs);
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
       ws.send(JSON.stringify({ t: 'req', id, cmd, args }));
@@ -104,7 +105,7 @@ export class AgentLink extends EventEmitter<AgentLinkEvents> {
 
   /** Encrypts a secret (Steam password) with this connection's session key. */
   sealSecret(plaintext: string): SealedSecret {
-    if (!this.sessKey) throw new Error("Агент не на зв'язку");
+    if (!this.sessKey) throw new Error(L`Агент не на зв'язку`);
     return seal(this.sessKey, plaintext);
   }
 
@@ -135,7 +136,7 @@ export class AgentLink extends EventEmitter<AgentLinkEvents> {
       switch (msg.t) {
         case 'challenge':
           if (msg.protocol !== PROTOCOL_VERSION) {
-            this.lastError = `Несумісна версія протоколу агента (${msg.protocol}, потрібна ${PROTOCOL_VERSION})`;
+            this.lastError = L`Несумісна версія протоколу агента (${msg.protocol}, потрібна ${PROTOCOL_VERSION})`;
             closeKind = 'incompatible';
             ws.terminate();
             return;
@@ -146,7 +147,7 @@ export class AgentLink extends EventEmitter<AgentLinkEvents> {
           return;
         case 'hello':
           if (!agentNonce || !safeEqual(String(msg.proof), agentProof(clubKey, agentNonce, adminNonce))) {
-            this.lastError = 'Агент не підтвердив ключ клубу (можлива підміна)';
+            this.lastError = L`Агент не підтвердив ключ клубу (можлива підміна)`;
             closeKind = 'auth-failed';
             ws.terminate();
             return;
@@ -165,7 +166,7 @@ export class AgentLink extends EventEmitter<AgentLinkEvents> {
           this.pending.delete(msg.id);
           clearTimeout(p.timer);
           if (msg.ok) p.resolve(msg.result);
-          else p.reject(Object.assign(new Error(msg.error ?? 'Помилка агента'), msg.code ? { code: msg.code } : {}));
+          else p.reject(Object.assign(new Error(msg.error ?? L`Помилка агента`), msg.code ? { code: msg.code } : {}));
           return;
         }
         case 'evt':
@@ -185,13 +186,13 @@ export class AgentLink extends EventEmitter<AgentLinkEvents> {
     ws.on('close', (code) => {
       if (code === CLOSE_AUTH_FAILED) {
         closeKind = 'auth-failed';
-        this.lastError = 'Невірний ключ клубу: агент відхилив підключення';
+        this.lastError = L`Невірний ключ клубу: агент відхилив підключення`;
       } else if (code === CLOSE_NOT_CONFIGURED) {
         closeKind = 'auth-failed';
-        this.lastError = 'На агенті не налаштовано ключ клубу';
+        this.lastError = L`На агенті не налаштовано ключ клубу`;
       } else if (code === CLOSE_NOT_ALLOWED) {
         closeKind = 'auth-failed';
-        this.lastError = "Агент не приймає з'єднання з IP цього ПК (allowFrom)";
+        this.lastError = L`Агент не приймає з'єднання з IP цього ПК (allowFrom)`;
       }
       this.onClosed(ws, closeKind);
     });
@@ -201,7 +202,7 @@ export class AgentLink extends EventEmitter<AgentLinkEvents> {
     if (this.pingTimer) clearInterval(this.pingTimer);
     this.pingTimer = setInterval(() => {
       if (!this.alive) {
-        this.lastError = 'Агент перестав відповідати';
+        this.lastError = L`Агент перестав відповідати`;
         ws.terminate();
         return;
       }
@@ -222,7 +223,7 @@ export class AgentLink extends EventEmitter<AgentLinkEvents> {
     this.pingTimer = null;
     for (const [id, p] of this.pending) {
       clearTimeout(p.timer);
-      p.reject(new Error("З'єднання з агентом втрачено"));
+      p.reject(new Error(L`З'єднання з агентом втрачено`));
       this.pending.delete(id);
     }
     if (this.stopped) return;
@@ -236,13 +237,13 @@ export class AgentLink extends EventEmitter<AgentLinkEvents> {
 function describeError(e: Error & { code?: string }): string {
   switch (e.code) {
     case 'ECONNREFUSED':
-      return 'Агент не запущений (порт закритий)';
+      return L`Агент не запущений (порт закритий)`;
     case 'EHOSTUNREACH':
     case 'ENETUNREACH':
-      return 'ПК недоступний у мережі';
+      return L`ПК недоступний у мережі`;
     case 'ETIMEDOUT':
-      return 'ПК не відповідає';
+      return L`ПК не відповідає`;
     default:
-      return /handshake has timed out/i.test(e.message) ? 'ПК не відповідає' : e.message;
+      return /handshake has timed out/i.test(e.message) ? L`ПК не відповідає` : e.message;
   }
 }

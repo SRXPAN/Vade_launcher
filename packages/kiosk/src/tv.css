@@ -976,182 +976,607 @@ body {
   color: #ffffff;
 }
 
-/* Prices Scene */
-.tv-active-tariff-pill {
-  padding: clamp(8px, 1vh, 16px) clamp(14px, 1.4vw, 26px);
-  border-radius: 999px;
-  border: 1.5px solid color-mix(in srgb, var(--accent) 55%, transparent);
-  background: color-mix(in srgb, var(--accent) 14%, rgba(13, 17, 25, 0.92));
-  color: var(--accent);
-  font: 800 clamp(14px, 1.85vh, 30px) / 1.15 var(--font-body);
-  white-space: nowrap;
+/* ---------- Prices scene ---------- */
+
+/* One unit for every size: 1% of the height of a 16:9 picture inside the screen (of its width in portrait), so the page
+   keeps its proportions on 1080p, 4K, 4:3 and upright screens. Smallest text: 2.2 units = 24 px on 1080p. */
+.tv-scene--prices {
+  --u: min(1vh, 0.5625vw);
+  --pz-fit: 1;
+  --card: #10151f;
+  --card-line: #222b3a;
+  padding: calc(2.6 * var(--u)) calc(3 * var(--u));
+  gap: calc(2.2 * var(--u));
+  background: #07090e;
+  font-variant-numeric: tabular-nums;
 }
 
-.tv-prices-main {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: clamp(12px, 1.6vh, 26px);
+body.has-ticker .tv-scene--prices {
+  --u: min(0.94vh, 0.5625vw);
 }
 
-.tv-prices-grid {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: clamp(12px, 1.4vw, 26px);
+.tv-pz--c1 {
+  --zone: #2ef2c4;
+}
+.tv-pz--c2 {
+  --zone: #c38bff;
+}
+.tv-pz--c3 {
+  --zone: #ffb547;
+}
+.tv-pz--c4 {
+  --zone: #5cc8ff;
+}
+.tv-pz--c5 {
+  --zone: #ff7a9c;
+}
+.tv-pz--c6 {
+  --zone: #b8e05a;
 }
 
-.tv-price-card {
-  display: flex;
-  flex-direction: column;
-  gap: clamp(10px, 1.3vh, 20px);
-  padding: clamp(16px, 2vh, 30px);
-  border-radius: clamp(14px, 1.6vh, 24px);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(14, 19, 29, 0.88);
-  min-height: 0;
-}
-
-.tv-price-card.is-featured {
-  border-color: color-mix(in srgb, var(--accent-2) 55%, transparent);
-  box-shadow: 0 0 36px -18px color-mix(in srgb, var(--accent-2) 60%, transparent);
-}
-
-.tv-price-card__head {
+.tv-pz-top {
+  flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: calc(2 * var(--u));
 }
 
-.tv-price-card__title {
+.tv-pz-logo {
+  width: calc(6.4 * var(--u));
+  height: calc(6.4 * var(--u));
+  border-radius: calc(1.2 * var(--u));
+}
+
+.tv-pz-top h1 {
   margin: 0;
-  font: 800 clamp(18px, 2.5vh, 40px) / 1.1 var(--font-display);
-  color: #ffffff;
+  flex: 1;
+  min-width: 0;
+  font: 800 calc(4.2 * var(--u)) / 1.1 var(--font-display);
 }
 
-.tv-price-badge {
-  padding: 4px 12px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent-2) 24%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent-2) 60%, transparent);
-  color: #f8d8ff;
-  font: 800 clamp(11px, 1.3vh, 20px) / 1.2 var(--font-body);
-}
-
-.tv-price-card__rates {
-  display: flex;
-  flex-direction: column;
-  gap: clamp(8px, 1vh, 14px);
-}
-
-.tv-price-rate {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: clamp(10px, 1.2vh, 18px) clamp(12px, 1.2vw, 20px);
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.03);
-}
-
-.tv-price-rate.is-active-rate {
-  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
-  background: color-mix(in srgb, var(--accent) 13%, rgba(16, 22, 34, 0.92));
-}
-
-.tv-price-rate__days {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.tv-price-rate__days strong {
-  font: 700 clamp(14px, 1.8vh, 28px) / 1.15 var(--font-body);
-  color: var(--text);
-}
-
-.tv-price-rate__days span {
-  font: 600 clamp(11px, 1.3vh, 20px) / 1.2 var(--font-body);
-  color: var(--muted);
-}
-
-.tv-price-rate__val {
-  font: 800 clamp(20px, 2.8vh, 44px) / 1 var(--font-display);
+.tv-pz-tariff {
+  padding: calc(1 * var(--u)) calc(2.2 * var(--u));
+  border-radius: calc(1 * var(--u));
+  border: 2px solid var(--accent);
   color: var(--accent);
+  font: 800 calc(2.9 * var(--u)) / 1.15 var(--font-body);
   white-space: nowrap;
 }
 
-.tv-price-rate__val small {
-  font: 700 clamp(12px, 1.4vh, 22px) / 1 var(--font-body);
-  color: var(--muted);
+.tv-pz-dots {
+  display: flex;
+  gap: calc(0.9 * var(--u));
 }
 
-.tv-price-card__specs {
-  margin-top: auto;
+.tv-pz-dot {
+  width: calc(1.5 * var(--u));
+  height: calc(1.5 * var(--u));
+  border-radius: 999px;
+  background: #3a4557;
+  transition: width 0.35s ease, background 0.35s ease;
+}
+
+.tv-pz-dot.is-active {
+  width: calc(4.2 * var(--u));
+  background: #f4f5fa;
+}
+
+.tv-pz-pages {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.tv-pz-page {
+  position: absolute;
+  inset: 0;
   display: flex;
+  flex-direction: column;
+  gap: calc(2.2 * var(--u));
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(calc(1.2 * var(--u)));
+  transition: opacity 0.45s ease, transform 0.45s ease, visibility 0s 0.45s;
+}
+
+.tv-pz-page.is-active {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition: opacity 0.45s ease 0.15s, transform 0.45s ease 0.15s, visibility 0s;
+}
+
+.tv-pz-grid {
+  display: grid;
+  gap: calc(2.2 * var(--u));
+  min-height: 0;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.tv-pz-n1 {
+  grid-template-columns: minmax(0, 1fr);
+}
+.tv-pz-n2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.tv-pz-n3,
+.tv-pz-asks.tv-pz-n5,
+.tv-pz-asks.tv-pz-n6 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.tv-pz-zones {
+  flex: 1 1 auto;
+}
+
+.tv-pz-card,
+.tv-pz-ask,
+.tv-pz-pack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--card);
+  border: 1px solid var(--card-line);
+  border-radius: calc(1.6 * var(--u));
+}
+
+.tv-pz-card {
+  gap: calc(1.8 * var(--u));
+  padding: calc(3 * var(--u)) calc(2.8 * var(--u)) calc(2.6 * var(--u));
+  border-top: calc(0.8 * var(--u)) solid var(--zone);
+}
+
+.tv-pz-head {
+  display: flex;
+  /* a badge that leaves no room for the longest word of the name goes to its own line */
   flex-wrap: wrap;
-  gap: 8px;
+  align-items: flex-start;
+  gap: calc(0.8 * var(--u)) calc(1.4 * var(--u));
 }
 
-.tv-price-spec {
-  padding: 5px 10px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--muted);
-  font: 600 clamp(11px, 1.35vh, 20px) / 1.2 var(--font-body);
-}
-
-.tv-packages-section {
-  display: flex;
-  flex-direction: column;
-  gap: clamp(8px, 1vh, 14px);
-}
-
-.tv-packages-title {
+.tv-pz-head h2 {
   margin: 0;
-  font: 800 clamp(15px, 1.9vh, 30px) / 1.1 var(--font-display);
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  flex: 1 0 min-content;
+  max-width: 100%;
+  font: 800 calc(4.3 * var(--u) * var(--pz-fit)) / 1.12 var(--font-display);
+  overflow-wrap: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
 }
 
-.tv-packages-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: clamp(10px, 1.2vw, 22px);
+.tv-pz-head.is-long h2 {
+  font-size: calc(3.3 * var(--u) * var(--pz-fit));
 }
 
-.tv-package-card {
+.tv-pz-badge {
+  flex: none;
+  padding: calc(0.5 * var(--u)) calc(1.3 * var(--u));
+  border-radius: calc(0.8 * var(--u));
+  background: var(--zone, var(--accent));
+  color: #07090e;
+  font: 800 calc(2.3 * var(--u)) / 1.2 var(--font-body);
+}
+
+/* the price people look for: the biggest thing on the screen */
+.tv-pz-main {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: clamp(12px, 1.4vh, 22px) clamp(14px, 1.4vw, 24px);
-  border-radius: 14px;
-  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
-  background: rgba(16, 24, 34, 0.9);
+  gap: calc(0.6 * var(--u));
+  margin-block: calc(0.6 * var(--u)) auto;
 }
 
-.tv-package-card__top {
+.tv-pz-label {
+  font: 800 calc(2.8 * var(--u) * var(--pz-fit)) / 1.2 var(--font-body);
+  color: var(--muted);
+}
+
+.tv-pz-label.is-now {
+  color: var(--zone);
+}
+
+.tv-pz-price {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  font: 800 clamp(16px, 2vh, 32px) / 1.15 var(--font-body);
-}
-
-.tv-package-card__price {
-  font-family: var(--font-display);
-  color: var(--accent);
+  gap: calc(1.2 * var(--u));
   white-space: nowrap;
 }
 
-.tv-package-card__meta {
-  font: 600 clamp(12px, 1.45vh, 22px) / 1.25 var(--font-body);
+.tv-pz-price b {
+  font: 800 calc(15 * var(--u) * var(--pz-fit)) / 0.95 var(--font-display);
+  letter-spacing: -0.03em;
+}
+
+.tv-pz-price small {
+  display: flex;
+  flex-direction: column;
+  font: 800 calc(3.2 * var(--u) * var(--pz-fit)) / 1.15 var(--font-body);
   color: var(--muted);
+}
+
+.tv-pz-price small i {
+  font-style: normal;
+  font-size: 0.72em;
+}
+
+.tv-pz-hours {
+  font: 600 calc(2.3 * var(--u) * var(--pz-fit)) / 1.25 var(--font-body);
+  color: var(--muted);
+}
+
+.tv-pz-alts {
+  display: flex;
+  flex-direction: column;
+  gap: calc(1.6 * var(--u));
+}
+
+.tv-pz-alt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(1.4 * var(--u));
+  padding-top: calc(1.6 * var(--u));
+  border-top: 1px solid var(--card-line);
+}
+
+.tv-pz-alt > span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tv-pz-alt strong {
+  font: 800 calc(3 * var(--u) * var(--pz-fit)) / 1.2 var(--font-body);
+}
+
+.tv-pz-alt em {
+  font-style: normal;
+}
+
+.tv-pz-alt b {
+  display: flex;
+  align-items: baseline;
+  gap: calc(0.7 * var(--u));
+  font: 800 calc(5.8 * var(--u) * var(--pz-fit)) / 1 var(--font-display);
+  white-space: nowrap;
+}
+
+.tv-pz-alt b small {
+  font: 700 calc(2.2 * var(--u) * var(--pz-fit)) / 1 var(--font-body);
+  color: var(--muted);
+}
+
+.tv-pz-specs {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  font: 600 calc(2.3 * var(--u) * var(--pz-fit)) / 1.4 var(--font-body);
+  color: #c3c8d2;
+}
+
+.tv-pz-specs span:not(:last-child)::after {
+  content: "·";
+  margin-inline: calc(0.9 * var(--u));
+  color: var(--zone);
+}
+
+/* zones without a price */
+.tv-pz-asks {
+  flex: 0 0 auto;
+}
+
+.tv-pz-ask {
+  gap: calc(0.8 * var(--u));
+  padding: calc(1.8 * var(--u)) calc(2.4 * var(--u));
+  border-left: calc(0.8 * var(--u)) solid var(--zone);
+}
+
+.tv-pz-ask .tv-pz-head h2 {
+  font-size: calc(3.3 * var(--u) * var(--pz-fit));
+}
+
+.tv-pz-asktext {
+  margin: 0;
+  font: 800 calc(2.6 * var(--u) * var(--pz-fit)) / 1.2 var(--font-body);
+  color: var(--zone, var(--accent));
+}
+
+.tv-pz-page.is-asks .tv-pz-asks {
+  flex: 1;
+}
+
+.tv-pz-page.is-asks .tv-pz-ask {
+  justify-content: center;
+  gap: calc(2 * var(--u));
+}
+
+.tv-pz-page.is-asks .tv-pz-ask h2 {
+  font-size: calc(4.6 * var(--u) * var(--pz-fit));
+}
+
+/* packages: another surface, so nobody mistakes them for hourly rates */
+.tv-pz-packs {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: calc(1.2 * var(--u));
+  min-height: 0;
+}
+
+.tv-pz-section {
+  margin: 0;
+  font: 800 calc(2.9 * var(--u)) / 1.1 var(--font-display);
+  color: var(--muted);
+}
+
+.tv-pz-pack {
+  --zone: var(--accent);
+  gap: calc(0.8 * var(--u));
+  padding: calc(1.8 * var(--u)) calc(2.6 * var(--u));
+  background: #18202e;
+}
+
+.tv-pz-pack.is-featured {
+  border: calc(0.35 * var(--u)) solid var(--accent);
+}
+
+.tv-pz-pack .tv-pz-head h2 {
+  font-size: calc(3.4 * var(--u) * var(--pz-fit));
+}
+
+.tv-pz-packrow {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: calc(2 * var(--u));
+}
+
+.tv-pz-packinfo {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tv-pz-packinfo strong {
+  font: 800 calc(2.8 * var(--u) * var(--pz-fit)) / 1.25 var(--font-body);
+}
+
+.tv-pz-bonus {
+  font: 800 calc(2.4 * var(--u) * var(--pz-fit)) / 1.3 var(--font-body);
+  color: var(--accent);
+}
+
+.tv-pz-pack .tv-pz-price b {
+  font-size: calc(8 * var(--u) * var(--pz-fit));
+}
+
+.tv-pz-pack .tv-pz-price small {
+  font-size: calc(2.8 * var(--u) * var(--pz-fit));
+}
+
+/* a page of packages only: the cards grow to the whole screen */
+.tv-pz-page.is-packages .tv-pz-packs,
+.tv-pz-page.is-packages .tv-pz-packgrid {
+  flex: 1;
+}
+
+.tv-pz-page.is-packages .tv-pz-n3,
+.tv-pz-page.is-packages .tv-pz-n4 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.tv-pz-page.is-packages .tv-pz-pack {
+  justify-content: space-between;
+  padding: calc(3 * var(--u));
+}
+
+.tv-pz-page.is-packages .tv-pz-head h2 {
+  font-size: calc(5 * var(--u) * var(--pz-fit));
+}
+
+.tv-pz-page.is-packages .tv-pz-packinfo strong {
+  font-size: calc(3.6 * var(--u) * var(--pz-fit));
+}
+
+.tv-pz-page.is-packages .tv-pz-price b {
+  font-size: calc(13 * var(--u) * var(--pz-fit));
+}
+
+/* one package (two on a portrait screen): cards of their own size in the middle, not frames around emptiness */
+.tv-pz-page.is-few .tv-pz-packs {
+  --grow: 1.5;
+  flex: 0 1 auto;
+  margin-block: auto;
+}
+
+.tv-pz-page.is-few .tv-pz-section {
+  font-size: calc(2.9 * var(--grow) * var(--u));
+}
+
+.tv-pz-page.is-few .tv-pz-packgrid {
+  grid-auto-rows: minmax(0, calc(48 * var(--u)));
+}
+
+.tv-pz-page.is-few .tv-pz-head h2 {
+  font-size: calc(5 * var(--grow) * var(--u) * var(--pz-fit));
+}
+
+.tv-pz-page.is-few .tv-pz-packinfo strong {
+  font-size: calc(3.6 * var(--grow) * var(--u) * var(--pz-fit));
+}
+
+.tv-pz-page.is-few :is(.tv-pz-hours, .tv-pz-bonus) {
+  font-size: calc(2.5 * var(--grow) * var(--u) * var(--pz-fit));
+}
+
+.tv-pz-page.is-few .tv-pz-price b {
+  font-size: calc(13 * var(--grow) * var(--u) * var(--pz-fit));
+}
+
+.tv-pz-page.is-few .tv-pz-price small {
+  font-size: calc(2.8 * var(--grow) * var(--u) * var(--pz-fit));
+}
+
+/* long texts: the side details go first */
+.tv-pz-page.is-tight .tv-pz-specs,
+.tv-pz-page.is-tight .tv-pz-hours {
+  display: none;
+}
+
+.tv-pz-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  color: var(--muted);
+  font: 800 calc(4 * var(--u)) / 1.3 var(--font-body);
+}
+
+/* four zone columns are narrow: the number gives a little */
+.tv-pz-zones.tv-pz-n4 .tv-pz-main .tv-pz-price b {
+  font-size: calc(12 * var(--u) * var(--pz-fit));
+}
+
+.tv-pz-zones.tv-pz-n4 .tv-pz-alt b {
+  font-size: calc(4.8 * var(--u) * var(--pz-fit));
+}
+
+@media (orientation: landscape) {
+  /* one or two zones: wide cards, the other tariffs stand next to the current one */
+  .tv-pz-zones.tv-pz-n1 .tv-pz-card,
+  .tv-pz-zones.tv-pz-n2 .tv-pz-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    column-gap: calc(3 * var(--u));
+  }
+
+  .tv-pz-zones.tv-pz-n1 .tv-pz-card > :is(.tv-pz-head, .tv-pz-specs),
+  .tv-pz-zones.tv-pz-n2 .tv-pz-card > :is(.tv-pz-head, .tv-pz-specs) {
+    grid-column: 1 / -1;
+  }
+
+  .tv-pz-zones.tv-pz-n1 .tv-pz-main,
+  .tv-pz-zones.tv-pz-n2 .tv-pz-main {
+    margin-block: auto;
+  }
+
+  .tv-pz-zones.tv-pz-n1 .tv-pz-alts,
+  .tv-pz-zones.tv-pz-n2 .tv-pz-alts {
+    justify-content: center;
+    padding-left: calc(3 * var(--u));
+    border-left: 1px solid var(--card-line);
+  }
+
+  .tv-pz-zones.tv-pz-n1 .tv-pz-alt:first-child,
+  .tv-pz-zones.tv-pz-n2 .tv-pz-alt:first-child {
+    border-top: 0;
+    padding-top: 0;
+  }
+
+  .tv-pz-zones.tv-pz-n1 .tv-pz-alt,
+  .tv-pz-zones.tv-pz-n2 .tv-pz-alt {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: calc(0.4 * var(--u));
+  }
+
+  .tv-pz-zones.tv-pz-n1 .tv-pz-alt b,
+  .tv-pz-zones.tv-pz-n2 .tv-pz-alt b {
+    font-size: calc(7 * var(--u) * var(--pz-fit));
+  }
+
+  /* one or two zones alone on the screen: everything grows */
+  .tv-pz-page.is-tall :is(.tv-pz-n1, .tv-pz-n2) {
+    --grow: 1.5;
+  }
+
+  .tv-pz-page.is-tall .tv-pz-n1 {
+    --grow: 1.9;
+  }
+
+  .tv-pz-page.is-tall :is(.tv-pz-n1, .tv-pz-n2) .tv-pz-main .tv-pz-price b {
+    font-size: calc(15 * var(--grow) * var(--u) * var(--pz-fit));
+  }
+
+  .tv-pz-page.is-tall :is(.tv-pz-n1, .tv-pz-n2) .tv-pz-alt b {
+    font-size: calc(7 * var(--grow) * var(--u) * var(--pz-fit));
+  }
+
+  .tv-pz-page.is-tall :is(.tv-pz-n1, .tv-pz-n2) .tv-pz-head h2 {
+    font-size: calc(4.3 * var(--grow) * var(--u) * var(--pz-fit));
+  }
+
+  .tv-pz-page.is-tall :is(.tv-pz-n1, .tv-pz-n2) :is(.tv-pz-label, .tv-pz-alt strong, .tv-pz-price small) {
+    font-size: calc(2.9 * var(--grow) * var(--u) * var(--pz-fit));
+  }
+
+  .tv-pz-page.is-tall :is(.tv-pz-n1, .tv-pz-n2) :is(.tv-pz-hours, .tv-pz-specs, .tv-pz-alt b small) {
+    font-size: calc(3.2 * var(--u) * var(--pz-fit));
+  }
+
+  /* columns over the whole height: the number takes the room, its unit goes under it */
+  .tv-pz-page.is-tall :is(.tv-pz-n3, .tv-pz-n4) .tv-pz-main .tv-pz-price {
+    flex-direction: column;
+    gap: calc(0.6 * var(--u));
+  }
+
+  .tv-pz-page.is-tall :is(.tv-pz-n3, .tv-pz-n4) .tv-pz-main .tv-pz-price b {
+    font-size: calc(17 * var(--u) * var(--pz-fit));
+  }
+
+  .tv-pz-page.is-tall :is(.tv-pz-n3, .tv-pz-n4) .tv-pz-main {
+    margin-top: calc(3 * var(--u));
+  }
+
+  .tv-pz-page.is-tall :is(.tv-pz-n3, .tv-pz-n4) .tv-pz-alt:only-child {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: calc(0.8 * var(--u));
+  }
+
+  .tv-pz-page.is-tall :is(.tv-pz-n3, .tv-pz-n4) .tv-pz-alt:only-child b {
+    font-size: calc(8 * var(--u) * var(--pz-fit));
+  }
+}
+
+@media (orientation: portrait) {
+  .tv-scene--prices,
+  body.has-ticker .tv-scene--prices {
+    --u: min(0.94vw, 0.53vh);
+  }
+
+  .tv-pz-top {
+    flex-wrap: wrap;
+  }
+
+  .tv-pz-zones.tv-pz-grid,
+  .tv-pz-page.is-packages .tv-pz-packgrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tv-pz-asks.tv-pz-grid,
+  .tv-pz-packgrid.tv-pz-n2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tv-pz-asks.tv-pz-n1 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tv-pz-page,
+  .tv-pz-page.is-active,
+  .tv-pz-dot {
+    transition: none;
+    transform: none;
+  }
 }
 
 /* Stream Scene */
@@ -1418,15 +1843,6 @@ body {
   .tv-right {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
-  }
-
-  .tv-prices-grid {
-    grid-template-columns: minmax(0, 1fr);
-    overflow: hidden;
-  }
-
-  .tv-packages-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .tv-stream__hud {

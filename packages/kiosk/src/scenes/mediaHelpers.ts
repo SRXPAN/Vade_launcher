@@ -185,15 +185,15 @@ export function resolveClubStreamEmbedUrl(
 /**
  * Determines whether the club's weekend tariff (Fri 00:00 -> Mon 06:00 Warsaw time) is currently active.
  */
-export function isWeekendTariffNow(i18n: KioskI18n): boolean {
-  const { day, hour } = i18n.clubDayAndMinute();
+export function isWeekendTariffNow(i18n: KioskI18n, now: Date = new Date()): boolean {
+  const { day, hour } = i18n.clubDayAndMinute(now);
   if (day === 5 || day === 6 || day === 0) return true;
   if (day === 1 && hour < 6) return true;
   return false;
 }
 
-export function resolveActiveTariffLabel(content: SiteContentPayload | null, i18n: KioskI18n): string {
-  const weekend = isWeekendTariffNow(i18n);
+export function resolveActiveTariffLabel(content: SiteContentPayload | null, i18n: KioskI18n, now: Date = new Date()): string {
+  const weekend = isWeekendTariffNow(i18n, now);
   const zones = Array.isArray(content?.zones) ? content.zones : [];
   for (const z of zones) {
     if (!z || !Array.isArray(z.rates) || z.rates.length < 2) continue;

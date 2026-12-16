@@ -61,7 +61,6 @@ export function ServiceNoteModal({ pc, operatorName, onClose, onSaved }: Service
     setError(null);
     try {
       const nextPcs = await api.setPcServiceNote(pc.id, null);
-      await api.recordAudit('pc.note_set', [String(pc.id)], 'cleared').catch(() => undefined);
       toast('ok', tr('note.clearedToast', { id: pc.id }));
       onSaved(nextPcs);
       onClose();

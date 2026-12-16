@@ -1,7 +1,6 @@
 import {
   CalendarClock,
   Download,
-  FileText,
   Gamepad2,
   Globe,
   HardDrive,
@@ -44,18 +43,19 @@ import { HistoryView } from './HistoryView';
 import { I18nProvider, translate, useI18n, type I18nKey } from './i18n';
 import { MediaView } from './MediaView';
 import { PcsView } from './PcsView';
+import { DraftGuardProvider, useLeaveGuard } from './draftGuard';
 import { RoleControls, RoleProvider, useRole } from './role';
 import { RulesView } from './RulesView';
 import { ScheduleView } from './ScheduleView';
 import { SettingsView } from './SettingsView';
-import { SiteContentView } from './SiteContentView';
-import { SiteView } from './SiteView';
+import type { ContentSectionId } from './siteContent/helpers';
+import { SiteHub, type SiteSection } from './SiteHub';
 import { TournamentsView } from './TournamentsView';
-import { TvView } from './TvView';
-import { ToastProvider, useNow, useToast } from './ui';
+import { TvView } from './tv/TvView';
+import { LoadFailed, ToastProvider, useNow, useToast } from './ui';
 import { applyPaletteToDocument, findPreset } from './theme';
 
-type Tab = 'pcs' | 'games' | 'schedule' | 'history' | 'site' | 'site-content' | 'media' | 'tv' | 'tournaments' | 'rules' | 'settings';
+type Tab = 'pcs' | 'games' | 'schedule' | 'history' | 'site' | 'media' | 'tv' | 'tournaments' | 'rules' | 'settings';
 
 interface NavItemDef {
   id: Tab;
@@ -74,29 +74,30 @@ const NAV_GROUPS: NavGroupDef[] = [
     items: [
       { id: 'pcs', labelKey: 'nav.pcs', icon: <Monitor size={16} /> },
       { id: 'games', labelKey: 'nav.games', icon: <Gamepad2 size={16} /> },
-      { id: 'schedule', labelKey: 'nav.schedule', icon: <CalendarClock size={16} /> },
-      { id: 'history', labelKey: 'nav.history', icon: <History size={16} /> },
     ],
   },
   {
     labelKey: 'nav.groupScreensSite',
     items: [
       { id: 'tv', labelKey: 'nav.tv', icon: <Tv size={16} /> },
-      { id: 'site', labelKey: 'nav.site', icon: <Globe size={16} /> },
-      { id: 'site-content', labelKey: 'nav.siteContent', icon: <FileText size={16} /> },
       { id: 'media', labelKey: 'nav.media', icon: <Images size={16} /> },
+      { id: 'site', labelKey: 'nav.site', icon: <Globe size={16} /> },
     ],
   },
   {
     labelKey: 'nav.groupEventsAuto',
     items: [
-      { id: 'tournaments', labelKey: 'nav.tournaments', icon: <Trophy size={16} /> },
+      { id: 'schedule', labelKey: 'nav.schedule', icon: <CalendarClock size={16} /> },
       { id: 'rules', labelKey: 'nav.rules', icon: <Zap size={16} /> },
+      { id: 'tournaments', labelKey: 'nav.tournaments', icon: <Trophy size={16} /> },
     ],
   },
   {
     labelKey: 'nav.groupSystem',
-    items: [{ id: 'settings', labelKey: 'nav.settings', icon: <Settings size={16} /> }],
+    items: [
+      { id: 'history', labelKey: 'nav.history', icon: <History size={16} /> },
+      { id: 'settings', labelKey: 'nav.settings', icon: <Settings size={16} /> },
+    ],
   },
 ];
 
@@ -128,7 +129,20 @@ function AppShell(props: {
   const { t, locale } = useI18n();
   const toast = useToast();
   const { requireOwner } = useRole();
-  const [tab, setTab] = useState<Tab>('pcs');
+  const [tab, setTabNow] = useState<Tab>('pcs');
+  const leave = useLeaveGuard();
+  const setTab = (next: Tab) => {
+    if (next !== tab) leave(() => setTabNow(next));
+  };
+  const [siteSection, setSiteSection] = useState<SiteSection>('content');
+  const [contentSection, setContentSection] = useState<ContentSectionId | undefined>();
+  /** Opens the website section on its content (optionally on one editor) or on the connection settings. */
+  const openSite = (section: SiteSection, editor?: ContentSectionId) =>
+    leave(() => {
+      setSiteSection(section);
+      setContentSection(editor);
+      setTabNow('site');
+    });
   const [updateState, setUpdateState] = useState<AppUpdateState | null>(null);
   const [announceOpen, setAnnounceOpen] = useState(false);
   const [tvConfig, setTvConfig] = useState<TvDisplayConfig>(() => defaultTvConfig());
@@ -331,25 +345,37 @@ function AppShell(props: {
           {tab === 'games' && <GamesView pcs={gamingPcs} runtimes={runtimes} settings={settings} onSettingsSaved={setSettings} />}
           {tab === 'schedule' && <ScheduleView settings={settings} onSaved={setSettings} pcs={gamingPcs} setPcs={setPcs} />}
           {tab === 'history' && <HistoryView pcs={pcs} />}
-          {tab === 'site' && <SiteView settings={settings} onSaved={setSettings} pcs={gamingPcs} runtimes={runtimes} />}
-          {tab === 'site-content' && (
-            <SiteContentView
+          {tab === 'site' && (
+            <SiteHub
+              section={siteSection}
+              onSection={setSiteSection}
+              contentSection={contentSection}
               settings={settings}
+              onSaved={setSettings}
               pcs={gamingPcs}
               runtimes={runtimes}
-              onOpenSiteTab={() => setTab('site')}
               onOpenTvTab={() => setTab('tv')}
             />
           )}
           {tab === 'media' && (
             <MediaView
               settings={settings}
-              onOpenSiteTab={() => setTab('site')}
+              onOpenSiteTab={() => openSite('connection')}
               onOpenTvTab={() => setTab('tv')}
-              onOpenSiteContentTab={() => setTab('site-content')}
+              onOpenSiteContentTab={() => openSite('content')}
             />
           )}
-          {tab === 'tv' && <TvView settings={settings} onSettingsSaved={setSettings} pcs={pcs} setPcs={setPcs} runtimes={runtimes} onOpenSiteTab={() => setTab('site')} />}
+          {tab === 'tv' && (
+            <TvView
+              settings={settings}
+              onSettingsSaved={setSettings}
+              pcs={pcs}
+              setPcs={setPcs}
+              runtimes={runtimes}
+              onOpenSiteTab={() => openSite('connection')}
+              onOpenPricesEditor={() => openSite('content', 'pricing')}
+            />
+          )}
           {tab === 'tournaments' && <TournamentsView pcs={gamingPcs} settings={settings} runtimes={runtimes} />}
           {tab === 'rules' && <RulesView pcs={pcs} settings={settings} runtimes={runtimes} />}
           {tab === 'settings' && (
@@ -386,6 +412,7 @@ export function App() {
   const [pcs, setPcs] = useState<PcRecord[]>([]);
   const [runtimes, setRuntimes] = useState<Record<number, PcRuntime>>({});
   const [info, setInfo] = useState<AppInfo | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const systemDark = useSystemDark();
 
   const themePref: ThemeMode = settings?.ui.theme ?? 'system';
@@ -435,12 +462,14 @@ export function App() {
 
   useEffect(() => {
     const toMap = (list: PcRuntime[]) => Object.fromEntries(list.map((r) => [r.pcId, r]));
-    void Promise.all([api.getSettings(), api.listPcs(), api.getRuntimes(), api.getAppInfo()]).then(([s, p, r, i]) => {
-      setSettings(s);
-      setPcs(p);
-      setRuntimes(toMap(r));
-      setInfo(i);
-    });
+    void Promise.all([api.getSettings(), api.listPcs(), api.getRuntimes(), api.getAppInfo()])
+      .then(([s, p, r, i]) => {
+        setSettings(s);
+        setPcs(p);
+        setRuntimes(toMap(r));
+        setInfo(i);
+      })
+      .catch((e) => setLoadError(errorText(e)));
     const offRt = api.onRuntimes((list) => setRuntimes(toMap(list)));
     const offPcs = api.onPcsChanged(setPcs);
     return () => {
@@ -452,6 +481,13 @@ export function App() {
   if (!settings) {
     const navLang = typeof navigator !== 'undefined' ? navigator.language.toLowerCase() : '';
     const fallbackLang: AppLanguage = navLang.startsWith('pl') ? 'pl' : navLang.startsWith('en') ? 'en' : 'uk';
+    if (loadError) {
+      return (
+        <I18nProvider lang={fallbackLang}>
+          <LoadFailed error={loadError} onRetry={() => window.location.reload()} />
+        </I18nProvider>
+      );
+    }
     return <div className="loading">{translate(fallbackLang, 'app.loading')}</div>;
   }
 
@@ -459,16 +495,18 @@ export function App() {
     <I18nProvider lang={settings.ui.language ?? 'uk'}>
       <ToastProvider>
         <RoleProvider>
-          <AppShell
-            settings={settings}
-            setSettings={setSettings}
-            pcs={pcs}
-            setPcs={setPcs}
-            runtimes={runtimes}
-            info={info}
-            resolvedTheme={resolvedTheme}
-            toggleTheme={toggleTheme}
-          />
+          <DraftGuardProvider>
+            <AppShell
+              settings={settings}
+              setSettings={setSettings}
+              pcs={pcs}
+              setPcs={setPcs}
+              runtimes={runtimes}
+              info={info}
+              resolvedTheme={resolvedTheme}
+              toggleTheme={toggleTheme}
+            />
+          </DraftGuardProvider>
         </RoleProvider>
       </ToastProvider>
     </I18nProvider>

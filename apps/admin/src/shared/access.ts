@@ -3,6 +3,7 @@
  */
 import type { AdminRole } from '@vade/protocol';
 import type { PcAction, RoleState } from './api';
+import { L } from './l10n';
 
 export type ProtectedFeature =
   | 'map.edit'
@@ -128,7 +129,7 @@ export class RoleController {
   /** Verifies PIN and elevates the session to Owner mode for the configured TTL. */
   unlock(pin: string): { ok: boolean; state: RoleState; error?: string } {
     if (!this.deps.verifyPin(pin)) {
-      return { ok: false, state: this.state(), error: 'Невірний PIN-код' };
+      return { ok: false, state: this.state(), error: L`Невірний PIN-код` };
     }
     this.clearTimer();
     if (!this.deps.isPinEnabled()) {
@@ -192,7 +193,7 @@ export class RoleController {
   requireOwner(feature: ProtectedFeature): void {
     const st = this.state();
     if (!isFeatureAllowed(st.role, st.pinEnabled, feature)) {
-      throw new Error('Потрібен режим «Власник» (введіть PIN-код)');
+      throw new Error(L`Потрібен режим «Власник» (введіть PIN-код)`);
     }
   }
 

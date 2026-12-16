@@ -51,6 +51,7 @@ import {
   type RestartLauncherApp,
   type StepId,
 } from '@vade/protocol';
+import { localizeMessage } from '../../shared/l10n';
 import type { PcAction } from '../../shared/api';
 import { fmtAgo, fmtDateTime, fmtTime, occupancyText, scheduleLabel } from '../format';
 import { useI18n } from '../i18n';
@@ -249,7 +250,7 @@ export function PcTooltip({ id, pc, rt, tone, settings, runState, latestAgentVer
       )}
       {hwIssues.map((issue, idx) => (
         <div key={idx} className={`mt-row ${issue.level === 'crit' ? 'mt-err' : 'mt-warn'}`}>
-          ⚠ {issue.message}
+          ⚠ {localizeMessage(issue.message)}
         </div>
       ))}
       {job ? (
@@ -274,7 +275,7 @@ export function PcTooltip({ id, pc, rt, tone, settings, runState, latestAgentVer
       </div>
       {st?.pendingPower && <div className="mt-row mt-warn">{tr('mapui.pendingPowerAt', { time: fmtTime(st.pendingPower.at) })}</div>}
       {st?.quickCleanAt && <div className="mt-row mt-warn">{tr('mapui.quickCleanAt', { time: fmtTime(st.quickCleanAt) })}</div>}
-      {drifted && drift != null && <div className="mt-row mt-warn">{tr('mapui.clockDrift', { drift: formatClockDrift(drift) })}</div>}
+      {drifted && drift != null && <div className="mt-row mt-warn">{tr('mapui.clockDrift', { drift: formatClockDrift(drift, tr('mapui.driftUnits').split('|')) })}</div>}
       {runState && <div className="mt-row" style={{ color: 'var(--accent)' }}>{runState}</div>}
       {wolRecent && <div className="mt-row dim">{tr('mapui.wolSentAt', { time: fmtTime(rt!.wolSentAt) })}</div>}
       {(rt?.link === 'auth-failed' || rt?.link === 'incompatible') && rt.lastError && <div className="mt-row mt-err">{rt.lastError}</div>}

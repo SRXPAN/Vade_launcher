@@ -70,7 +70,8 @@ export function applySlideCrop(container: HTMLElement | null, slides: TvSlidePay
 }
 
 export interface CarouselController {
-  start(slides: TvSlidePayload[], defaultSec: number): void;
+  /** `onAllBroken`: not one slide could be loaded, so the frame would stay black. */
+  start(slides: TvSlidePayload[], defaultSec: number, onAllBroken?: () => void): void;
   stop(): void;
 }
 
@@ -206,7 +207,7 @@ export function createSlideCarousel(getContainer: () => HTMLElement | null): Car
   };
 
   return {
-    start(slides: TvSlidePayload[], defaultSec: number) {
+    start(slides: TvSlidePayload[], defaultSec: number, onAllBroken?: () => void) {
       activeSlides = slides;
       defaultDuration = defaultSec;
       broken.clear();
@@ -215,16 +216,29 @@ export function createSlideCarousel(getContainer: () => HTMLElement | null): Car
         if (broken.has(i)) return;
         broken.add(i);
         el.classList?.add('is-broken');
-        // the shown slide failed: move on (when another slide can still be shown)
-        if (currentIdx === i && broken.size < activeSlides.length) showAt(i + 1);
+        if (broken.size >= activeSlides.length) {
+          stop();
+          // After the current call stack: the owner re-renders and may replace this very carousel.
+          if (onAllBroken) setTimeout(onAllBroken, 0);
+          return;
+        }
+        // the shown slide failed: move on
+        if (currentIdx === i) showAt(i + 1);
       };
       container?.querySelectorAll?.('.tv-slide').forEach((el, i) => {
+        const video = (el as HTMLElement).querySelector?.('video') as HTMLVideoElement | null;
+        if (video && typeof video.addEventListener === 'function') {
+          // All videos preload at once: a broken one fails long before its turn, when nobody listened for it yet.
+          if (video.error) markBroken(el, i);
+          else video.addEventListener('error', () => markBroken(el, i), { once: true });
+          return;
+        }
         const img = (el as HTMLElement).querySelector?.('img.tv-slide__img') as HTMLImageElement | null;
         if (!img || typeof img.addEventListener !== 'function') return;
         if (img.complete && img.naturalWidth === 0 && img.getAttribute?.('src')) markBroken(el, i);
         else img.addEventListener('error', () => markBroken(el, i), { once: true });
       });
-      showAt(0);
+      if (broken.size < activeSlides.length) showAt(0);
     },
     stop,
   };

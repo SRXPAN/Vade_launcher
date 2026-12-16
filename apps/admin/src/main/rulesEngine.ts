@@ -18,6 +18,7 @@ import {
 import type { ActionRegistry } from './actionRegistry';
 import type { ClubEventPayload } from './eventBus';
 import type { RulesStore } from './rulesStore';
+import { L, localizeMessage } from '../shared/l10n';
 
 const SCHEDULE_TICK_MS = 30_000;
 const RATE_WINDOW_MS = 60_000;
@@ -187,7 +188,7 @@ export class RulesEngine extends EventEmitter<{
   async runRuleNow(ruleId: string, opts?: { dryRun?: boolean }): Promise<RuleRunLogEntry> {
     const cfg = this.d.store.getConfig();
     const rule = cfg.rules.find((r) => r.id === ruleId);
-    if (!rule) throw new Error(`Правило "${ruleId}" не знайдено`);
+    if (!rule) throw new Error(L`Правило "${ruleId}" не знайдено`);
     return this.executeRule(rule, cfg, {
       trigger: 'manual',
       forceDryRun: opts?.dryRun === true,
@@ -217,7 +218,7 @@ export class RulesEngine extends EventEmitter<{
         actionsAttempted: rule.then.length,
         actionsExecuted: 0,
         steps: [],
-        summary: 'Виконання заблоковано: увімкнено глобальний вимикач «Зупинити агента».',
+        summary: L`Виконання заблоковано: увімкнено глобальний вимикач «Зупинити агента».`,
       });
     }
 
@@ -236,7 +237,7 @@ export class RulesEngine extends EventEmitter<{
           actionsAttempted: rule.then.length,
           actionsExecuted: 0,
           steps: [],
-          summary: `Пропущено через cooldown (залишилось ~${waitSec} с).`,
+          summary: L`Пропущено через cooldown (залишилось ~${waitSec} с).`,
         });
       }
     }
@@ -246,7 +247,7 @@ export class RulesEngine extends EventEmitter<{
         action: step.action,
         ok: true,
         dryRun: true,
-        message: `[dry-run] Було б виконано ${step.action}${step.args ? ` ${JSON.stringify(step.args)}` : ''}`,
+        message: L`[dry-run] Було б виконано ${step.action}${step.args ? ` ${JSON.stringify(step.args)}` : ''}`,
       }));
       this.lastFiredAt.set(rule.id, nowMs);
       this.d.onAudit?.('rules.trigger', [rule.id], `dry-run · ${opts.trigger}`);
@@ -261,7 +262,7 @@ export class RulesEngine extends EventEmitter<{
         actionsAttempted: rule.then.length,
         actionsExecuted: 0,
         steps,
-        summary: `[dry-run] Заплановано дій: ${rule.then.length}`,
+        summary: L`[dry-run] Заплановано дій: ${rule.then.length}`,
       });
     }
 
@@ -279,7 +280,7 @@ export class RulesEngine extends EventEmitter<{
         actionsAttempted: rule.then.length,
         actionsExecuted: 0,
         steps: [],
-        summary: `Перевищено ліміт ${limit} дій/хв — виконання зупинено.`,
+        summary: L`Перевищено ліміт ${limit} дій/хв — виконання зупинено.`,
       });
     }
 
@@ -295,7 +296,7 @@ export class RulesEngine extends EventEmitter<{
         steps.push({
           action: step.action,
           ok: false,
-          message: `Зупинено через ліміт ${limit} дій/хв`,
+          message: L`Зупинено через ліміт ${limit} дій/хв`,
         });
         break;
       }
@@ -307,7 +308,7 @@ export class RulesEngine extends EventEmitter<{
     }
 
     this.lastFiredAt.set(rule.id, nowMs);
-    const executedCount = steps.filter((s) => !s.message.startsWith('Зупинено через ліміт')).length;
+    const executedCount = rateLimitedMidway ? steps.length - 1 : steps.length;
     const outcome: RuleRunOutcome = rateLimitedMidway
       ? 'skipped_rate_limit'
       : hadError
@@ -326,12 +327,12 @@ export class RulesEngine extends EventEmitter<{
       actionsAttempted: rule.then.length,
       actionsExecuted: executedCount,
       steps,
-      summary: steps.map((s) => s.message).join(' | ') || 'Без дій',
+      summary: steps.map((s) => s.message).join(' | ') || L`Без дій`,
     });
   }
 
   private recordLog(entry: RuleRunLogEntry): RuleRunLogEntry {
-    const logs = this.d.store.appendLog(entry);
+    const logs = this.d.store.appendLog({ ...entry, ruleName: localizeMessage(entry.ruleName) });
     this.emit('logs', logs);
     this.emit('status', this.status());
     return entry;

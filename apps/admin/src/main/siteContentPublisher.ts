@@ -23,6 +23,7 @@ import type {
   SiteContentVersion,
   SiteContentVersionsResult,
 } from '../shared/api';
+import { L } from '../shared/l10n';
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 
@@ -183,7 +184,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
     const apiUrl = deriveSiteContentUrl(site.url);
 
     if (!defaultUrl || !apiUrl) {
-      const error = 'URL сайту не вказано або некоректний';
+      const error = L`URL сайту не вказано або некоректний`;
       if (!opts?.preserveErrorOnFail) {
         this.syncState = 'unknown';
         this.checkedAt = null;
@@ -200,7 +201,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
 
     if (!defRes.ok || !apiRes.ok) {
       const failed = !apiRes.ok ? apiRes : !defRes.ok ? defRes : null;
-      const error = failed?.error || 'Не вдалося завантажити контент із сайту';
+      const error = failed?.error || L`Не вдалося завантажити контент із сайту`;
       if (!opts?.preserveErrorOnFail) {
         this.syncState = 'unreachable';
         this.checkedAt = new Date().toISOString();
@@ -274,7 +275,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
     if (!defRes.ok || !apiRes.ok) {
       this.syncState = 'unreachable';
       this.checkedAt = new Date().toISOString();
-      this.lastError = (!apiRes.ok ? apiRes.error : undefined) || (!defRes.ok ? defRes.error : undefined) || 'Сайт недоступний';
+      this.lastError = (!apiRes.ok ? apiRes.error : undefined) || (!defRes.ok ? defRes.error : undefined) || L`Сайт недоступний`;
       return this.status();
     }
 
@@ -340,7 +341,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
       const res: SiteContentPublishResult = {
         ok: false,
         code: 'needs_pull',
-        error: 'Спершу завантажте контент із сайту: публікація замінює весь контент сайту',
+        error: L`Спершу завантажте контент із сайту: публікація замінює весь контент сайту`,
         ms: Date.now() - started,
       };
       this.lastResult = res;
@@ -353,7 +354,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
       const res: SiteContentPublishResult = {
         ok: false,
         code: 'no_site_url',
-        error: 'URL сайту не вказано або некоректний',
+        error: L`URL сайту не вказано або некоректний`,
         ms: Date.now() - started,
       };
       this.lastResult = res;
@@ -363,7 +364,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
     }
 
     if (!isSecureTokenUrl(apiUrl)) {
-      const res: SiteContentPublishResult = { ok: false, code: 'insecure_url', error: 'Токен передається лише через https:// (http — тільки для localhost)', ms: Date.now() - started };
+      const res: SiteContentPublishResult = { ok: false, code: 'insecure_url', error: L`Токен передається лише через https:// (http — тільки для localhost)`, ms: Date.now() - started };
       this.lastResult = res;
       this.lastError = res.error ?? null;
       this.d.onPublish?.(res, cleanNote);
@@ -376,7 +377,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
         ok: false,
         url: apiUrl,
         code: 'invalid_content',
-        error: 'Некоректний контент сайту',
+        error: L`Некоректний контент сайту`,
         ms: Date.now() - started,
       };
       this.lastResult = res;
@@ -396,7 +397,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
         ok: false,
         url: apiUrl,
         code: 'too_large',
-        error: `Розмір контенту (${Math.ceil(bytes / 1024)} КБ) перевищує ліміт ${Math.round(MAX_SITE_CONTENT_BYTES / 1024)} КБ`,
+        error: L`Розмір контенту (${Math.ceil(bytes / 1024)} КБ) перевищує ліміт ${Math.round(MAX_SITE_CONTENT_BYTES / 1024)} КБ`,
         ms: Date.now() - started,
         bytes,
       };
@@ -435,7 +436,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
       const ok = res.ok && parsed !== null && parsed.ok !== false;
       const errDetail =
         this.extractErrorText(parsed) ||
-        (res.ok && parsed === null ? 'Некоректна відповідь сайту' : `HTTP ${res.status} ${res.statusText}`.trim());
+        (res.ok && parsed === null ? L`Некоректна відповідь сайту` : `HTTP ${res.status} ${res.statusText}`.trim());
 
       const result: SiteContentPublishResult = {
         ok,
@@ -486,12 +487,12 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
         ok: false,
         code: 'no_site_url',
         versions: [],
-        error: 'URL сайту не вказано або некоректний',
+        error: L`URL сайту не вказано або некоректний`,
         ms: Date.now() - started,
       };
     }
     if (!isSecureTokenUrl(apiUrl)) {
-      return { ok: false, code: 'insecure_url', versions: [], error: 'Токен передається лише через https:// (http — тільки для localhost)', ms: Date.now() - started };
+      return { ok: false, code: 'insecure_url', versions: [], error: L`Токен передається лише через https:// (http — тільки для localhost)`, ms: Date.now() - started };
     }
 
     const timeoutMs = this.d.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -530,7 +531,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
           code: 'bad_response',
           versions: [],
           status: res.status,
-          error: 'Некоректна відповідь сайту',
+          error: L`Некоректна відповідь сайту`,
           ms: Date.now() - started,
         };
       }
@@ -571,7 +572,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
       const res: SiteContentRollbackResult = {
         ok: false,
         code: 'invalid_id',
-        error: 'Некоректний ідентифікатор версії',
+        error: L`Некоректний ідентифікатор версії`,
         ms: Date.now() - started,
       };
       this.d.onRollback?.(res, id);
@@ -584,7 +585,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
       const res: SiteContentRollbackResult = {
         ok: false,
         code: 'no_site_url',
-        error: 'URL сайту не вказано або некоректний',
+        error: L`URL сайту не вказано або некоректний`,
         ms: Date.now() - started,
       };
       this.lastError = res.error ?? null;
@@ -592,7 +593,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
       return res;
     }
     if (!isSecureTokenUrl(apiUrl)) {
-      const res: SiteContentRollbackResult = { ok: false, code: 'insecure_url', error: 'Токен передається лише через https:// (http — тільки для localhost)', ms: Date.now() - started };
+      const res: SiteContentRollbackResult = { ok: false, code: 'insecure_url', error: L`Токен передається лише через https:// (http — тільки для localhost)`, ms: Date.now() - started };
       this.lastError = res.error ?? null;
       this.d.onRollback?.(res, id);
       return res;
@@ -620,7 +621,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
       if (!ok) {
         const error =
           this.extractErrorText(parsed) ||
-          (res.ok && parsed === null ? 'Некоректна відповідь сайту' : `HTTP ${res.status} ${res.statusText}`.trim());
+          (res.ok && parsed === null ? L`Некоректна відповідь сайту` : `HTTP ${res.status} ${res.statusText}`.trim());
         this.lastError = error;
         const failRes: SiteContentRollbackResult = {
           ok: false,
@@ -707,7 +708,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
 
       const data = (await res.json().catch(() => null)) as unknown;
       if (!isPlainObject(data)) {
-        return { ok: false, code: 'bad_response', error: 'Некоректна JSON-відповідь сайту' };
+        return { ok: false, code: 'bad_response', error: L`Некоректна JSON-відповідь сайту` };
       }
 
       return { ok: true, data };
@@ -730,6 +731,6 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
   private formatFetchError(e: unknown, timeoutMs: number): string {
     const err = e as Error & { cause?: { code?: string } };
     const sec = Math.max(1, Math.round(timeoutMs / 1000));
-    return err.name === 'TimeoutError' ? `сайт не відповів за ${sec} с` : (err.cause?.code ?? err.message);
+    return err.name === 'TimeoutError' ? L`сайт не відповів за ${sec} с` : (err.cause?.code ?? err.message);
   }
 }

@@ -8,6 +8,7 @@ import {
   type TvDisplayConfig,
 } from '@vade/protocol';
 import type { TvAnnounceRequest, TvAnnounceResult } from '../shared/api';
+import { L } from '../shared/l10n';
 
 export interface ExecuteAnnouncementDeps {
   getConfig: () => TvDisplayConfig;
@@ -45,7 +46,7 @@ export async function executeTvAnnouncement(
     severity: req.severity ?? 'urgent',
   });
   if (!clean) {
-    return { ok: false, error: 'Введіть текст оголошення' };
+    return { ok: false, error: L`Введіть текст оголошення` };
   }
 
   let onlineTargets: PcRecord[] = [];

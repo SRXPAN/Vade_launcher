@@ -22,10 +22,12 @@ import {
   type BracketMatchView,
   type MatchWhen,
   type PcNow,
+  type ReservePlan,
   type RoundKind,
   type TeamSlot,
   type Tr,
 } from './tournamentsPlan';
+import { VizPanel } from './VizPanel';
 import './tournaments.css';
 
 export interface TournamentsVizProps {
@@ -122,7 +124,36 @@ function MatchCard({ view, active, tr, nowMs, onPick }: { view: BracketMatchView
   );
 }
 
+function riskTitle(plan: ReservePlan, tr: Tr): string {
+  if (plan.level === 'ok') return tr('trnViz.risk.okTitle');
+  if (plan.playerClash.length > 0) return tr('trnViz.risk.clashTitle');
+  return tr(plan.level === 'err' ? 'trnViz.risk.errTitle' : 'trnViz.risk.warnTitle');
+}
+
+/** The bracket on the hall plan, closed until asked for; clashes with players are named on the closed panel too. */
 export function TournamentsViz(p: TournamentsVizProps) {
+  const { t } = useI18n();
+  const tr: Tr = (k, params) => t(k as never, params);
+  const nowMs = useNow(30_000).getTime();
+  const plan = useMemo(
+    () => planReserve({ tournament: p.tournament, matchId: null, pcs: p.pcs, runtimes: p.runtimes, nowMs, all: p.tournaments }),
+    [p.tournament, p.pcs, p.runtimes, nowMs, p.tournaments],
+  );
+  const waiting = p.tournament.status !== 'finished';
+  return (
+    <VizPanel
+      id="tournaments"
+      icon={<Trophy size={17} />}
+      title={tr('trnViz.title')}
+      hint={tr('trnViz.panelHint')}
+      badge={waiting && plan.level !== 'ok' && <span className={`viz-tag ${plan.level}`}>{riskTitle(plan, tr)}</span>}
+    >
+      {() => <TournamentPlan {...p} />}
+    </VizPanel>
+  );
+}
+
+function TournamentPlan(p: TournamentsVizProps) {
   const { t } = useI18n();
   const tr: Tr = (k, params) => t(k as never, params);
   const nowMs = useNow(30_000).getTime();
@@ -187,15 +218,6 @@ export function TournamentsViz(p: TournamentsVizProps) {
   if (plan.match && !plan.matchHasPcs) risks.push({ lvl: 'info', text: tr('trnViz.risk.matchNoPcs') });
   if (plan.matchDone) risks.push({ lvl: 'info', text: tr('trnViz.risk.done') });
 
-  const riskTitle =
-    plan.level === 'ok'
-      ? tr('trnViz.risk.okTitle')
-      : plan.playerClash.length > 0
-        ? tr('trnViz.risk.clashTitle')
-        : plan.level === 'err'
-          ? tr('trnViz.risk.errTitle')
-          : tr('trnViz.risk.warnTitle');
-
   // What the action does (the real Start / Finish of the tournament).
   const tvNames = trn.screenIds.map((id) => {
     const s = p.screens.find((x) => x.id === id);
@@ -236,8 +258,6 @@ export function TournamentsViz(p: TournamentsVizProps) {
     <div className="trnv">
       <div className="viz-card trnv-bracket-card">
         <div className="trnv-head">
-          <Trophy size={16} className="trnv-head-icon" />
-          <strong>{tr('trnViz.title')}</strong>
           <span className="dim trnv-start">{tr('trnViz.startAt', { time: startLabel })}</span>
           <span className="spacer" />
           <button type="button" className={`viz-chip${matchId === null ? ' active' : ''}`} aria-pressed={matchId === null} onClick={() => setSel(null)}>
@@ -334,7 +354,7 @@ export function TournamentsViz(p: TournamentsVizProps) {
 
           <div className={`viz-risk ${plan.level}`}>
             <div className="viz-risk-title">
-              {plan.level === 'ok' ? <CircleCheck size={13} /> : <TriangleAlert size={13} />} {riskTitle}
+              {plan.level === 'ok' ? <CircleCheck size={13} /> : <TriangleAlert size={13} />} {riskTitle(plan, tr)}
             </div>
             {risks.length > 0 ? (
               <ul className="trnv-risks">

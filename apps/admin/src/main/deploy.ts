@@ -10,6 +10,7 @@ import type { DeployExecArgs, DeployExecResult, DeployFileArgs, DeployFileResult
 import type { DeployItemStatus, DeployRunStatus } from '../shared/api';
 import { sha256OfFile } from './agentUpdater';
 import { WorkQueue, type WorkerResult } from './workQueue';
+import { L } from '../shared/l10n';
 
 /** Serves one file over HTTP under a random token route while a file deploy runs. */
 export class DeployFileServer {
@@ -89,7 +90,7 @@ export class DeployManager extends EventEmitter<{ status: [DeployRunStatus | nul
   }
 
   async startExec(pcIds: number[], args: DeployExecArgs): Promise<void> {
-    if (this.isRunning()) throw new Error('Розсилка вже виконується');
+    if (this.isRunning()) throw new Error(L`Розсилка вже виконується`);
     const keys = [...new Set(pcIds)].sort((a, b) => a - b);
     this.execResults.clear();
     this.fileResults.clear();
@@ -99,17 +100,17 @@ export class DeployManager extends EventEmitter<{ status: [DeployRunStatus | nul
       keys,
       concurrency: 6,
       worker: async (id, ctx): Promise<WorkerResult> => {
-        if (this.host.runtime(id).link !== 'online') return { state: 'skipped', message: 'не в мережі' };
-        ctx.setMessage('виконання…');
+        if (this.host.runtime(id).link !== 'online') return { state: 'skipped', message: L`не в мережі` };
+        ctx.setMessage(L`виконання…`);
         this.host.log(id, 'info', `Deploy команди (${args.shell}): ${preview}`);
         const res = await this.host.deployExec(id, args);
         this.execResults.set(id, res);
-        if (res.timedOut) throw new Error(`таймаут (${res.durationMs} мс)`);
+        if (res.timedOut) throw new Error(L`таймаут (${res.durationMs} мс)`);
         if (res.exitCode !== 0) {
-          const detail = res.stderr.trim().split(/\r?\n/)[0] || res.stdout.trim().split(/\r?\n/)[0] || `код ${res.exitCode}`;
-          throw new Error(`код ${res.exitCode}: ${detail}`);
+          const detail = res.stderr.trim().split(/\r?\n/)[0] || res.stdout.trim().split(/\r?\n/)[0] || L`код ${res.exitCode}`;
+          throw new Error(L`код ${res.exitCode}: ${detail}`);
         }
-        return { state: 'done', message: `код 0 (${res.durationMs} мс)` };
+        return { state: 'done', message: L`код 0 (${res.durationMs} мс)` };
       },
     });
     this.queue = q;
@@ -122,8 +123,8 @@ export class DeployManager extends EventEmitter<{ status: [DeployRunStatus | nul
   }
 
   async startFile(pcIds: number[], localPath: string, targetPath: string): Promise<void> {
-    if (this.isRunning()) throw new Error('Розсилка вже виконується');
-    if (!fs.existsSync(localPath)) throw new Error('Локальний файл не знайдено');
+    if (this.isRunning()) throw new Error(L`Розсилка вже виконується`);
+    if (!fs.existsSync(localPath)) throw new Error(L`Локальний файл не знайдено`);
     const sha256 = await sha256OfFile(localPath);
     await this.server.start(localPath, 7421);
     const keys = [...new Set(pcIds)].sort((a, b) => a - b);
@@ -135,10 +136,10 @@ export class DeployManager extends EventEmitter<{ status: [DeployRunStatus | nul
       keys,
       concurrency: 4,
       worker: async (id, ctx): Promise<WorkerResult> => {
-        if (this.host.runtime(id).link !== 'online') return { state: 'skipped', message: 'не в мережі' };
+        if (this.host.runtime(id).link !== 'online') return { state: 'skipped', message: L`не в мережі` };
         const addr = this.host.localAddressOf(id);
-        if (!addr) throw new Error('невідома адреса адмін-ПК');
-        ctx.setMessage('завантаження…');
+        if (!addr) throw new Error(L`невідома адреса адмін-ПК`);
+        ctx.setMessage(L`завантаження…`);
         this.host.log(id, 'info', `Deploy файлу: ${path.basename(localPath)} → ${targetPath}`);
         const res = await this.host.deployFile(id, { url: this.server.url(addr), sha256, targetPath });
         this.fileResults.set(id, res);

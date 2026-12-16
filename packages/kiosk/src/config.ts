@@ -1,6 +1,7 @@
 import type {
   PublicTournament,
   TvAnnouncementOverlay,
+  TvPricesView,
   TvSceneType as ProtocolTvSceneType,
   TvSeasonalTheme as ProtocolTvSeasonalTheme,
 } from '../../protocol/src/types';
@@ -113,6 +114,15 @@ export function resolvePreviewAt(search: string): Date | null {
   }
 }
 
+/** `?preview=1`: the launcher's live preview frame. It renders like the TV but is not counted as a connected TV. */
+export function isPreviewFrame(search: string): boolean {
+  try {
+    return new URLSearchParams(search || '').get('preview') === '1';
+  } catch {
+    return false;
+  }
+}
+
 export type LocalizedValue = string | Record<string, string | undefined>;
 
 export interface LangOption {
@@ -170,6 +180,8 @@ export interface TvSceneOptionsPayload {
   showClock?: boolean;
   largeCounters?: boolean;
   tournamentId?: string;
+  pricesView?: TvPricesView;
+  priceZones?: string[];
 }
 
 export interface TvScenePayload {
@@ -177,6 +189,8 @@ export interface TvScenePayload {
   name?: string;
   type: TvSceneType;
   options?: TvSceneOptionsPayload;
+  /** Only on these TVs (screen ids); missing = every TV */
+  screens?: string[];
 }
 
 export interface TvSlidePayload {
@@ -218,6 +232,7 @@ export interface TvQrCardPayload {
   accentColor?: string;
   bgImageDataUrl?: string;
   scope?: 'lan' | 'public' | 'both';
+  screens?: string[];
 }
 
 export interface TvScreenScheduleRulePayload {
@@ -233,16 +248,22 @@ export interface TvScreenPayload {
   sceneId?: string;
   schedule?: TvScreenScheduleRulePayload[];
   seasonalTheme?: TvSeasonalTheme;
+  hud?: { showClock?: boolean; showFreeCount?: boolean; showBusyCount?: boolean };
+  override?: { sceneId: string; until: string | null };
+}
+
+export interface TvTickerTextPayload {
+  pl?: string;
+  ua?: string;
+  en?: string;
 }
 
 export interface TvTickerPayload {
   enabled?: boolean;
   speed?: number;
-  text?: {
-    pl?: string;
-    ua?: string;
-    en?: string;
-  };
+  text?: TvTickerTextPayload;
+  screens?: string[];
+  items?: Array<{ id?: string; enabled?: boolean; text?: TvTickerTextPayload; screens?: string[] }>;
 }
 
 export interface TvConfigPayload {
@@ -288,6 +309,8 @@ export interface SiteContentPackagePayload {
   details?: LocalizedValue;
   hours?: LocalizedValue;
   bonus?: LocalizedValue;
+  badge?: LocalizedValue;
+  featured?: boolean;
 }
 
 export interface SiteContentPayload {

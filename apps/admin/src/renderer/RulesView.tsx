@@ -36,12 +36,13 @@ import {
   type RulesConfig,
   type RulesEngineStatus,
 } from '@vade/protocol';
-import { TV_DAY_KEY, TV_DAY_ORDER } from './TvScheduleEditor';
+import { localizeMessage } from '../shared/l10n';
+import { TV_DAY_KEY, TV_DAY_ORDER } from './tv/tvParts';
 import { api, errorText } from './api';
 import { fmtDateTime, zonesOf } from './format';
 import { useI18n } from './i18n';
 import { useRole } from './role';
-import { Modal, Segmented, Switch, useToast } from './ui';
+import { LoadFailed, Modal, PageHead, Segmented, Switch, useToast } from './ui';
 import { needsSaveReview, RuleSaveReview, RuleVizBody, RuleVizSection, saveRiskLevel, type RuleVizData } from './viz/RulesViz';
 
 interface Props {
@@ -134,20 +135,14 @@ function defaultCondition(kind: RuleCondition['kind'], defaultZone: string): Rul
   }
 }
 
-function outcomeBadgeStyle(outcome: RuleRunOutcome): { background: string; color: string } {
-  switch (outcome) {
-    case 'executed':
-      return { background: 'var(--ok-soft)', color: 'var(--ok)' };
-    case 'dry_run':
-      return { background: 'var(--accent-soft)', color: 'var(--accent)' };
-    case 'skipped_cooldown':
-    case 'skipped_rate_limit':
-      return { background: 'var(--warn-soft)', color: 'var(--warn)' };
-    case 'skipped_stopped':
-    case 'error':
-      return { background: 'var(--err-soft)', color: 'var(--err)' };
-  }
-}
+const OUTCOME_BADGE: Record<RuleRunOutcome, string> = {
+  executed: 'st-online',
+  dry_run: 'st-updating',
+  skipped_cooldown: 'st-cleaning',
+  skipped_rate_limit: 'st-cleaning',
+  skipped_stopped: 'st-error',
+  error: 'st-error',
+};
 
 export function RulesView({ pcs, settings, runtimes }: Props) {
   const { t, locale } = useI18n();
@@ -158,9 +153,13 @@ export function RulesView({ pcs, settings, runtimes }: Props) {
   const [config, setConfig] = useState<RulesConfig>(() => defaultRulesConfig());
   const [status, setStatus] = useState<RulesEngineStatus | null>(null);
   const [logs, setLogs] = useState<RuleRunLogEntry[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [loadSeq, setLoadSeq] = useState(0);
   const [editing, setEditing] = useState<{ rule: AutomationRule; isNew: boolean } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [vizId, setVizId] = useState<string | null>(null);
+  const [vizTick, setVizTick] = useState(0);
 
   const zones = useMemo(() => zonesOf(pcs), [pcs]);
   const vizData = useMemo<RuleVizData>(
@@ -174,8 +173,11 @@ export function RulesView({ pcs, settings, runtimes }: Props) {
         setConfig(cfg);
         setStatus(st);
         setLogs(lg);
+        setLoadError(null);
+        setLoaded(true);
       })
-      .catch(() => undefined);
+      // Never show the built-in default rules instead of the real ones: the next switch would save them.
+      .catch((e) => setLoadError(errorText(e)));
     const offCfg = api.onRulesConfigChanged(setConfig);
     const offSt = api.onRulesStatusChanged(setStatus);
     const offLogs = api.onRulesLogsChanged(setLogs);
@@ -184,7 +186,7 @@ export function RulesView({ pcs, settings, runtimes }: Props) {
       offSt();
       offLogs();
     };
-  }, []);
+  }, [loadSeq]);
 
   const persistConfig = (next: RulesConfig) => {
     requireOwner(tr('rules.unlockHint'), () => {
@@ -245,7 +247,7 @@ export function RulesView({ pcs, settings, runtimes }: Props) {
         .then((entry) => {
           toast(
             entry.outcome === 'error' || entry.outcome === 'skipped_stopped' ? 'warn' : 'ok',
-            tr('rules.triggeredToast', { name: rule.name, outcome: tr(OUTCOME_KEY[entry.outcome]) }),
+            tr('rules.triggeredToast', { name: localizeMessage(rule.name), outcome: tr(OUTCOME_KEY[entry.outcome]) }),
           );
         })
         .catch((e) => toast('error', errorText(e)))
@@ -315,13 +317,18 @@ export function RulesView({ pcs, settings, runtimes }: Props) {
   const maxPerMin = status?.maxActionsPerMin ?? config.maxActionsPerMin;
   const enabledCount = config.rules.filter((r) => r.enabled).length;
 
+  if (!loaded) {
+    return loadError ? (
+      <LoadFailed error={loadError} onRetry={() => setLoadSeq((n) => n + 1)} />
+    ) : (
+      <div className="loading">{t('app.loading')}</div>
+    );
+  }
+
   return (
     <div className="page">
-      <div className="page-title" style={{ flexWrap: 'wrap' }}>
-        <h1>{tr('rules.title')}</h1>
-        <span className="dim">{tr('rules.subtitle')}</span>
-        <span className="spacer" />
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+      <PageHead hint={tr('rules.subtitle')}>
+        <div className="row-actions">
           <span className="pill">
             <Zap size={12} /> {tr('rules.enabledBadge', { enabled: enabledCount, total: config.rules.length })}
           </span>
@@ -337,7 +344,7 @@ export function RulesView({ pcs, settings, runtimes }: Props) {
             {config.stopped ? tr('rules.agentStoppedBtn') : tr('rules.stopAgentBtn')}
           </button>
         </div>
-      </div>
+      </PageHead>
 
       {!isOwner && (
         <div className="notice warn" style={{ marginBottom: 16, alignItems: 'center', justifyContent: 'space-between' }}>
@@ -378,7 +385,7 @@ export function RulesView({ pcs, settings, runtimes }: Props) {
         </div>
       </section>
 
-      <RuleVizSection rules={config.rules} selectedId={vizId} onSelect={setVizId} data={vizData} tr={tr} />
+      <RuleVizSection rules={config.rules} selectedId={vizId} onSelect={setVizId} data={vizData} revealTick={vizTick} tr={tr} />
 
       <section className="section">
         {config.rules.length === 0 ? (
@@ -403,9 +410,9 @@ export function RulesView({ pcs, settings, runtimes }: Props) {
                   <Switch
                     on={rule.enabled}
                     onChange={(nextOn) => toggleRuleEnabled(rule.id, nextOn)}
-                    label={rule.name}
+                    label={localizeMessage(rule.name)}
                   />
-                  <strong style={{ fontSize: 14 }}>{rule.name}</strong>
+                  <strong style={{ fontSize: 14 }}>{localizeMessage(rule.name)}</strong>
                   {rule.builtin && <span className="pill">{tr('rules.builtinTag')}</span>}
                   <span className="pill mono">{tr('rules.cooldownLabel', { min: rule.cooldownMin })}</span>
                   <span className="spacer" />
@@ -415,7 +422,7 @@ export function RulesView({ pcs, settings, runtimes }: Props) {
                       className="btn small"
                       onClick={() => {
                         setVizId(rule.id);
-                        document.getElementById('rules-viz')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        setVizTick((n) => n + 1);
                       }}
                     >
                       <Workflow size={13} /> {tr('rulesViz.panel.showBtn')}
@@ -460,7 +467,7 @@ export function RulesView({ pcs, settings, runtimes }: Props) {
                   </div>
                 </div>
 
-                {rule.description && <div className="dim" style={{ fontSize: 12.5 }}>{rule.description}</div>}
+                {rule.description && <div className="dim" style={{ fontSize: 12.5 }}>{localizeMessage(rule.description)}</div>}
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 12.5 }}>
                   <span className="pill">
@@ -518,7 +525,7 @@ export function RulesView({ pcs, settings, runtimes }: Props) {
                     </td>
                     <td className="mono dim">{entry.trigger}</td>
                     <td>
-                      <span className="tag" style={outcomeBadgeStyle(entry.outcome)}>
+                      <span className={`badge ${OUTCOME_BADGE[entry.outcome]}`}>
                         {entry.outcome === 'executed' ? <CheckCircle2 size={12} /> : <AlertTriangle size={12} />}
                         {tr(OUTCOME_KEY[entry.outcome])}
                       </span>

@@ -82,6 +82,7 @@ import {
 } from '@vade/protocol';
 import type { MapPublishResult, MapPublishStatus, PcAction } from '../../shared/api';
 import { api, errorText } from '../api';
+import { useDraftGuard } from '../draftGuard';
 import { fmtDateTime } from '../format';
 import { useI18n } from '../i18n';
 import { useRole } from '../role';
@@ -733,6 +734,8 @@ export function ClubMap(props: Props) {
       setSaving(false);
     }
   };
+
+  useDraftGuard(editing && dirty, () => void save());
 
   const mapEndpointUrl = deriveMapLayoutUrl(settings.site.url);
   const autoPublishOff = !settings.site.enabled;

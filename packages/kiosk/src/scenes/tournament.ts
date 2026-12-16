@@ -143,6 +143,7 @@ function renderStandingsView(t: PublicTournament, state: KioskRenderState): HTML
 
 /** Renders the live tournament bracket (4/8/16 teams) or standings table with next match and PC seats. */
 export function createTournamentScene(): KioskSceneModule {
+  let lastSig = '';
   return {
     type: 'tournament',
 
@@ -152,6 +153,14 @@ export function createTournamentScene(): KioskSceneModule {
 
       const site = state.siteCfg.site ?? {};
       const tournament = state.tournament ?? state.cfg.activeTournament ?? null;
+
+      const sig = `${state.scene.id}|${state.i18n.getLang()}|${hudOf(state).clock}|${site.logo || ''}|${site.name || ''}|${JSON.stringify(tournament)}`;
+      if (sig === lastSig && stage.querySelector('.tv-scene--tournament')) {
+        const clock = stage.querySelector('.tv-clock');
+        if (clock) clock.textContent = state.i18n.formatClubTime(state.now);
+        return;
+      }
+      lastSig = sig;
 
       stage.textContent = '';
       const root = el('div', 'tv-scene tv-scene--tournament');
@@ -246,6 +255,7 @@ export function createTournamentScene(): KioskSceneModule {
     },
 
     destroy() {
+      lastSig = '';
       const stage = document.getElementById('tvSceneStage');
       if (stage) stage.textContent = '';
     },

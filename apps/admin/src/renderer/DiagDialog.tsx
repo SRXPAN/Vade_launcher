@@ -114,7 +114,6 @@ export function DiagDialog({ pc, rt, settings, targetHz, onClose }: Props) {
     try {
       const res = await api.diagRestoreRefreshRate(pc.id, resolvedHz);
       if (res.ok) {
-        void api.recordAudit('diag.restore_hz', [String(pc.id)], `${resolvedHz} Hz`).catch(() => undefined);
       }
       toast(res.ok ? 'ok' : 'warn', res.message);
     } catch (e) {
@@ -130,7 +129,6 @@ export function DiagDialog({ pc, rt, settings, targetHz, onClose }: Props) {
     try {
       const res = await api.diagRestartLauncher(pc.id, app);
       if (res.ok) {
-        void api.recordAudit('diag.restart_launcher', [String(pc.id)], app).catch(() => undefined);
         void loadProcesses();
       }
       toast(res.ok ? 'ok' : 'warn', res.message);

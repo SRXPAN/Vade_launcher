@@ -39,7 +39,6 @@ export function NotifyModal({ pc, onClose }: Props) {
         timeoutSec: clampedTimeout,
       });
       if (res.ok) {
-        void api.recordAudit('diag.notify', [String(pc.id)], cleanTitle).catch(() => undefined);
         toast('ok', res.message);
         onClose();
       } else {

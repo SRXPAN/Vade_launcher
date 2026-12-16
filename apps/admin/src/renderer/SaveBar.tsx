@@ -1,5 +1,6 @@
 import { Save, Undo2 } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { useDraftGuard } from './draftGuard';
 import { useI18n } from './i18n';
 
 export function SaveBar({
@@ -17,6 +18,7 @@ export function SaveBar({
   extra?: ReactNode;
 }) {
   const { t } = useI18n();
+  useDraftGuard(dirty, onSave);
   if (!dirty) return null;
   return (
     <div className="savebar">

@@ -6,6 +6,7 @@ import { dialog, shell, type BrowserWindow } from 'electron';
 import type { AppSettings, DiagBundleResult, JobHistoryEntry, PcRecord, PcRuntime } from '@vade/protocol';
 import type { UiLogLine } from '../shared/api';
 import { writeZipFile, type ZipEntry } from './zip';
+import { L } from '../shared/l10n';
 
 export const REDACTED = '***REDACTED***';
 
@@ -74,7 +75,7 @@ export function buildDiagnosticsEntries(input: DiagnosticsBuildInput): ZipEntry[
 
   if (input.pcId != null) {
     const id = input.pcId;
-    entries.push({ name: `pc-${id}/admin-logs.txt`, data: fmtLines(input.getLogs(id)) || '(порожньо)' });
+    entries.push({ name: `pc-${id}/admin-logs.txt`, data: fmtLines(input.getLogs(id)) || L`(порожньо)` });
     const rt = input.runtimes.find((r) => r.pcId === id) ?? null;
     entries.push({ name: `pc-${id}/runtime.json`, data: JSON.stringify(rt, null, 2) });
 
@@ -98,16 +99,16 @@ export function buildDiagnosticsEntries(input: DiagnosticsBuildInput): ZipEntry[
           2,
         ),
       });
-      entries.push({ name: `pc-${id}/agent.log`, data: redactTextSecrets(b.agentLog || '(порожньо)', secrets) });
-      entries.push({ name: `pc-${id}/steamcmd-last.txt`, data: redactTextSecrets(b.steamcmdLast || '(порожньо)', secrets) });
+      entries.push({ name: `pc-${id}/agent.log`, data: redactTextSecrets(b.agentLog || L`(порожньо)`, secrets) });
+      entries.push({ name: `pc-${id}/steamcmd-last.txt`, data: redactTextSecrets(b.steamcmdLast || L`(порожньо)`, secrets) });
     } else if (input.agentBundleError) {
       entries.push({ name: `pc-${id}/agent-bundle-error.txt`, data: input.agentBundleError });
     }
   } else {
     const allLogs = input.pcs
-      .map((p) => `=== PC #${p.id} (${p.ip}, ${p.zone}) ===\n${fmtLines(input.getLogs(p.id).slice(-100)) || '(порожньо)'}`)
+      .map((p) => `=== PC #${p.id} (${p.ip}, ${p.zone}) ===\n${fmtLines(input.getLogs(p.id).slice(-100)) || L`(порожньо)`}`)
       .join('\n\n');
-    entries.push({ name: 'admin/all-pc-logs.txt', data: allLogs || '(порожньо)' });
+    entries.push({ name: 'admin/all-pc-logs.txt', data: allLogs || L`(порожньо)` });
   }
 
   return entries;
@@ -130,9 +131,9 @@ export async function exportDiagnosticsZip(
   const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
   const defaultName = pcId != null ? `vade-diag-pc${pcId}-${stamp}.zip` : `vade-diag-club-${stamp}.zip`;
   const pick = await dialog.showSaveDialog(win, {
-    title: 'Зберегти діагностику (.zip)',
+    title: L`Зберегти діагностику (.zip)`,
     defaultPath: defaultName,
-    filters: [{ name: 'ZIP архів', extensions: ['zip'] }],
+    filters: [{ name: L`ZIP архів`, extensions: ['zip'] }],
   });
   if (pick.canceled || !pick.filePath) return { ok: false };
 

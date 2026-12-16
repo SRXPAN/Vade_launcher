@@ -6,7 +6,9 @@ import {
   deriveDisplayStatus,
   isDisplayPc,
   isPcScheduled,
+  isForScreen,
   isSlideExpired,
+  switchTvScene,
   type AppSettings,
   type AuditAction,
   type DiagActionResult,
@@ -36,6 +38,7 @@ import {
   partitionOpenHallPcs,
 } from '../shared/shiftMacros';
 import type { ClubEventPayload, RuleAlertEvent } from './eventBus';
+import { L, localizeMessage } from '../shared/l10n';
 
 export interface ActionContext {
   getPcs: () => PcRecord[];
@@ -76,14 +79,16 @@ function interpolateTemplate(tpl: string, env: ActionExecEnv): string {
   return tpl.replace(/\{\{(\w+)\}\}/g, (_m, k) => map[k] ?? '');
 }
 
-function findSceneId(cfg: TvDisplayConfig, ref: string): string | null {
+/** The scene named by id, type or name; with `screenId` only among the scenes meant for that TV. */
+function findSceneId(cfg: TvDisplayConfig, ref: string, screenId?: string): string | null {
   const clean = ref.trim().toLowerCase();
   if (!clean) return null;
-  const byId = cfg.scenes.find((s) => s.id.toLowerCase() === clean);
+  const scenes = screenId === undefined ? cfg.scenes : cfg.scenes.filter((s) => isForScreen(s, screenId));
+  const byId = scenes.find((s) => s.id.toLowerCase() === clean);
   if (byId) return byId.id;
-  const byType = cfg.scenes.find((s) => s.type.toLowerCase() === clean);
+  const byType = scenes.find((s) => s.type.toLowerCase() === clean);
   if (byType) return byType.id;
-  const byName = cfg.scenes.find((s) => s.name.trim().toLowerCase() === clean);
+  const byName = scenes.find((s) => s.name.trim().toLowerCase() === clean);
   return byName ? byName.id : null;
 }
 
@@ -98,10 +103,12 @@ function applySceneToScreens(cfg: TvDisplayConfig, sceneRef: string, targetScree
   }
   for (const s of next.screens) {
     if (targetScreenId && s.id !== targetScreenId) continue;
-    if (s.sceneId !== sceneId) {
-      s.sceneId = sceneId;
-      updated++;
-    }
+    // Each TV gets the matching scene that is meant for it, visible at once even while its schedule shows another one.
+    const own = findSceneId(next, sceneRef, s.id);
+    if (!own) continue;
+    const before = `${s.sceneId}|${s.override?.sceneId ?? ''}|${s.override?.until ?? ''}`;
+    switchTvScene(next, s.id, own);
+    if (`${s.sceneId}|${s.override?.sceneId ?? ''}|${s.override?.until ?? ''}` !== before) updated++;
   }
   return { next, updated, sceneId };
 }
@@ -170,10 +177,10 @@ export class ActionRegistry {
             ctx.getSettings().alerts,
           );
           const warnCount = lowHzRows.length + issueRows.length + skippedRepair.length;
-          const summary = `Готові ПК: ${alreadyOnline.length}/${activePcs.length}, WoL: ${wakeIds.length}, TV-сервер: ${tvServerOk ? 'OK' : 'err'}, дисплеїв увімк.: ${poweredDisplays}/${onlineDisplays.length}, попереджень: ${warnCount}`;
+          const summary = L`Готові ПК: ${alreadyOnline.length}/${activePcs.length}, WoL: ${wakeIds.length}, TV-сервер: ${tvServerOk ? 'OK' : 'err'}, дисплеїв увімк.: ${poweredDisplays}/${onlineDisplays.length}, попереджень: ${warnCount}`;
           ctx.emitAlert({
             level: warnCount > 0 ? 'warn' : 'info',
-            title: 'Підготовка залу до відкриття',
+            title: L`Підготовка залу до відкриття`,
             message: summary,
             ruleId: env.ruleId,
           });
@@ -215,7 +222,7 @@ export class ActionRegistry {
             }
           }
 
-          const summary = `Очищено вільних: ${cleanedOk}/${freeOnline.length} (зайняті ${occupied.length} пропущено), черга: ${queueStarted ? 'так' : 'ні'}, нічна сцена: ${sceneApplied.sceneId ?? '—'}, TV вимк.: ${poweredOffDisplays}/${onlineDisplays.length}`;
+          const summary = L`Очищено вільних: ${cleanedOk}/${freeOnline.length} (зайняті ${occupied.length} пропущено), черга: ${queueStarted ? L`так` : L`ні`}, нічна сцена: ${sceneApplied.sceneId ?? '—'}, TV вимк.: ${poweredOffDisplays}/${onlineDisplays.length}`;
           ctx.onAudit?.('shift.close', freeOnline.map((p) => String(p.id)), `rule:${env.ruleId}`);
           return { action: step.action, ok: true, message: summary };
         }
@@ -228,10 +235,10 @@ export class ActionRegistry {
             if (zone && pc.zone.toLowerCase() !== zone) return false;
             return ctx.getRuntime(id)?.link !== 'online';
           });
-          if (ids.length === 0) return { action: step.action, ok: true, message: 'Усі цільові ПК вже онлайн або без MAC' };
+          if (ids.length === 0) return { action: step.action, ok: true, message: L`Усі цільові ПК вже онлайн або без MAC` };
           const res = await ctx.runAction('wake', ids);
           const okCount = res.filter((r) => r.ok).length;
-          return { action: step.action, ok: okCount > 0, message: `WoL надіслано: ${okCount}/${ids.length}` };
+          return { action: step.action, ok: okCount > 0, message: L`WoL надіслано: ${okCount}/${ids.length}` };
         }
 
         case 'pc.clean_logins': {
@@ -239,10 +246,10 @@ export class ActionRegistry {
             const rt = ctx.getRuntime(id);
             return rt?.link === 'online' && rt.status?.occupancy === 'free';
           });
-          if (ids.length === 0) return { action: step.action, ok: true, message: 'Немає вільних онлайн-ПК для очищення' };
+          if (ids.length === 0) return { action: step.action, ok: true, message: L`Немає вільних онлайн-ПК для очищення` };
           const res = await ctx.runAction('clean-logins', ids);
           const okCount = res.filter((r) => r.ok).length;
-          return { action: step.action, ok: okCount === ids.length, message: `Очищено логінів: ${okCount}/${ids.length}` };
+          return { action: step.action, ok: okCount === ids.length, message: L`Очищено логінів: ${okCount}/${ids.length}` };
         }
 
         case 'queue.start': {
@@ -252,18 +259,18 @@ export class ActionRegistry {
             const pc = ctx.getPcs().find((p) => p.id === id);
             return pc ? isPcScheduled(settings, pc) : false;
           });
-          if (ids.length === 0) return { action: step.action, ok: true, message: 'Немає ПК у розкладі для черги' };
+          if (ids.length === 0) return { action: step.action, ok: true, message: L`Немає ПК у розкладі для черги` };
           const started = ctx.startQueue({ pcIds: ids, mode });
           return {
             action: step.action,
             ok: started.ok,
-            message: started.ok ? `Чергу (${mode}) запущено для ${ids.length} ПК` : started.error || 'Черга зайнята',
+            message: started.ok ? L`Чергу (${mode}) запущено для ${ids.length} ПК` : started.error || L`Черга зайнята`,
           };
         }
 
         case 'tv.ensure_server': {
           const st = await ctx.ensureTvServer();
-          return { action: step.action, ok: st.running, message: st.running ? `TV-сервер працює (порт ${st.port})` : st.error || 'TV-сервер не запущено' };
+          return { action: step.action, ok: st.running, message: st.running ? L`TV-сервер працює (порт ${st.port})` : st.error || L`TV-сервер не запущено` };
         }
 
         case 'tv.set_scene': {
@@ -271,10 +278,10 @@ export class ActionRegistry {
           const screenId = typeof args.screenId === 'string' && args.screenId.trim() ? args.screenId.trim() : undefined;
           const applied = applySceneToScreens(ctx.getTvConfig(), sceneRef, screenId);
           if (!applied.sceneId) {
-            return { action: step.action, ok: false, message: `Сцену "${sceneRef}" не знайдено` };
+            return { action: step.action, ok: false, message: L`Сцену "${sceneRef}" не знайдено` };
           }
           ctx.saveTvConfig(applied.next);
-          return { action: step.action, ok: true, message: `Встановлено сцену "${applied.sceneId}" (оновлено екранів: ${applied.updated})` };
+          return { action: step.action, ok: true, message: L`Встановлено сцену "${applied.sceneId}" (оновлено екранів: ${applied.updated})` };
         }
 
         case 'tv.prune_expired': {
@@ -283,16 +290,16 @@ export class ActionRegistry {
           const kept = cfg.slides.filter((s) => !isSlideExpired(s, now));
           const removed = cfg.slides.length - kept.length;
           if (removed === 0) {
-            return { action: step.action, ok: true, message: 'Прострочених банерів немає' };
+            return { action: step.action, ok: true, message: L`Прострочених банерів немає` };
           }
           const next = { ...structuredClone(cfg), slides: kept };
           ctx.saveTvConfig(next);
           let pubMsg = '';
           if (args.publish !== false) {
             const pub = await ctx.publishTvConfig();
-            pubMsg = pub.ok ? ', опубліковано на сайт' : `, помилка публікації: ${pub.errorCode ?? 'error'}`;
+            pubMsg = pub.ok ? L`, опубліковано на сайт` : L`, помилка публікації: ${pub.errorCode ?? 'error'}`;
           }
-          return { action: step.action, ok: true, message: `Видалено прострочених банерів: ${removed}${pubMsg}` };
+          return { action: step.action, ok: true, message: L`Видалено прострочених банерів: ${removed}${pubMsg}` };
         }
 
         case 'display.power': {
@@ -302,7 +309,7 @@ export class ActionRegistry {
             .getPcs()
             .filter((p) => isDisplayPc(p, ctx.getRuntime(p.id)) && (!screenFilter || (p.screenId || DEFAULT_TV_SCREEN_ID) === screenFilter));
           const online = displays.filter((p) => ctx.getRuntime(p.id)?.link === 'online');
-          if (online.length === 0) return { action: step.action, ok: true, message: 'Немає онлайн дисплей-ПК' };
+          if (online.length === 0) return { action: step.action, ok: true, message: L`Немає онлайн дисплей-ПК` };
           let okCount = 0;
           const methods = new Set<string>();
           for (const d of online) {
@@ -315,7 +322,7 @@ export class ActionRegistry {
           return {
             action: step.action,
             ok: okCount > 0,
-            message: `Живлення TV (${state}): ${okCount}/${online.length} (${[...methods].join(', ') || 'none'})`,
+            message: L`Живлення TV (${state}): ${okCount}/${online.length} (${[...methods].join(', ') || 'none'})`,
           };
         }
 
@@ -336,20 +343,20 @@ export class ActionRegistry {
           return {
             action: step.action,
             ok: cmdRes.ok || dispReloaded > 0,
-            message: `Перезавантаження "${screenId}": SSE=${cmdRes.delivered}, дисплей-агент=${dispReloaded}`,
+            message: L`Перезавантаження "${screenId}": SSE=${cmdRes.delivered}, дисплей-агент=${dispReloaded}`,
           };
         }
 
         case 'diag.screenshot': {
           const pcId = typeof args.pcId === 'number' ? args.pcId : env.event?.pcId;
-          if (!pcId) return { action: step.action, ok: false, message: 'Не вказано ПК для скріншоту' };
+          if (!pcId) return { action: step.action, ok: false, message: L`Не вказано ПК для скріншоту` };
           const shot = await ctx.diagScreenshot(pcId);
-          return { action: step.action, ok: true, message: `Скріншот ПК №${pcId}: ${shot.width}×${shot.height}` };
+          return { action: step.action, ok: true, message: L`Скріншот ПК №${pcId}: ${shot.width}×${shot.height}` };
         }
 
         case 'diag.restart_launcher': {
           const pcId = typeof args.pcId === 'number' ? args.pcId : env.event?.pcId;
-          if (!pcId) return { action: step.action, ok: false, message: 'Не вказано ПК для перезапуску лаунчера' };
+          if (!pcId) return { action: step.action, ok: false, message: L`Не вказано ПК для перезапуску лаунчера` };
           const app: RestartLauncherApp = args.app === 'riot' ? 'riot' : 'steam';
           const res = await ctx.diagRestartLauncher(pcId, app);
           return { action: step.action, ok: res.ok, message: res.message };
@@ -357,13 +364,13 @@ export class ActionRegistry {
 
         case 'pc.incident_recover': {
           const pcId = typeof args.pcId === 'number' ? args.pcId : env.event?.pcId;
-          if (!pcId) return { action: step.action, ok: false, message: 'Не вказано ПК для розбору інциденту' };
-          let shotMsg = 'без скріншоту';
+          if (!pcId) return { action: step.action, ok: false, message: L`Не вказано ПК для розбору інциденту` };
+          let shotMsg = L`без скріншоту`;
           try {
             const shot = await ctx.diagScreenshot(pcId);
-            shotMsg = `скріншот ${shot.width}×${shot.height}`;
+            shotMsg = L`скріншот ${shot.width}×${shot.height}`;
           } catch (e) {
-            shotMsg = `скріншот не вдався (${e instanceof Error ? e.message : String(e)})`;
+            shotMsg = L`скріншот не вдався (${e instanceof Error ? e.message : String(e)})`;
           }
 
           const app: RestartLauncherApp = args.app === 'riot' ? 'riot' : 'steam';
@@ -385,42 +392,42 @@ export class ActionRegistry {
             return {
               action: step.action,
               ok: true,
-              message: `ПК №${pcId} відновлено (${shotMsg}, ${app}: ${restartRes.message})`,
+              message: L`ПК №${pcId} відновлено (${shotMsg}, ${app}: ${restartRes.message})`,
             };
           }
 
           const noteText =
             typeof args.note === 'string' && args.note.trim()
               ? args.note.trim()
-              : `Авто-сервіс: помилка під час сесії (${app}: ${restartRes.message})`;
+              : L`Авто-сервіс: помилка під час сесії (${app}: ${restartRes.message})`;
           await ctx.setServiceNote(pcId, { outOfService: true, text: noteText, author: 'RulesEngine' });
           ctx.emitAlert({
             level: 'crit',
-            title: `Інцидент на ПК №${pcId}`,
-            message: `${shotMsg}; перезапуск ${app} не допоміг (${restartRes.message}) — виставлено статус «Сервіс»`,
+            title: L`Інцидент на ПК №${pcId}`,
+            message: L`${shotMsg}; перезапуск ${app} не допоміг (${restartRes.message}) — виставлено статус «Сервіс»`,
             ruleId: env.ruleId,
           });
           ctx.onAudit?.('pc.repair_set', [String(pcId)], noteText);
           return {
             action: step.action,
             ok: false,
-            message: `ПК №${pcId} переведено в «Сервіс» (${shotMsg}, ${app} не допоміг)`,
+            message: L`ПК №${pcId} переведено в «Сервіс» (${shotMsg}, ${app} не допоміг)`,
           };
         }
 
         case 'pc.set_service_note': {
           const pcId = typeof args.pcId === 'number' ? args.pcId : env.event?.pcId;
-          if (!pcId) return { action: step.action, ok: false, message: 'Не вказано ПК для нотатки' };
-          const text = interpolateTemplate(typeof args.note === 'string' ? args.note : 'Позначено правилом автоматизації', env);
+          if (!pcId) return { action: step.action, ok: false, message: L`Не вказано ПК для нотатки` };
+          const text = interpolateTemplate(typeof args.note === 'string' ? args.note : L`Позначено правилом автоматизації`, env);
           const outOfService = args.outOfService !== false;
           await ctx.setServiceNote(pcId, { outOfService, text, author: 'RulesEngine' });
-          return { action: step.action, ok: true, message: `ПК №${pcId}: нотатку збережено (сервіс=${outOfService})` };
+          return { action: step.action, ok: true, message: L`ПК №${pcId}: нотатку збережено (сервіс=${outOfService})` };
         }
 
         case 'notify.alert': {
           const level = args.level === 'crit' ? 'crit' : args.level === 'info' ? 'info' : 'warn';
-          const title = interpolateTemplate(typeof args.title === 'string' && args.title.trim() ? args.title : 'Автоматизація', env);
-          const message = interpolateTemplate(typeof args.message === 'string' && args.message.trim() ? args.message : 'Спрацювало правило', env);
+          const title = interpolateTemplate(typeof args.title === 'string' && args.title.trim() ? localizeMessage(args.title) : L`Автоматизація`, env);
+          const message = interpolateTemplate(typeof args.message === 'string' && args.message.trim() ? localizeMessage(args.message) : L`Спрацювало правило`, env);
           ctx.emitAlert({ level, title, message, ruleId: env.ruleId });
           return { action: step.action, ok: true, message: `${title}: ${message}` };
         }

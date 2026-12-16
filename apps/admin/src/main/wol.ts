@@ -1,10 +1,11 @@
 import dgram from 'node:dgram';
 import { normalizeMac } from '@vade/protocol';
+import { L } from '../shared/l10n';
 
 /** 6 x 0xFF followed by the MAC address 16 times. */
 export function magicPacket(mac: string): Buffer {
   const norm = normalizeMac(mac);
-  if (!norm) throw new Error(`Некоректна MAC-адреса: ${mac}`);
+  if (!norm) throw new Error(L`Некоректна MAC-адреса: ${mac}`);
   const macBytes = Buffer.from(norm.replace(/:/g, ''), 'hex');
   const pkt = Buffer.alloc(6 + 16 * 6, 0xff);
   for (let i = 0; i < 16; i++) macBytes.copy(pkt, 6 + i * 6);

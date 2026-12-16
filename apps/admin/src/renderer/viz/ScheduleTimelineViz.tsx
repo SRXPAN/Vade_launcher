@@ -19,6 +19,7 @@ import {
   type SegKind,
   type SkipReason,
 } from './schedPlan';
+import { VizPanel } from './VizPanel';
 import './sched.css';
 
 /**
@@ -90,14 +91,24 @@ function BeforeAfter({ before, after, show }: { before: string; after: string; s
   if (!show || before === after) return <>{after}</>;
   return (
     <>
-      <span className="sv-was">{before}</span>
-      <span className="sv-arrow">→</span>
+      <span className="sch-was">{before}</span>
+      <span className="sch-arrow">→</span>
       {after}
     </>
   );
 }
 
-export function ScheduleTimelineViz({ saved, draft, pcs, dirty }: Props) {
+/** The next night on a timeline; closed until the admin wants to look at it. */
+export function ScheduleTimelineViz(props: Props) {
+  const { t } = useI18n();
+  return (
+    <VizPanel id="schedule" icon={<ChartGantt size={17} />} title={t('schedViz.title')} hint={t(props.dirty ? 'schedViz.hintDirty' : 'schedViz.hintClean')}>
+      {() => <ScheduleTimeline {...props} />}
+    </VizPanel>
+  );
+}
+
+function ScheduleTimeline({ saved, draft, pcs, dirty }: Props) {
   const { t } = useI18n();
   const tr: Tr = (k, p) => t(k as never, p);
   const [runtimes, setRuntimes] = useState<Record<number, PcRuntime>>({});
@@ -174,7 +185,7 @@ export function ScheduleTimelineViz({ saved, draft, pcs, dirty }: Props) {
   const delta = diff.deltaMin;
   const deltaNode =
     showBefore && delta != null ? (
-      <span className={`viz-delta sv-delta-inline ${delta < 0 ? 'good' : delta > 0 ? 'bad' : ''}`}>
+      <span className={`viz-delta sch-delta-inline ${delta < 0 ? 'good' : delta > 0 ? 'bad' : ''}`}>
         {delta < 0 ? tr('schedViz.deltaEarlier', { min: -delta }) : delta > 0 ? tr('schedViz.deltaLater', { min: delta }) : tr('schedViz.deltaSame')}
       </span>
     ) : null;
@@ -235,15 +246,10 @@ export function ScheduleTimelineViz({ saved, draft, pcs, dirty }: Props) {
   else if (!after.rows.length && !after.skipped.length) emptyText = tr('schedViz.empty');
 
   return (
-    <section className="section sv-panel">
-      <h2>
-        <ChartGantt size={17} /> {tr('schedViz.title')}
-      </h2>
-      <div className="hint">{showBefore ? tr('schedViz.hintDirty') : tr('schedViz.hintClean')}</div>
-
-      <div className="sv-top">
-        <div className="sv-left">
-          <div className="viz-card sv-sum">
+    <div className="sch-panel">
+      <div className="sch-top">
+        <div className="sch-left">
+          <div className="viz-card sch-sum">
             <div className="viz-card-cap">{tr('schedViz.endCap')}</div>
             {showBefore ? (
               <div className="viz-ba">
@@ -261,9 +267,9 @@ export function ScheduleTimelineViz({ saved, draft, pcs, dirty }: Props) {
                 </div>
               </div>
             ) : (
-              <div className="sv-end-big">{hhmm(after.end)}</div>
+              <div className="sch-end-big">{hhmm(after.end)}</div>
             )}
-            <dl className="sv-stats">
+            <dl className="sch-stats">
               <div>
                 <dt>{tr('schedViz.countCap')}</dt>
                 <dd>
@@ -291,7 +297,7 @@ export function ScheduleTimelineViz({ saved, draft, pcs, dirty }: Props) {
               {notes.length ? tr('schedViz.warnTitle') : tr('schedViz.okTitle')}
             </div>
             {notes.length ? (
-              <ul className="sv-risk-list">
+              <ul className="sch-risk-list">
                 {notes.map((n, i) => (
                   <li key={i}>{n}</li>
                 ))}
@@ -302,7 +308,7 @@ export function ScheduleTimelineViz({ saved, draft, pcs, dirty }: Props) {
           </div>
         </div>
 
-        <div className="viz-card sv-hall">
+        <div className="viz-card sch-hall">
           <div className="viz-card-cap">{tr('schedViz.hallCap')}</div>
           <HallMini looks={looks} selected={sel != null ? [sel] : []} onPick={pickOnHall} maxHeight={230} ariaLabel={tr('schedViz.hallCap')} />
           <HallLegend
@@ -316,46 +322,46 @@ export function ScheduleTimelineViz({ saved, draft, pcs, dirty }: Props) {
         </div>
       </div>
 
-      {emptyText && <div className="viz-card sv-empty">{emptyText}</div>}
+      {emptyText && <div className="viz-card sch-empty">{emptyText}</div>}
 
       {range && drawRows.length > 0 && (
         <>
-          <div className="sv-legend">
+          <div className="sch-legend">
             {(['wake', 'queue', 'clean', 'update'] as const)
               .filter((k) => usedKinds.has(k))
               .map((k) => (
                 <span key={k}>
-                  <i className={`sv-sw sv-k-${k}`} />
+                  <i className={`sch-sw sch-k-${k}`} />
                   {tr(SEG_KEYS[k])}
                 </span>
               ))}
             {[...usedAfter].map((a) => (
               <span key={a}>
-                <i className={`sv-sw sv-k-after-${a}`} />
+                <i className={`sch-sw sch-k-after-${a}`} />
                 {tr(AFTER_KEYS[a])}
               </span>
             ))}
             {showBefore && (
               <span>
-                <i className="sv-sw ghost" />
+                <i className="sch-sw ghost" />
                 {tr('schedViz.legendSaved')}
               </span>
             )}
           </div>
 
-          <div className="sv-gantt" role="group" aria-label={tr('schedViz.ganttAria')} ref={ganttRef}>
-            <div className="sv-head">
+          <div className="sch-gantt" role="group" aria-label={tr('schedViz.ganttAria')} ref={ganttRef}>
+            <div className="sch-head">
               <span />
-              <div className="sv-ticks">
+              <div className="sch-ticks">
                 {ticks.map((m) => (
                   <span key={m} style={{ left: `${pct(m)}%` }}>
                     {hhmm(m)}
                   </span>
                 ))}
               </div>
-              <span className="sv-head-end">{tr('schedViz.colEnd')}</span>
+              <span className="sch-head-end">{tr('schedViz.colEnd')}</span>
             </div>
-            <div className="sv-rows">
+            <div className="sch-rows">
               {drawRows.map((r) => {
                 const row = r.now;
                 const cls = r.removed ? 'removed' : r.skip ? 'skip' : row?.risks.length ? 'risk' : '';
@@ -370,32 +376,32 @@ export function ScheduleTimelineViz({ saved, draft, pcs, dirty }: Props) {
                   : tr('schedViz.pc', { id: r.pcId });
                 const ghost = showBefore && r.was && !sameSpan(r.was, row) ? r.was : null;
                 return (
-                  <div key={r.pcId} data-pc={r.pcId} className={`sv-row ${cls}${sel === r.pcId ? ' sel' : ''}`}>
-                    <button type="button" className="sv-label" title={tip} aria-pressed={sel === r.pcId} onClick={() => pick(r.pcId)}>
+                  <div key={r.pcId} data-pc={r.pcId} className={`sch-row ${cls}${sel === r.pcId ? ' sel' : ''}`}>
+                    <button type="button" className="sch-label" title={tip} aria-pressed={sel === r.pcId} onClick={() => pick(r.pcId)}>
                       {tr('schedViz.pc', { id: r.pcId })}
                     </button>
-                    <div className="sv-track">
+                    <div className="sch-track">
                       {ticks.map((m) => (
-                        <span key={m} className="sv-grid" style={{ left: `${pct(m)}%` }} />
+                        <span key={m} className="sch-grid" style={{ left: `${pct(m)}%` }} />
                       ))}
                       {row?.segs.map((g, i) => (
                         <span
                           key={i}
-                          className={`sv-seg ${g.kind === 'after' ? `sv-k-after-${row.afterAction}` : `sv-k-${g.kind}`}`}
+                          className={`sch-seg ${g.kind === 'after' ? `sch-k-after-${row.afterAction}` : `sch-k-${g.kind}`}`}
                           style={{ left: `${pct(g.from)}%`, width: `${Math.max(0.4, pct(g.to) - pct(g.from))}%` }}
                           title={tr('schedViz.segTip', { label: segLabel(g, row.afterAction, tr), from: hhmm(g.from), to: hhmm(g.to) })}
                         />
                       ))}
                       {ghost && (
                         <span
-                          className="sv-ghost"
+                          className="sch-ghost"
                           style={{ left: `${pct(ghost.from)}%`, width: `${Math.max(0.4, pct(ghost.to) - pct(ghost.from))}%` }}
                         />
                       )}
-                      {r.skip && <span className="sv-note">{tr(SKIP_ROW_KEYS[r.skip])}</span>}
-                      {r.removed && <span className="sv-note muted">{tr('schedViz.rowRemoved')}</span>}
+                      {r.skip && <span className="sch-note">{tr(SKIP_ROW_KEYS[r.skip])}</span>}
+                      {r.removed && <span className="sch-note muted">{tr('schedViz.rowRemoved')}</span>}
                     </div>
-                    <span className="sv-end">{row ? hhmm(row.to) : '—'}</span>
+                    <span className="sch-end">{row ? hhmm(row.to) : '—'}</span>
                   </div>
                 );
               })}
@@ -404,7 +410,7 @@ export function ScheduleTimelineViz({ saved, draft, pcs, dirty }: Props) {
         </>
       )}
 
-      <div className="sv-foot">
+      <div className="sch-foot">
         {offIds.length > 0 && (
           <div>{tr('schedViz.offList', { list: ids(offIds) })}</div>
         )}
@@ -422,6 +428,6 @@ export function ScheduleTimelineViz({ saved, draft, pcs, dirty }: Props) {
         )}
         {after.mode === 'queue' && after.rows.length > 0 && <div>{tr('schedViz.wakeNoteQueue', { min: roundMin(draft.schedule.wolLeadMin) })}</div>}
       </div>
-    </section>
+    </div>
   );
 }

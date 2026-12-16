@@ -79,6 +79,9 @@
 
 - `AgentRole` (`'gaming' | 'display'`), `PcReservation` (`reserved`, `reservedFrom`, приватний `note` не передається на сайт).
 - `TvDisplayConfig`: `screens[]` (з `sceneId` і тижневим розкладом), `scenes[]` (`map_promo`, `map_only`, `promo_full`, `prices`, `stream`, `announcement`, `night`, `tournament`), `slides[]` (з датами/часом, тегами, відео, `focusX`/`focusY`/`zoom`), `qrCards[]`, `seasonalTheme`, `announcement`.
+- `screens?: string[]` на елементах `slides`, `scenes`, `schedule`, `qrCards`, `ticker` (і `ticker.items`), `announcement`, ефектах: кому показувати. Немає поля або порожній масив — усім; `['-']` — нікому. Старі конфіги без поля працюють як раніше, `schemaVersion` лишається 3.
+- `TvDisplayConfig.schedule[]` — спільний розклад для кількох екранів; `screens[].override {sceneId, until|null}` — примусова сцена (сильніша за розклад); `screens[].hud` — годинник і лічильники окремого екрана.
+- `TvSceneOptions.pricesView` (`all | zones | packages`) і `priceZones[]` — що саме показує сцена `prices`. Ціни беруться лише з `SiteContent`; зона без ціни показує «Ціну уточнюйте в адміністратора» мовою екрана.
 - `resolveScreenState(config, screenId, now, tz)` — детерміновано обчислює активну сцену, слайди та оголошення (використовується в лаунчері й кіоску).
 - `SiteContent` (години + винятки на дату, ціни, `promoBar`, `liveStream` з `autoOffAt`, ігри/залізо, відгуки, FAQ, соцмережі).
 - `Tournament`, `AutomationRule`, `RulesConfig` (зі строгими санітайзерами проти prototype pollution).

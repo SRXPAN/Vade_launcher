@@ -19,6 +19,7 @@ import {
 import type { BackupStatus } from '../shared/api';
 import { preprocessTvRefsForSanitize } from './tvStore';
 import { readZipFile, writeZipFile, type ZipEntry } from './zip';
+import { L } from '../shared/l10n';
 
 export interface BackupStoreLike {
   dir: string;
@@ -57,13 +58,13 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 function parseJsonEntry(entries: Map<string, Buffer>, name: string): { buf: Buffer; value: unknown } {
   const buf = entries.get(name);
   if (!buf) {
-    throw new Error(`У резервній копії відсутній обов'язковий файл: ${name}`);
+    throw new Error(L`У резервній копії відсутній обов'язковий файл: ${name}`);
   }
   try {
     const text = buf.toString('utf8').replace(/^\uFEFF/, '');
     return { buf, value: JSON.parse(text) as unknown };
   } catch (e) {
-    throw new Error(`Пошкоджений JSON у файлі ${name}: ${e instanceof Error ? e.message : String(e)}`);
+    throw new Error(L`Пошкоджений JSON у файлі ${name}: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
@@ -216,7 +217,7 @@ export async function exportBackupDialog(
 ): Promise<{ ok: boolean; path?: string; error?: string }> {
   try {
     const pick = await dialog.showSaveDialog(win, {
-      title: 'Експортувати резервну копію конфігурації (.zip)',
+      title: L`Експортувати резервну копію конфігурації (.zip)`,
       defaultPath: `vade-backup-${formatBackupDay()}.zip`,
       filters: [{ name: 'ZIP', extensions: ['zip'] }],
     });
@@ -242,7 +243,7 @@ export async function validateAndImportBackupZip(
   // 1. Validate manifest.json
   const { value: rawManifest } = parseJsonEntry(entries, 'manifest.json');
   if (!isPlainObject(rawManifest) || rawManifest.format !== 'vade-backup' || rawManifest.version !== 1) {
-    throw new Error('Невірний формат резервної копії (очікується vade-backup v1)');
+    throw new Error(L`Невірний формат резервної копії (очікується vade-backup v1)`);
   }
   const manifest: BackupManifest = {
     format: 'vade-backup',
@@ -257,7 +258,7 @@ export async function validateAndImportBackupZip(
   // 2. Validate settings.json + club.key consistency/fallback
   const { buf: settingsBuf, value: rawSettings } = parseJsonEntry(entries, 'settings.json');
   if (!isPlainObject(rawSettings) || !isPlainObject(rawSettings.network)) {
-    throw new Error('Некоректний файл settings.json у резервній копії');
+    throw new Error(L`Некоректний файл settings.json у резервній копії`);
   }
   const clubKeyBuf = entries.get('club.key');
   const fileClubKey = clubKeyBuf ? clubKeyBuf.toString('utf8').replace(/^\uFEFF/, '').trim() : undefined;
@@ -266,16 +267,16 @@ export async function validateAndImportBackupZip(
 
   if (fileClubKey !== undefined) {
     if (!fileClubKey) {
-      throw new Error('Порожній файл club.key у резервній копії');
+      throw new Error(L`Порожній файл club.key у резервній копії`);
     }
     if (settingsClubKey && settingsClubKey !== fileClubKey) {
-      throw new Error('Невідповідність ключа клубу між settings.json та club.key');
+      throw new Error(L`Невідповідність ключа клубу між settings.json та club.key`);
     }
   }
 
   const effectiveClubKey = settingsClubKey || fileClubKey || '';
   if (effectiveClubKey.length < 16) {
-    throw new Error('Ключ клубу (security.clubKey) у резервній копії відсутній або закороткий (< 16 символів)');
+    throw new Error(L`Ключ клубу (security.clubKey) у резервній копії відсутній або закороткий (< 16 символів)`);
   }
 
   let restoredSettingsBuf = settingsBuf;
@@ -288,15 +289,15 @@ export async function validateAndImportBackupZip(
   // 3. Validate pcs.json
   const { buf: pcsBuf, value: rawPcs } = parseJsonEntry(entries, 'pcs.json');
   if (!Array.isArray(rawPcs)) {
-    throw new Error('Некоректний файл pcs.json у резервній копії (очікується масив)');
+    throw new Error(L`Некоректний файл pcs.json у резервній копії (очікується масив)`);
   }
   const seenIds = new Set<number>();
   for (const item of rawPcs) {
     if (!isPlainObject(item) || typeof item.id !== 'number' || !Number.isInteger(item.id) || item.id <= 0) {
-      throw new Error('Некоректний запис ПК у pcs.json (потрібен додатний цілий id)');
+      throw new Error(L`Некоректний запис ПК у pcs.json (потрібен додатний цілий id)`);
     }
     if (seenIds.has(item.id)) {
-      throw new Error(`Дублікат id ПК (${item.id}) у pcs.json`);
+      throw new Error(L`Дублікат id ПК (${item.id}) у pcs.json`);
     }
     seenIds.add(item.id);
   }
@@ -312,7 +313,7 @@ export async function validateAndImportBackupZip(
     if (!entryName.startsWith('tv-assets/')) continue;
     const fileName = entryName.slice('tv-assets/'.length);
     if (!TV_ASSET_NAME_RE.test(fileName)) {
-      throw new Error(`Некоректне ім'я файлу ресурсу TV у резервній копії: ${entryName}`);
+      throw new Error(L`Некоректне ім'я файлу ресурсу TV у резервній копії: ${entryName}`);
     }
     tvAssetsToRestore.push({ name: fileName, data });
   }
@@ -321,7 +322,7 @@ export async function validateAndImportBackupZip(
   if (entries.has('tv-config.json')) {
     const { value: rawTv } = parseJsonEntry(entries, 'tv-config.json');
     if (!isPlainObject(rawTv)) {
-      throw new Error('Некоректний файл tv-config.json у резервній копії');
+      throw new Error(L`Некоректний файл tv-config.json у резервній копії`);
     }
     restoredTvConfigBuf = mapTvLocalUrlsToAssetRefs(rawTv);
   }
@@ -331,11 +332,11 @@ export async function validateAndImportBackupZip(
     const { value: rawSiteContent } = parseJsonEntry(entries, 'site_content.json');
     const cleanSiteContent = sanitizeSiteContent(rawSiteContent);
     if (!cleanSiteContent) {
-      throw new Error('Некоректний файл site_content.json у резервній копії');
+      throw new Error(L`Некоректний файл site_content.json у резервній копії`);
     }
     const compactBytes = Buffer.byteLength(JSON.stringify(cleanSiteContent), 'utf8');
     if (compactBytes > MAX_SITE_CONTENT_BYTES) {
-      throw new Error('Розмір site_content.json у резервній копії перевищує ліміт 64 КБ');
+      throw new Error(L`Розмір site_content.json у резервній копії перевищує ліміт 64 КБ`);
     }
     restoredSiteContentBuf = Buffer.from(JSON.stringify(cleanSiteContent, null, 2), 'utf8');
   }
@@ -344,7 +345,7 @@ export async function validateAndImportBackupZip(
   if (entries.has('tournaments.json')) {
     const { value: rawTournaments } = parseJsonEntry(entries, 'tournaments.json');
     if (!Array.isArray(rawTournaments)) {
-      throw new Error('Некоректний файл tournaments.json у резервній копії');
+      throw new Error(L`Некоректний файл tournaments.json у резервній копії`);
     }
     const cleanList = rawTournaments.map((t) => sanitizeTournament(t)).filter((t) => t !== null);
     restoredTournamentsBuf = Buffer.from(JSON.stringify(cleanList, null, 2), 'utf8');
@@ -354,7 +355,7 @@ export async function validateAndImportBackupZip(
   if (entries.has('rules.json')) {
     const { value: rawRules } = parseJsonEntry(entries, 'rules.json');
     if (!isPlainObject(rawRules)) {
-      throw new Error('Некоректний файл rules.json у резервній копії');
+      throw new Error(L`Некоректний файл rules.json у резервній копії`);
     }
     restoredRulesBuf = Buffer.from(JSON.stringify(sanitizeRulesConfig(rawRules), null, 2), 'utf8');
   }
@@ -449,7 +450,7 @@ export async function importBackupDialog(
   store: BackupStoreLike,
 ): Promise<{ ok: boolean; canceled?: boolean; path?: string; preBackupDir?: string; error?: string }> {
   const pick = await dialog.showOpenDialog(win, {
-    title: 'Імпортувати резервну копію конфігурації (.zip)',
+    title: L`Імпортувати резервну копію конфігурації (.zip)`,
     properties: ['openFile'],
     filters: [{ name: 'ZIP', extensions: ['zip'] }],
   });
@@ -503,7 +504,7 @@ export async function runAutoBackupOnce(
     return {
       ran: false,
       removed: [],
-      ...(force ? { error: 'Не вказано папку для резервного копіювання' } : {}),
+      ...(force ? { error: L`Не вказано папку для резервного копіювання` } : {}),
     };
   }
 
@@ -589,13 +590,13 @@ export class AutoBackupScheduler {
 
   async runNow(): Promise<{ ok: boolean; path?: string; error?: string }> {
     if (this.busy) {
-      return { ok: false, error: 'Резервне копіювання вже виконується' };
+      return { ok: false, error: L`Резервне копіювання вже виконується` };
     }
     this.busy = true;
     try {
       const res = await runAutoBackupOnce(this.store, this.appVersion, { force: true });
       if (res.error || !res.ran || !res.path) {
-        const error = res.error ?? 'Не вдалося створити резервну копію';
+        const error = res.error ?? L`Не вдалося створити резервну копію`;
         this.lastError = error;
         return { ok: false, error };
       }

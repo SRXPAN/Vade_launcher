@@ -21,7 +21,6 @@ import {
   type DiagScreenshotResult,
   type DisplayActionResult,
   type DisplayPowerState,
-  type DisplayStatusResult,
   type GamesInstallResult,
   type GamesMoveResult,
   type GamesUninstallResult,
@@ -38,6 +37,7 @@ import type { ActionOptions, ActionResult, LogBatch, PcAction, PcGamesResult, St
 import { AgentLink } from './agentLink';
 import type { AdminStore } from './store';
 import { sendWol } from './wol';
+import { L } from '../shared/l10n';
 
 const LOG_LIMIT = 2000;
 const POWER_DELAY_SEC = 3;
@@ -85,7 +85,7 @@ export class AgentHub extends EventEmitter<HubEvents> {
 
   private assertNotReserved(id: number, force: boolean): void {
     if (!force && this.isPcReserved(id)) {
-      const err = new Error('ПК заброньовано') as Error & { code?: string };
+      const err = new Error(L`ПК заброньовано`) as Error & { code?: string };
       err.code = ERR_RESERVED;
       throw err;
     }
@@ -261,7 +261,7 @@ export class AgentHub extends EventEmitter<HubEvents> {
 
   async wake(id: number, reason: string): Promise<void> {
     const pc = this.store.pcs.find((p) => p.id === id);
-    if (!pc) throw new Error('ПК не знайдено');
+    if (!pc) throw new Error(L`ПК не знайдено`);
     const { broadcast, wolPort } = this.store.settings.network;
     await sendWol(pc.mac, broadcast, wolPort);
     const r = this.runtime(id);
@@ -298,7 +298,7 @@ export class AgentHub extends EventEmitter<HubEvents> {
   private assertNotDisplayPc(id: number): void {
     const pc = this.store.pcs.find((p) => p.id === id);
     if (isDisplayPc(pc, this.runtime(id))) {
-      const err = new Error('Операція недоступна для дисплей-ПК') as Error & { code?: string };
+      const err = new Error(L`Операція недоступна для дисплей-ПК`) as Error & { code?: string };
       err.code = ERR_DISPLAY_ROLE;
       throw err;
     }
@@ -436,13 +436,9 @@ export class AgentHub extends EventEmitter<HubEvents> {
     return res;
   }
 
-  displayStatus(pcId: number): Promise<DisplayStatusResult> {
-    return this.onlineLink(pcId).request('display.status', {}, 15_000);
-  }
-
   private onlineLink(id: number): AgentLink {
     const link = this.links.get(id);
-    if (!link || link.state !== 'online') throw new Error("Агент не на зв'язку");
+    if (!link || link.state !== 'online') throw new Error(L`Агент не на зв'язку`);
     return link;
   }
 
@@ -463,7 +459,7 @@ export class AgentHub extends EventEmitter<HubEvents> {
     switch (action) {
       case 'wake':
         await this.wake(id, 'вручну');
-        return 'Magic Packet надіслано';
+        return L`Magic Packet надіслано`;
       case 'test':
       case 'run': {
         this.assertNotDisplayPc(id);
@@ -477,11 +473,11 @@ export class AgentHub extends EventEmitter<HubEvents> {
           force ? 'warn' : 'info',
           `${action === 'test' ? 'Запущено тестове обслуговування' : 'Запущено обслуговування'}${force ? ' (примусово, ПК був зайнятий)' : ''}`,
         );
-        return `Завдання ${r.jobId} запущено`;
+        return L`Завдання ${r.jobId} запущено`;
       }
       case 'cancel': {
         const r = await this.onlineLink(id).request('job.cancel', {});
-        return r.cancelled ? 'Скасовано' : 'Немає активного завдання';
+        return r.cancelled ? L`Скасовано` : L`Немає активного завдання`;
       }
       case 'sleep':
       case 'hibernate':
@@ -490,12 +486,12 @@ export class AgentHub extends EventEmitter<HubEvents> {
         const p = await this.onlineLink(id).request('power', { action: action as PowerAction, delaySec: POWER_DELAY_SEC });
         if (action === 'sleep' || action === 'hibernate') this.expectSleep.add(id);
         this.adminLog(id, 'info', `Команда: ${action} о ${new Date(p.at).toLocaleTimeString('uk-UA')}`);
-        return 'Команду надіслано';
+        return L`Команду надіслано`;
       }
       case 'cancel-power': {
         const r = await this.onlineLink(id).request('power.cancel', {});
         this.expectSleep.delete(id);
-        return r.cancelled ? 'Скасовано' : 'Немає запланованої дії';
+        return r.cancelled ? L`Скасовано` : L`Немає запланованої дії`;
       }
       case 'clean-logins': {
         this.assertNotDisplayPc(id);

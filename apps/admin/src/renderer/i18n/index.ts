@@ -1,5 +1,6 @@
 import { createContext, createElement, useContext, useMemo, type ReactNode } from 'react';
 import type { AppLanguage } from '@vade/protocol';
+import { setMessageLanguage } from '../../shared/l10n';
 import { en } from './en';
 import { pl } from './pl';
 import { uk, type I18nKey } from './uk';
@@ -48,6 +49,8 @@ const I18nContext = createContext<I18nContextValue>({
 });
 
 export function I18nProvider({ lang, children }: { lang: AppLanguage; children: ReactNode }) {
+  // Set while rendering: children localize messages of the shared code in this very render.
+  setMessageLanguage(() => lang);
   const value = useMemo<I18nContextValue>(
     () => ({
       lang,

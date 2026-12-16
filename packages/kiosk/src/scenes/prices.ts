@@ -1,8 +1,49 @@
+import { selectPriceItems } from '../../../protocol/src/tvRouting';
+import type { SiteContentPackagePayload, SiteContentZonePayload, SiteContentZoneRatePayload } from '../config';
 import { esc } from '../i18n';
 import { clockHtml, hudSig } from './hud';
 import { isWeekendTariffNow, resolveActiveTariffLabel } from './mediaHelpers';
 import type { KioskRenderState, KioskSceneModule } from './types';
-import type { SiteContentPackagePayload, SiteContentZonePayload, SiteContentZoneRatePayload } from '../config';
+
+/** Seconds one page stays on when the price list does not fit one screen. */
+export const PRICE_PAGE_SEC = 12;
+/** Cards on one page. More would need text that cannot be read from across the hall: the list gets another page instead. */
+const PER_PAGE = {
+  landscape: { zones: 4, asks: 6, packages: 4 },
+  portrait: { zones: 3, asks: 4, packages: 4 },
+} as const;
+/** Packages that still fit as a band under the zones. */
+const PACKAGES_WITH_ZONES = { landscape: 3, portrait: 2 } as const;
+const ACCENTS = 6;
+
+interface ZoneView {
+  name: string;
+  badge: string;
+  featured: boolean;
+  unit: string;
+  specs: string[];
+  rates: Array<{ days: string; hours: string; price: string; now: boolean }>;
+  /** Stable colour of the zone (its place in the club's list, not on the page) */
+  accent: number;
+}
+
+interface PackageView {
+  name: string;
+  price: string;
+  unit: string;
+  details: string;
+  hours: string;
+  bonus: string;
+  badge: string;
+  featured: boolean;
+}
+
+export interface PricePage {
+  zones: ZoneView[];
+  /** Zones without a price ("ask the administrator"): small cards, so they do not take the room of real prices */
+  asks: ZoneView[];
+  packages: PackageView[];
+}
 
 function isObj<T>(v: unknown): v is T {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -20,8 +61,82 @@ function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
+function chunk<T>(list: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
+/**
+ * Splits the price list into pages: priced zones first, then zones without a price, then packages. A few packages share the
+ * page of the zones; more of them get pages of their own.
+ */
+export function buildPricePages(zones: ZoneView[], packages: PackageView[], portrait: boolean): PricePage[] {
+  const per = portrait ? PER_PAGE.portrait : PER_PAGE.landscape;
+  const priced = zones.filter((z) => z.rates.length > 0);
+  const asks = zones.filter((z) => z.rates.length === 0);
+  const pages: PricePage[] = chunk(priced, per.zones).map((part) => ({ zones: part, asks: [], packages: [] }));
+
+  if (asks.length > 0) {
+    const last = pages[pages.length - 1];
+    // Next to at most `zones` big cards a row of small ones still fits.
+    if (last && asks.length <= (portrait ? 2 : 4)) last.asks = asks;
+    else for (const part of chunk(asks, per.asks)) pages.push({ zones: [], asks: part, packages: [] });
+  }
+  if (packages.length > 0) {
+    const limit = portrait ? PACKAGES_WITH_ZONES.portrait : PACKAGES_WITH_ZONES.landscape;
+    const only = pages.length === 1 ? pages[0] : null;
+    const rows = only ? (portrait ? only.zones.length : only.zones.length > 2 ? 2 : 1) + (only.asks.length > 0 ? 1 : 0) : 0;
+    // A band of packages takes the height of one more row; with more rows the texts would have to shrink.
+    const room = only !== null && packages.length <= limit && rows <= 2;
+    if (only && room) only.packages = packages;
+    else for (const part of chunk(packages, per.packages)) pages.push({ zones: [], asks: [], packages: part });
+  }
+  return pages;
+}
+
+/** A unit without a currency ("pakiet") is shown after the amount in złoty. */
+function packageUnit(unit: string): { currency: string; per: string } {
+  if (!unit) return { currency: 'zł', per: '' };
+  return /zł|pln|€|eur|\$|₴|грн/i.test(unit) ? { currency: unit, per: '' } : { currency: 'zł', per: unit };
+}
+
 export function createPricesScene(): KioskSceneModule {
   let lastSig = '';
+  let pageIdx = 0;
+  let pageCount = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const stop = () => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
+
+  const showPage = (stage: HTMLElement, idx: number) => {
+    stop();
+    pageIdx = pageCount > 0 ? idx % pageCount : 0;
+    for (const sel of ['.tv-pz-page', '.tv-pz-dot']) {
+      stage.querySelectorAll?.(sel).forEach((el, i) => el.classList?.toggle('is-active', i === pageIdx));
+    }
+    if (pageCount > 1) timer = setTimeout(() => showPage(stage, pageIdx + 1), PRICE_PAGE_SEC * 1000);
+  };
+
+  /** Long names or many specs: first a slightly smaller text, then without the side details; never cut or overlapped. */
+  const fit = (stage: HTMLElement) => {
+    stage.querySelectorAll?.('.tv-pz-page').forEach((node) => {
+      const page = node as HTMLElement;
+      if (!page.classList || typeof page.style?.setProperty !== 'function') return;
+      const overflows = () =>
+        page.scrollHeight > page.clientHeight + 2 ||
+        Array.from(page.querySelectorAll<HTMLElement>('.tv-pz-fit')).some((el) => el.scrollHeight > el.clientHeight + 2 || el.scrollWidth > el.clientWidth + 2);
+      page.classList.remove('is-tight');
+      for (const k of ['1', '0.92', '0.84']) {
+        page.style.setProperty('--pz-fit', k);
+        if (!overflows()) return;
+      }
+      page.classList.add('is-tight');
+    });
+  };
 
   return {
     type: 'prices',
@@ -30,122 +145,161 @@ export function createPricesScene(): KioskSceneModule {
       const stage = document.getElementById('tvSceneStage');
       if (!stage) return;
 
+      const { i18n } = state;
       const site = state.siteCfg.site ?? {};
-      const content = state.siteContent;
-      const zones = (Array.isArray(content?.zones) ? content.zones : []).filter(isObj<SiteContentZonePayload>);
-      const packages =
-        state.scene.options?.showPackages === false
-          ? []
-          : (Array.isArray(content?.packages) ? content.packages : []).filter(isObj<SiteContentPackagePayload>);
-      const tx = (v: unknown, max = 80) => clip(state.i18n.t(v), max);
-      const weekendNow = isWeekendTariffNow(state.i18n);
-      const activeTariffLabel = clip(resolveActiveTariffLabel(content, state.i18n), 40);
-      const activeBadgeText = state.i18n.ui('availability.scenes.activeNow', { tariff: activeTariffLabel });
-      const perHourLabel = state.i18n.ui('availability.scenes.perHour');
+      const tx = (v: unknown, max = 80) => clip(i18n.t(v), max);
+      const weekendNow = isWeekendTariffNow(i18n, state.now);
+      const items = selectPriceItems<SiteContentZonePayload, SiteContentPackagePayload>(state.siteContent, state.scene.options);
+      const perHour = i18n.ui('availability.scenes.perHour');
+      const allZones: unknown[] = Array.isArray(state.siteContent?.zones) ? state.siteContent.zones : [];
 
-      const zonesHtml = zones
-        .slice(0, 6)
-        .map((z) => {
-          const zName = tx(z.name, 40);
-          const badge = z.badge ? tx(z.badge, 24) : '';
-          const unit = z.unit ? tx(z.unit, 16) : perHourLabel;
-          const rates = (Array.isArray(z.rates) ? z.rates : []).filter(isObj<SiteContentZoneRatePayload>).slice(0, 4);
-          let ratesHtml = '';
-          if (rates.length) {
-            ratesHtml = rates
-              .map((r, idx) => {
-                const isActive = rates.length >= 2 ? (weekendNow ? idx === 1 : idx === 0) : true;
-                return `
-                  <div class="tv-price-rate${isActive ? ' is-active-rate' : ''}">
-                    <div class="tv-price-rate__days">
-                      <strong>${esc(tx(r.days, 40))}</strong>
-                      ${r.hours ? `<span>${esc(tx(r.hours, 60))}</span>` : ''}
-                    </div>
-                    <div class="tv-price-rate__val">${esc(priceText(r.price))} <small>${esc(unit)}</small></div>
-                  </div>`;
-              })
-              .join('');
-          } else if (priceText(z.price)) {
-            ratesHtml = `
-              <div class="tv-price-rate is-active-rate">
-                <div class="tv-price-rate__days"><strong>${esc(zName)}</strong></div>
-                <div class="tv-price-rate__val">${esc(priceText(z.price))} <small>${esc(unit)}</small></div>
-              </div>`;
-          }
-          const specsHtml = (Array.isArray(z.specs) ? z.specs : [])
-            .slice(0, 4)
-            .map((sp) => `<span class="tv-price-spec">${esc(tx(sp, 40))}</span>`)
-            .join('');
+      const zones = items.zones.map((z): ZoneView => {
+        const rates = (Array.isArray(z.rates) ? z.rates : [])
+          .filter(isObj<SiteContentZoneRatePayload>)
+          .map((r) => ({ days: tx(r.days, 40), hours: r.hours ? tx(r.hours, 60) : '', price: priceText(r.price), now: false }))
+          .filter((r) => r.price);
+        const flat = priceText(z.price);
+        if (rates.length === 0 && flat) rates.push({ days: '', hours: '', price: flat, now: false });
+        // Two rates are "weekday" and "weekend" by the club's convention; for other lists nothing says which one is on.
+        if (rates.length === 2) rates[weekendNow ? 1 : 0].now = true;
+        return {
+          name: tx(z.name, 40),
+          badge: z.badge ? tx(z.badge, 24) : '',
+          featured: z.featured === true,
+          unit: z.unit ? tx(z.unit, 16) : perHour,
+          specs: (Array.isArray(z.specs) ? z.specs : []).map((s) => tx(s, 40)).filter(Boolean).slice(0, 4),
+          rates: rates.slice(0, 4),
+          accent: (Math.max(0, allZones.indexOf(z)) % ACCENTS) + 1,
+        };
+      });
+      const packages = items.packages.map(
+        (p): PackageView => ({
+          name: tx(p.name, 40),
+          price: priceText(p.price),
+          unit: p.unit ? tx(p.unit, 16) : '',
+          details: tx(p.details),
+          hours: tx(p.hours),
+          bonus: tx(p.bonus),
+          badge: p.badge ? tx(p.badge, 24) : '',
+          featured: p.featured === true,
+        }),
+      );
 
-          return `
-            <article class="tv-price-card${z.featured ? ' is-featured' : ''}">
-              <div class="tv-price-card__head">
-                <h2 class="tv-price-card__title">${esc(zName)}</h2>
-                ${badge ? `<span class="tv-price-badge">${esc(badge)}</span>` : ''}
+      const win = typeof window !== 'undefined' ? window : undefined;
+      const portrait = Number(win?.innerHeight) > Number(win?.innerWidth);
+      const pages = buildPricePages(zones, packages, portrait);
+      const ask = i18n.ui('availability.scenes.askPrice');
+      const nowLabel = i18n.ui('availability.scenes.nowLabel');
+      const hasTariff = zones.some((z) => z.rates.some((r) => r.now));
+
+      const head = (name: string, badge: string) =>
+        `<div class="tv-pz-head${name.length > 18 ? ' is-long' : ''}"><h2>${esc(name)}</h2>${badge ? `<span class="tv-pz-badge">${esc(badge)}</span>` : ''}</div>`;
+      const specsHtml = (z: ZoneView) => (z.specs.length > 0 ? `<p class="tv-pz-specs">${z.specs.map((s) => `<span>${esc(s)}</span>`).join('')}</p>` : '');
+
+      const zoneHtml = (z: ZoneView) => {
+        const main = z.rates.find((r) => r.now) ?? z.rates[0];
+        const rest = z.rates.filter((r) => r !== main);
+        const label = [main.now ? nowLabel : '', main.days].filter(Boolean).join(' · ');
+        return `
+          <article class="tv-pz-card tv-pz--c${z.accent}${z.featured ? ' is-featured' : ''} tv-pz-fit">
+            ${head(z.name, z.badge)}
+            <div class="tv-pz-main">
+              ${label ? `<span class="tv-pz-label${main.now ? ' is-now' : ''}">${esc(label)}</span>` : ''}
+              <div class="tv-pz-price"><b>${esc(main.price)}</b><small>${esc(z.unit)}</small></div>
+              ${main.hours ? `<span class="tv-pz-hours">${esc(main.hours)}</span>` : ''}
+            </div>
+            ${rest.length > 0 ? `<div class="tv-pz-alts">${rest
+              .map(
+                (r) =>
+                  `<div class="tv-pz-alt"><span><strong>${esc(r.days)}</strong>${r.hours ? `<em class="tv-pz-hours">${esc(r.hours)}</em>` : ''}</span><b>${esc(r.price)}<small>${esc(z.unit)}</small></b></div>`,
+              )
+              .join('')}</div>` : ''}
+            ${specsHtml(z)}
+          </article>`;
+      };
+      const askHtml = (z: ZoneView) => `
+          <article class="tv-pz-ask tv-pz--c${z.accent} tv-pz-fit">
+            ${head(z.name, z.badge)}
+            <p class="tv-pz-asktext">${esc(ask)}</p>
+            ${specsHtml(z)}
+          </article>`;
+      const packageHtml = (p: PackageView) => {
+        const { currency, per } = packageUnit(p.unit);
+        return `
+          <article class="tv-pz-pack${p.featured ? ' is-featured' : ''} tv-pz-fit">
+            ${head(p.name, p.badge || (p.featured ? i18n.ui('availability.scenes.bestDeal') : ''))}
+            <div class="tv-pz-packrow">
+              <div class="tv-pz-packinfo">
+                ${p.details ? `<strong>${esc(p.details)}</strong>` : ''}
+                ${p.hours ? `<span class="tv-pz-hours">${esc(p.hours)}</span>` : ''}
+                ${p.bonus ? `<span class="tv-pz-bonus">${esc(p.bonus)}</span>` : ''}
               </div>
-              <div class="tv-price-card__rates">${ratesHtml}</div>
-              ${specsHtml ? `<div class="tv-price-card__specs">${specsHtml}</div>` : ''}
-            </article>`;
+              ${
+                p.price
+                  ? `<div class="tv-pz-price"><b>${esc(p.price)}</b><small>${esc(currency)}${per ? `<i>${esc(per)}</i>` : ''}</small></div>`
+                  : `<p class="tv-pz-asktext">${esc(ask)}</p>`
+              }
+            </div>
+          </article>`;
+      };
+
+      const group = (cls: string, n: number, html: string) => `<div class="tv-pz-grid ${cls} tv-pz-n${Math.min(n, 6)}">${html}</div>`;
+      const pagesHtml = pages
+        .map((pg, i) => {
+          const only = pg.zones.length === 0 && pg.asks.length === 0;
+          const few = only && pg.packages.length <= (portrait ? 2 : 1);
+          return `
+          <section class="tv-pz-page${i === 0 ? ' is-active' : ''}${only ? ' is-packages' : ''}${few ? ' is-few' : ''}${pg.zones.length === 0 && !only ? ' is-asks' : ''}${pg.asks.length + pg.packages.length === 0 ? ' is-tall' : ''}">
+            ${pg.zones.length > 0 ? group('tv-pz-zones', pg.zones.length, pg.zones.map(zoneHtml).join('')) : ''}
+            ${pg.asks.length > 0 ? group('tv-pz-asks', pg.asks.length, pg.asks.map(askHtml).join('')) : ''}
+            ${
+              pg.packages.length > 0
+                ? `<div class="tv-pz-packs"><h2 class="tv-pz-section">${esc(i18n.ui('availability.scenes.packagesTitle'))}</h2>${group('tv-pz-packgrid', pg.packages.length, pg.packages.map(packageHtml).join(''))}</div>`
+                : ''
+            }
+          </section>`;
         })
         .join('');
 
-      const packagesHtml = packages.length
-        ? `
-          <section class="tv-packages-section">
-            <h3 class="tv-packages-title">${esc(state.i18n.ui('availability.scenes.packagesTitle'))}</h3>
-            <div class="tv-packages-grid">
-              ${packages
-                .slice(0, 4)
-                .map((p) => {
-                  const unit = p.unit ? tx(p.unit, 16) : 'zł';
-                  const details = [tx(p.details), tx(p.hours), tx(p.bonus)]
-                    .filter(Boolean)
-                    .join(' · ');
-                  return `
-                    <div class="tv-package-card">
-                      <div class="tv-package-card__top">
-                        <strong>${esc(tx(p.name, 40))}</strong>
-                        <span class="tv-package-card__price">${esc(priceText(p.price))} ${esc(unit)}</span>
-                      </div>
-                      ${details ? `<div class="tv-package-card__meta">${esc(details)}</div>` : ''}
-                    </div>`;
-                })
-                .join('')}
-            </div>
-          </section>`
+      const tariff = hasTariff
+        ? `<div class="tv-pz-tariff">${esc(i18n.ui('availability.scenes.activeNow', { tariff: clip(resolveActiveTariffLabel(state.siteContent, i18n, state.now), 40) }))}</div>`
         : '';
-
-      const titleText = state.i18n.ui('availability.scenes.pricesTitle');
-      const sig = `${state.scene.id}|${hudSig(state)}|${site.logo || ''}|${site.name || ''}|${titleText}|${activeBadgeText}|${zonesHtml}|${packagesHtml}`;
+      const titleText = i18n.ui('availability.scenes.pricesTitle');
+      const emptyHtml = `<div class="tv-pz-empty">${esc(i18n.ui('availability.scenes.pricesEmpty'))}</div>`;
+      const sig = `${state.scene.id}|${portrait}|${hudSig(state)}|${site.logo || ''}|${site.name || ''}|${titleText}|${tariff}|${pagesHtml}`;
       if (sig === lastSig && stage.querySelector('.tv-scene--prices')) {
         const clockEl = stage.querySelector('.tv-clock');
-        if (clockEl) clockEl.textContent = state.i18n.formatClubTime(state.now);
+        if (clockEl) clockEl.textContent = i18n.formatClubTime(state.now);
         return;
       }
       lastSig = sig;
+      pageCount = pages.length;
 
       stage.innerHTML = `
         <div class="tv-scene tv-scene--prices">
-          <header class="tv-top">
-            <div class="tv-brand">
-              <img class="tv-brand__logo" src="${esc(site.logo || 'assets/logo.svg')}" alt="" width="54" height="54">
-              <div class="tv-brand__text">
-                <span class="tv-brand__name">${esc(site.name || 'VADE')}</span>
-                <h1 class="tv-brand__title">${esc(titleText)}</h1>
-              </div>
-            </div>
-            <div class="tv-active-tariff-pill">${esc(activeBadgeText)}</div>
+          <header class="tv-pz-top">
+            <img class="tv-pz-logo" src="${esc(site.logo || 'assets/logo.svg')}" alt="" width="54" height="54">
+            <h1>${esc(titleText)}</h1>
+            ${pages.length > 1 ? `<div class="tv-pz-dots" aria-hidden="true">${pages.map((_, i) => `<span class="tv-pz-dot${i === 0 ? ' is-active' : ''}"></span>`).join('')}</div>` : ''}
+            ${tariff}
             ${clockHtml(state)}
           </header>
-          <main class="tv-prices-main">
-            <div class="tv-prices-grid">${zonesHtml}</div>
-            ${packagesHtml}
-          </main>
+          <main class="tv-pz-pages">${pagesHtml || emptyHtml}</main>
         </div>`;
+      fit(stage);
+      // The brand font is wider than its fallback: measure again when it has loaded.
+      const fonts = (document as Document & { fonts?: { ready?: Promise<unknown> } }).fonts;
+      const measured = sig;
+      void fonts?.ready?.then(() => {
+        if (measured === lastSig) fit(stage);
+      });
+      showPage(stage, pageIdx < pageCount ? pageIdx : 0);
     },
 
     destroy() {
+      stop();
       lastSig = '';
+      pageIdx = 0;
       const stage = document.getElementById('tvSceneStage');
       if (stage) stage.innerHTML = '';
     },

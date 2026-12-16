@@ -1,3 +1,4 @@
+import { applySceneFallback, type TvSceneFacts } from '../../protocol/src/tvRouting';
 import {
   resolveActiveAnnouncement,
   resolveScreenState,
@@ -8,6 +9,7 @@ import {
 import type { PublicTournament, TvAnnouncementOverlay, TvSceneOptions } from '../../protocol/src/types';
 import {
   explicitScreenId,
+  isPreviewFrame,
   KIOSK_BUILD,
   KIOSK_VERSION,
   resolveKioskConfig,
@@ -26,7 +28,18 @@ import { createSeasonalEffect } from './effects/seasonalCanvas';
 import { createI18n } from './i18n';
 import { createMapRenderer, type MapLabels } from './mapRenderer';
 import { createSceneModules, resolveActiveScene } from './scenes';
+import { playableStreamUrl } from './scenes/stream';
 import { renderTicker } from './ticker';
+
+/** Brand fonts, loaded after the first picture: a stylesheet in <head> kept a TV without internet blank until it timed out. */
+const FONTS_URL =
+  'https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Unbounded:wght@700;800&display=swap';
+/** Banners that failed to load are tried again after this time. */
+const BROKEN_MEDIA_RETRY_MS = 5 * 60_000;
+/** The LAN server sends a `ping` event every 25 s: after this long without any event the connection is dead. */
+const SSE_SILENCE_MS = 80_000;
+/** "I am alive and show this scene" to the LAN server. */
+const LAN_HEARTBEAT_MS = 45_000;
 
 (() => {
   'use strict';
@@ -41,6 +54,7 @@ import { renderTicker } from './ticker';
   const heartbeatScreenId = explicitScreenId(location.search);
   const previewSceneId = resolvePreviewSceneId(location.search);
   const previewAt = resolvePreviewAt(location.search);
+  const previewFrame = isPreviewFrame(location.search);
   const clubTimeZone = (typeof siteCfg.site?.timeZone === 'string' && siteCfg.site.timeZone) || 'Europe/Warsaw';
   const i18n = createI18n(siteCfg, location.search);
   const mapRenderer = createMapRenderer(kioskCfg.layoutUrl, win.VADE_CLUB_MAP);
@@ -79,6 +93,16 @@ import { renderTicker } from './ticker';
   let announceExpiryTimer: ReturnType<typeof setTimeout> | null = null;
   let activeSceneType: TvSceneType | null = null;
   let mapLayoutSettled = false;
+  /** The first answer (or failure) is in: from now on "no data" means there is none. */
+  let contentSettled = false;
+  let tournamentSettled = false;
+  /** The launcher's preview frame got the editor's unsaved draft: saved configs from the server no longer apply. */
+  let draftPreview = false;
+  /** Media reference -> when it may be tried again */
+  const brokenMedia = new Map<string, number>();
+  /** The scene on the screen, reported to the launcher's monitor list */
+  let shownScene = { id: '', type: '', empty: '' };
+  let lanClientId = '';
   let identifyTimer: ReturnType<typeof setTimeout> | null = null;
 
   function applyStaticLocaleTexts(): void {
@@ -163,18 +187,47 @@ import { renderTicker } from './ticker';
     }, delayMs);
   }
 
+  function markMediaBroken(slides: TvSlidePayload[]): void {
+    const retryAt = Date.now() + BROKEN_MEDIA_RETRY_MS;
+    for (const s of slides) if (s.imageDataUrl) brokenMedia.set(s.imageDataUrl, retryAt);
+    renderCurrentScene();
+  }
+
+  /** The config without banners that cannot be loaded at the moment. */
+  function configWithoutBrokenMedia(): TvConfigPayload {
+    if (brokenMedia.size === 0) return lastTvConfig;
+    const nowMs = Date.now();
+    for (const [ref, retryAt] of brokenMedia) if (retryAt <= nowMs) brokenMedia.delete(ref);
+    if (brokenMedia.size === 0 || !Array.isArray(lastTvConfig.slides)) return lastTvConfig;
+    return { ...lastTvConfig, slides: lastTvConfig.slides.filter((s) => !s?.imageDataUrl || !brokenMedia.has(s.imageDataUrl)) };
+  }
+
+  function sceneFacts(scene: TvScenePayload, nowDate: Date): TvSceneFacts {
+    const playable = playableStreamUrl({ siteContent: lastSiteContent, now: nowDate, kioskCfg, scene }).embedUrl !== '';
+    return {
+      content: lastSiteContent ?? (contentSettled ? null : undefined),
+      hasStream: playable || (contentSettled ? false : undefined),
+      hasTournament: Boolean(lastTournament ?? lastTvConfig.activeTournament) || (tournamentSettled ? false : undefined),
+    };
+  }
+
   function renderCurrentScene(): void {
     // Scene schedule + banner timing (resolveScreenState, Europe/Warsaw) are re-evaluated on every render;
     // the 5 s tick below keeps a schedule rule or a banner window switching on time without a reload.
     const nowDate = previewAt ?? new Date();
-    const resolved = resolveScreenState(lastTvConfig as TvScreenStateInput, screenId, nowDate, clubTimeZone);
+    const cfg = configWithoutBrokenMedia();
+    const planned = resolveScreenState(cfg as TvScreenStateInput, screenId, nowDate, clubTimeZone);
+    // Nothing to show in the planned scene (no banners for this TV, no stream, no prices): another scene, never a black TV.
+    const resolved = applySceneFallback(cfg as TvScreenStateInput, planned, sceneFacts(planned.scene, nowDate), nowDate, clubTimeZone);
+    let emptySceneId = resolved.emptyScene?.id ?? '';
     let activeScene: TvScenePayload = resolved.scene;
     let activeSlides: TvSlidePayload[] = resolved.slides;
     if (previewSceneId) {
       // ?scene= preview (launcher "open in browser"): forced scene, banners chosen for that scene.
-      activeScene = resolveActiveScene(lastTvConfig, screenId, previewSceneId);
+      emptySceneId = '';
+      activeScene = resolveActiveScene(cfg, screenId, previewSceneId);
       activeSlides = selectSceneSlides(
-        (lastTvConfig as TvScreenStateInput).slides,
+        (cfg as TvScreenStateInput).slides,
         { type: activeScene.type, options: activeScene.options as TvSceneOptions | undefined },
         nowDate,
         clubTimeZone,
@@ -185,6 +238,7 @@ import { renderTicker } from './ticker';
     const candidateAnn = sseAnnouncement !== undefined ? sseAnnouncement : (lastTvConfig.announcement ?? null);
     const activeAnnouncement = resolveActiveAnnouncement(candidateAnn, screenId, nowDate);
     if (!previewSceneId && activeAnnouncement) {
+      emptySceneId = '';
       activeScene = {
         id: '__emergency_announce__',
         name: '',
@@ -210,7 +264,7 @@ import { renderTicker } from './ticker';
     }
 
     seasonalEffect.setTheme(resolved.seasonalTheme);
-    renderTicker(tickerEl, lastTvConfig.ticker, i18n.getLang());
+    renderTicker(tickerEl, lastTvConfig.ticker, i18n.getLang(), screenId);
 
     mod.render({
       scene: activeScene,
@@ -222,7 +276,7 @@ import { renderTicker } from './ticker';
       announcement: activeAnnouncement,
       tournament: lastTournament ?? lastTvConfig.activeTournament ?? null,
       now: nowDate,
-      hud: resolveTvHud(lastTvConfig, activeScene),
+      hud: resolveTvHud(lastTvConfig, activeScene, screenId),
       timeZone: clubTimeZone,
       kioskCfg,
       siteCfg,
@@ -231,8 +285,14 @@ import { renderTicker } from './ticker';
       mapLabels,
       mapReady: mapLayoutSettled,
       qrApi: QR,
+      onMediaBroken: markMediaBroken,
+      requestRender: renderCurrentScene,
     });
     notifyEmbedderReady();
+    if (shownScene.id !== activeScene.id || shownScene.type !== mod.type || shownScene.empty !== emptySceneId) {
+      shownScene = { id: activeScene.id, type: mod.type, empty: emptySceneId };
+      if (lanClientId) void sendLanHello(lanClientId);
+    }
   }
 
   let embedderNotified = false;
@@ -259,6 +319,7 @@ import { renderTicker } from './ticker';
     sseAnnouncement = undefined;
     if (kioskCfg.mode === 'site') {
       lastTournament = cfg.activeTournament ?? null;
+      tournamentSettled = true;
     } else if (cfg.activeTournament !== undefined) {
       lastTournament = cfg.activeTournament ?? null;
     }
@@ -270,6 +331,13 @@ import { renderTicker } from './ticker';
 
   applyStaticLocaleTexts();
   renderCurrentScene();
+
+  if (typeof document.createElement === 'function' && document.head && typeof document.head.appendChild === 'function') {
+    const fonts = document.createElement('link');
+    fonts.rel = 'stylesheet';
+    fonts.href = FONTS_URL;
+    document.head.appendChild(fonts);
+  }
 
   mapRenderer.onLayoutChange(() => renderCurrentScene());
 
@@ -319,14 +387,16 @@ import { renderTicker } from './ticker';
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), 10_000) : null;
     try {
-      const res = await fetch(kioskCfg.configUrl, {
+      // The LAN server answers with the content of this TV only; the website's config is filtered here.
+      const res = await fetch(
+        kioskCfg.mode === 'lan' ? `${kioskCfg.configUrl}?screen=${encodeURIComponent(screenId)}` : kioskCfg.configUrl, {
         cache: 'no-store',
         ...(controller ? { signal: controller.signal } : {}),
         headers: { Accept: 'application/json' },
       });
       if (!res.ok) return;
       const cfg = (await res.json()) as TvConfigPayload;
-      applyTvConfig(cfg);
+      if (!draftPreview) applyTvConfig(cfg);
     } catch (err) {
       if (siteCfg.debug) console.warn('[VADE TV] tv-config:', err);
     } finally {
@@ -368,10 +438,10 @@ import { renderTicker } from './ticker';
       } else {
         next = await fetchJson(kioskCfg.contentUrl);
       }
-      if (next) {
-        lastSiteContent = next;
-        renderCurrentScene();
-      }
+      if (next) lastSiteContent = next;
+      const firstAnswer = !contentSettled;
+      contentSettled = true;
+      if (next || firstAnswer) renderCurrentScene();
     } finally {
       contentInflight = false;
     }
@@ -394,12 +464,18 @@ import { renderTicker } from './ticker';
     } catch {
       // Ignore optional tournament fetch errors on offline startup.
     } finally {
+      if (!tournamentSettled) {
+        tournamentSettled = true;
+        renderCurrentScene();
+      }
       tournamentInflight = false;
     }
   }
 
   let activeEventSource: EventSource | null = null;
   let sseReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When the server last said anything; null until its first `ping` (older servers send none). */
+  let lastSseEventAt: number | null = null;
 
   function scheduleSseReconnect(): void {
     if (sseReconnectTimer !== null) return;
@@ -417,6 +493,7 @@ import { renderTicker } from './ticker';
       `h=${encodeURIComponent(String(height))}`,
       `v=${encodeURIComponent(KIOSK_VERSION)}`,
       `b=${encodeURIComponent(KIOSK_BUILD)}`,
+      ...(previewFrame ? ['p=1'] : []),
     ].join('&');
     return `${kioskCfg.eventsUrl}${kioskCfg.eventsUrl.includes('?') ? '&' : '?'}${params}`;
   }
@@ -438,6 +515,10 @@ import { renderTicker } from './ticker';
           height,
           userAgent,
           kioskVersion: KIOSK_VERSION,
+          ...(previewFrame ? { preview: true } : {}),
+          ...(shownScene.id
+            ? { scene: shownScene.id, sceneType: shownScene.type, ...(shownScene.empty ? { emptyScene: shownScene.empty } : {}) }
+            : {}),
         }),
       });
     } catch {
@@ -475,6 +556,11 @@ import { renderTicker } from './ticker';
     }
     const es = new EventSource(buildLanEventsUrl());
     activeEventSource = es;
+    lastSseEventAt = null;
+    lanClientId = '';
+    es.addEventListener('ping', () => {
+      lastSseEventAt = Date.now();
+    });
     let helloSent = false;
     let fallbackHelloTimer: ReturnType<typeof setTimeout> | null = null;
     const clearFallbackHello = () => {
@@ -513,7 +599,8 @@ import { renderTicker } from './ticker';
         const d = JSON.parse((ev as MessageEvent<string>).data || '{}') as { clientId?: string };
         helloSent = true;
         clearFallbackHello();
-        void sendLanHello(typeof d?.clientId === 'string' ? d.clientId : undefined);
+        lanClientId = typeof d?.clientId === 'string' ? d.clientId : '';
+        void sendLanHello(lanClientId || undefined);
       } catch {
         // Ignore malformed welcome payload
       }
@@ -533,7 +620,7 @@ import { renderTicker } from './ticker';
       try {
         const cfg = JSON.parse((ev as MessageEvent<string>).data) as TvConfigPayload;
         if (reconnectEl) reconnectEl.hidden = true;
-        applyTvConfig(cfg);
+        if (!draftPreview) applyTvConfig(cfg);
       } catch {
         // Ignore malformed SSE payload
       }
@@ -598,11 +685,22 @@ import { renderTicker } from './ticker';
         const raw = (ev as MessageEvent<string>).data;
         const payload = raw ? (JSON.parse(raw) as PublicTournament | null) : null;
         lastTournament = payload && typeof payload === 'object' ? payload : null;
+        tournamentSettled = true;
         if (reconnectEl) reconnectEl.hidden = true;
         renderCurrentScene();
       } catch {
         // Ignore malformed tournament SSE payload
       }
+    });
+  }
+
+  // Only the frame's own embedder, only in the launcher's LAN preview; the config is handled like any untrusted one.
+  if (previewFrame && kioskCfg.mode === 'lan' && typeof win.addEventListener === 'function') {
+    win.addEventListener('message', (ev: MessageEvent) => {
+      const data = ev.source === win.parent ? (ev.data as { type?: unknown; config?: unknown } | null) : null;
+      if (data?.type !== 'vade-preview-config' || !data.config || typeof data.config !== 'object') return;
+      draftPreview = true;
+      applyTvConfig(data.config as TvConfigPayload);
     });
   }
 
@@ -614,6 +712,15 @@ import { renderTicker } from './ticker';
   if (kioskCfg.mode === 'lan') {
     connectLanEvents();
     setInterval(() => void pollStatus(), kioskCfg.pollIntervalMs);
+    setInterval(() => {
+      // A connection cut without a goodbye (launcher PC asleep, Wi-Fi gone) never reports an error: open a new one.
+      if (lastSseEventAt !== null && Date.now() - lastSseEventAt > SSE_SILENCE_MS) {
+        if (reconnectEl) reconnectEl.hidden = false;
+        connectLanEvents();
+      } else if (lanClientId) {
+        void sendLanHello(lanClientId);
+      }
+    }, LAN_HEARTBEAT_MS);
   } else {
     setInterval(() => void pollStatus(), kioskCfg.pollIntervalMs);
     setInterval(() => void pollTvConfig(), kioskCfg.configPollIntervalMs);
@@ -647,12 +754,22 @@ import { renderTicker } from './ticker';
   // Clock tick + re-check of slide date windows (scenes re-render only when what they show has changed).
   setInterval(renderCurrentScene, 5000);
 
-  // Silent daily reload at 06:00 club time
+  // Silent daily reload at 06:00 club time. Only when the server answers: a reload while it is off would leave the TV on
+  // the browser's error page, so then it is tried again every 20 s until the page can be loaded.
   const bootMs = Date.now();
+  let reloadDue = false;
   setInterval(() => {
     if (Date.now() - bootMs < 120_000) return;
     const { hour, minute } = i18n.clubHourMinute();
-    if (hour === 6 && minute === 0) location.reload();
+    if (hour === 6 && minute === 0) reloadDue = true;
+    if (!reloadDue) return;
+    void fetch(new URL('tv.js', location.href).toString(), { method: 'HEAD', cache: 'no-store' })
+      .then((r) => {
+        if (r?.ok) location.reload();
+      })
+      .catch(() => {
+        // still offline: next try in 20 s
+      });
   }, 20_000);
 
   let wakeLock: WakeLockSentinel | null = null;

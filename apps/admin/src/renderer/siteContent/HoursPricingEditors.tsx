@@ -1,5 +1,5 @@
 import { CalendarClock, Coins, Plus } from 'lucide-react';
-import type { SiteContent } from '@vade/protocol';
+import { SITE_CONTENT_LIMITS, type SiteContent } from '@vade/protocol';
 import { translate, useI18n } from '../i18n';
 import { Switch } from '../ui';
 import { moveListItem, WEEK_DAYS, type WeekDay } from './helpers';
@@ -203,7 +203,7 @@ export function PricingEditor({ draft, mutate, readOnly }: SectionEditorProps) {
           <button
             type="button"
             className="btn small primary"
-            disabled={readOnly || zones.length >= 20}
+            disabled={readOnly || zones.length >= SITE_CONTENT_LIMITS.zones}
             onClick={() =>
               mutate((d) => {
                 d.zones = [
@@ -325,7 +325,7 @@ export function PricingEditor({ draft, mutate, readOnly }: SectionEditorProps) {
                     label={t('siteContent.unitLabel')}
                     value={zone.unit}
                     disabled={readOnly}
-                    maxLength={40}
+                    maxLength={SITE_CONTENT_LIMITS.unitLen}
                     onChange={(val) =>
                       mutate((d) => {
                         if (!d.zones?.[zIdx]) return;
@@ -341,7 +341,7 @@ export function PricingEditor({ draft, mutate, readOnly }: SectionEditorProps) {
                       <button
                         type="button"
                         className="btn small"
-                        disabled={readOnly || rates.length >= 10}
+                        disabled={readOnly || rates.length >= SITE_CONTENT_LIMITS.zoneRates}
                         onClick={() =>
                           mutate((d) => {
                             const target = d.zones?.[zIdx];
@@ -509,7 +509,7 @@ export function PricingEditor({ draft, mutate, readOnly }: SectionEditorProps) {
           <button
             type="button"
             className="btn small primary"
-            disabled={readOnly || packages.length >= 20}
+            disabled={readOnly || packages.length >= SITE_CONTENT_LIMITS.packages}
             onClick={() =>
               mutate((d) => {
                 d.packages = [
@@ -589,7 +589,7 @@ export function PricingEditor({ draft, mutate, readOnly }: SectionEditorProps) {
                   label={t('siteContent.unitLabel')}
                   value={pack.unit}
                   disabled={readOnly}
-                  maxLength={40}
+                  maxLength={SITE_CONTENT_LIMITS.unitLen}
                   onChange={(val) =>
                     mutate((d) => {
                       if (d.packages?.[pIdx]) d.packages[pIdx].unit = val;
@@ -626,6 +626,33 @@ export function PricingEditor({ draft, mutate, readOnly }: SectionEditorProps) {
                   onChange={(val) =>
                     mutate((d) => {
                       if (d.packages?.[pIdx]) d.packages[pIdx].bonus = val;
+                    })
+                  }
+                />
+                <label className="tv-check-row is-inline">
+                  <Switch
+                    on={Boolean(pack.featured)}
+                    disabled={readOnly}
+                    label={t('siteContent.packageFeatured')}
+                    onChange={(on) =>
+                      mutate((d) => {
+                        const item = d.packages?.[pIdx];
+                        if (!item) return;
+                        if (on) item.featured = true;
+                        else delete item.featured;
+                      })
+                    }
+                  />
+                  <span>{t('siteContent.packageFeatured')}</span>
+                </label>
+                <LocalizedInputs
+                  label={t('siteContent.packageBadge')}
+                  value={pack.badge}
+                  disabled={readOnly}
+                  maxLength={40}
+                  onChange={(val) =>
+                    mutate((d) => {
+                      if (d.packages?.[pIdx]) d.packages[pIdx].badge = val;
                     })
                   }
                 />

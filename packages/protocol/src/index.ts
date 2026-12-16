@@ -6,6 +6,8 @@ export * from './schedule';
 export * from './validate';
 export * from './resolve';
 export * from './tv';
+export * from './tvRouting';
+export * from './merge';
 export * from './qr';
 export * from './mapLayout';
 export * from './siteContent';

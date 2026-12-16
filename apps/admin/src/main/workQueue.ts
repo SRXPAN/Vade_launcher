@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { L } from '../shared/l10n';
 
 export type QueueItemState = 'queued' | 'running' | 'done' | 'failed' | 'skipped' | 'cancelled';
 
@@ -77,7 +78,7 @@ export class WorkQueue<K> extends EventEmitter<{ change: [] }> {
     return new Promise((resolve) => {
       const pump = () => {
         if (this.ac.signal.aborted) {
-          for (const key of this.pending.splice(0)) Object.assign(this.item(key), { state: 'cancelled', message: 'скасовано' });
+          for (const key of this.pending.splice(0)) Object.assign(this.item(key), { state: 'cancelled', message: L`скасовано` });
           this.emit('change');
           if (this.active === 0) resolve();
           return;
@@ -116,7 +117,7 @@ export class WorkQueue<K> extends EventEmitter<{ change: [] }> {
         if (this.o.itemTimeoutMs) {
           timer = setTimeout(() => {
             itemAc.abort();
-            reject(new Error('таймаут'));
+            reject(new Error(L`таймаут`));
           }, this.o.itemTimeoutMs);
         }
       });
@@ -141,7 +142,7 @@ export class WorkQueue<K> extends EventEmitter<{ change: [] }> {
       }
     } catch (e) {
       item.state = this.ac.signal.aborted ? 'cancelled' : 'failed';
-      item.message = this.ac.signal.aborted ? 'скасовано' : e instanceof Error ? e.message : String(e);
+      item.message = this.ac.signal.aborted ? L`скасовано` : e instanceof Error ? e.message : String(e);
     } finally {
       clearTimeout(timer);
       this.ac.signal.removeEventListener('abort', onAbort);

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { hostsInCidr, normalizeMac } from '@vade/protocol';
 import type { ScanHost, ScanProgress } from '../shared/api';
+import { L } from '../shared/l10n';
 
 const sys32 = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
 
@@ -56,7 +57,7 @@ export function localIpv4(): Array<{ ip: string; mac: string }> {
 /** Ping sweep + agent port probe + ARP table. */
 export async function scanNetwork(cidr: string, agentPort: number, onProgress: (p: ScanProgress) => void): Promise<ScanHost[]> {
   const hosts = hostsInCidr(cidr, 1024);
-  if (hosts.length === 0) throw new Error(`Некоректна підмережа: ${cidr}`);
+  if (hosts.length === 0) throw new Error(L`Некоректна підмережа: ${cidr}`);
   const found = new Map<string, { alive: boolean; agent: boolean }>();
   let done = 0;
   let next = 0;

@@ -1,15 +1,5 @@
 /* ---------- Visual v2 · Automation: rule as a diagram, dry check on the hall, before → after on save ---------- */
 
-.rviz-section-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
-}
-.rviz-section-head h2 {
-  margin: 0;
-}
 .rviz-chips {
   display: flex;
   flex-wrap: wrap;

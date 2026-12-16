@@ -27,11 +27,13 @@
 - Типи й дефолти (`src/types.ts`, `src/defaults.ts`): `PcConfig`, `AgentRole` (`gaming` | `display`), `PcReservation`, `TvDisplayConfig` (`screens`, `scenes`, `slides`, `qrCards`, `announcement`), `SiteContent`, `MapLayout`, `Tournament`, `AutomationRule`, `RulesConfig`.
 - Повідомлення WebSocket (`src/messages.ts`) та HMAC-SHA256 аутентифікація з одноразовими нонсами й ECDH/AES-GCM-обміном секретами (`src/crypto.ts`).
 - Чиста логіка (`src/resolve.ts`, `src/tv.ts`, `src/rules.ts`): побудова публічного payload без приватних полів, фільтрація дисплей-ПК, `resolveScreenState` (вибір сцени за розкладом у часовій зоні, активних банерів і оголошень), санітайзери, оцінювач умов і розкладу правил.
+- Контент на окремі телевізори (`src/tvTargets.ts`, `src/tvRouting.ts`): кожен банер, сцена, правило розкладу, рядок, QR-картка, ефект чи оголошення має необов'язкове поле `screens`. Порожнє означає «всі екрани», `['-']` означає «ніде». `filterTvConfigForScreen` лишає в конфігу тільки те, що призначено екрану, `resolveTvNow` вирішує, яку сцену показати (примусова → розклад → основна), а `applySceneFallback` замінює сцену без контенту, щоб екран не був порожнім.
+- Злиття чернеток (`src/merge.ts`): `merge3` накладає правки адміна на свіжу збережену версію, тому зміни, які програма зробила сама (турнір, правило, публікація), не губляться.
 - Кодогенерація для сайту (`scripts/generate-site-schemas.mjs` → `VADE_Cyber_Club/functions/_lib/{tv,map,site-content}-schema.js`).
 
 ### 2. `@vade/kiosk` (`packages/kiosk`)
 Спільний веб-інтерфейс TV-кіоску. Працює в двох режимах без дублювання коду:
-- **LAN**: обслуговується `TvServer` (`:7425`) із SSE-потоком `/api/events` (миттєві події статусу, карти, оголошень, команд `reload` / `identify`, турніру, клієнтський `hello` з `?screen=<id>` і роздільністю).
+- **LAN**: обслуговується `TvServer` (`:7425`) із SSE-потоком `/api/events` (миттєві події статусу, карти, оголошень, команд `reload` / `identify`, турніру, клієнтський `hello` з `?screen=<id>`, роздільністю й сценою, яка реально показується). Сервер віддає кожному телевізору лише його частину конфігу; `?preview=1` вмикає режим прев'ю в адмінці (такий клієнт не рахується телевізором).
 - **Site (`/tv`)**: експортується через `npm run kiosk:export` у `VADE_Cyber_Club/vade/tv.{html,js,css}` та періодично опитує `/api/status`, `/api/map-layout`, `/api/tv-config`, `/api/site-content`, звітуючи `POST /api/tv-heartbeat`.
 
 Модульні сцени (`render(state)`): `map_promo`, `map_only`, `promo_full`, `prices`, `stream` (Twitch/YouTube поверх лічильників), `announcement` (екстрений банер поверх поточної сцени до `until`), `night`, `tournament` (сітка 4/8/16 + таблиця).

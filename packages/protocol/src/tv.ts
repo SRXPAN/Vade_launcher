@@ -2,6 +2,7 @@ import { isSafeMediaImageUrl, isSafeMediaUrl } from './media';
 import { formatHHMM, parseHHMM } from './schedule';
 import { deriveSiteEndpointUrl } from './siteUrl';
 import { toPublicTournament } from './tournament';
+import { isForScreen, isValidTvScreenId, sanitizeScreenTargets, sanitizeTvScreenId, TV_SCREEN_ID_RE } from './tvTargets';
 import { sanitizeTimestampIso, WARSAW_TIMEZONE } from './warsawTime';
 import type {
   PublicTvDisplayConfig,
@@ -13,6 +14,7 @@ import type {
   TvDisplayConfig,
   TvHudConfig,
   TvLang,
+  TvPricesView,
   TvQrBgType,
   TvQrCard,
   TvQrScope,
@@ -20,21 +22,24 @@ import type {
   TvScene,
   TvSceneOptions,
   TvSceneType,
+  TvScheduleRule,
   TvScreenConfig,
+  TvScreenOverride,
   TvScreenScheduleRule,
   TvSeasonalTheme,
   TvSlide,
   TvSlideFit,
   TvSlideMode,
   TvTickerConfig,
+  TvTickerItem,
   TvTickerText,
 } from './types';
 
+export * from './tvTargets';
+
 export const TV_SCHEMA_VERSION = 3 as const;
 export const SUPPORTED_TV_SCHEMA_VERSIONS = [1, 2, 3] as const;
-export const DEFAULT_TV_SCREEN_ID = 'default' as const;
 export const DEFAULT_TV_SCENE_ID = 'map_promo' as const;
-export const TV_SCREEN_ID_RE = /^[a-zA-Z0-9-]{1,32}$/;
 export const TV_SCENE_TYPES: readonly TvSceneType[] = [
   'map_promo',
   'map_only',
@@ -95,11 +100,17 @@ export const TV_DEFAULT_ANNOUNCEMENT_TEMPLATES = [
 ] as const;
 
 export const TV_LIMITS = {
-  maxSlides: 8,
-  maxQrCards: 4,
+  /** All banners / QR cards of all TVs together; one TV shows at most maxQrCardsPerScreen cards */
+  maxSlides: 24,
+  maxQrCards: 12,
+  maxQrCardsPerScreen: 4,
   maxScreens: 64,
   maxScenes: 24,
   maxScheduleRules: 24,
+  /** Rules of the shared schedule (each TV still applies at most maxScheduleRules of them) */
+  maxSharedScheduleRules: 64,
+  maxTickerItems: 12,
+  maxPriceZones: 24,
   minDurationSec: 5,
   maxDurationSec: 30,
   defaultDurationSec: 8,
@@ -404,10 +415,15 @@ export interface ResolvedTvHud {
  * 0.9.1) show no clock, and the counters only on map scenes switched to "large counters", as those scenes did.
  */
 export function resolveTvHud(
-  config: { hud?: unknown } | null | undefined,
+  config: { hud?: unknown; screens?: unknown } | null | undefined,
   scene?: { options?: { largeCounters?: boolean } | null } | null,
+  screenId?: string,
 ): ResolvedTvHud {
-  const hud = sanitizeTvHud(config?.hud);
+  const own =
+    screenId !== undefined && Array.isArray(config?.screens)
+      ? (config.screens as Array<{ id?: unknown; hud?: unknown } | null>).find((s) => s && s.id === sanitizeTvScreenId(screenId))
+      : undefined;
+  const hud = sanitizeTvHud(own?.hud) ?? sanitizeTvHud(config?.hud);
   if (hud) return { clock: hud.showClock, free: hud.showFreeCount, busy: hud.showBusyCount };
   const legacyCounters = scene?.options?.largeCounters === true;
   return { clock: false, free: legacyCounters, busy: legacyCounters };
@@ -427,16 +443,36 @@ function sanitizeTicker(raw: unknown): TvTickerConfig | undefined {
   const enabled = rec.enabled === true;
   const speed = clampInt(rec.speed, TV_LIMITS.minTickerSpeed, TV_LIMITS.maxTickerSpeed, TV_LIMITS.defaultTickerSpeed);
   const rawText = rec.text && typeof rec.text === 'object' && !Array.isArray(rec.text) ? (rec.text as Record<string, unknown>) : {};
+  const text = sanitizeTickerText(rawText);
+  const screens = sanitizeScreenTargets(rec.screens, TV_LIMITS.maxScreens);
+  const items: TvTickerItem[] = [];
+  const usedIds = new Set<string>();
+  for (const raw of Array.isArray(rec.items) ? rec.items : []) {
+    if (items.length >= TV_LIMITS.maxTickerItems) break;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const it = raw as Record<string, unknown>;
+    const itemScreens = sanitizeScreenTargets(it.screens, TV_LIMITS.maxScreens);
+    items.push({
+      id: cleanUniqueId(it.id, usedIds, 'line'),
+      enabled: it.enabled !== false,
+      text: sanitizeTickerText(it.text && typeof it.text === 'object' ? (it.text as Record<string, unknown>) : {}),
+      ...(itemScreens ? { screens: itemScreens } : {}),
+    });
+  }
+  return { enabled, speed, text, ...(screens ? { screens } : {}), ...(items.length > 0 ? { items } : {}) };
+}
+
+function sanitizeTickerText(raw: Record<string, unknown>): TvTickerText {
   const text: TvTickerText = {};
   const cleanText = (v: unknown): string =>
     typeof v === 'string' ? v.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, TV_LIMITS.maxTickerTextLen) : '';
-  const pl = cleanText(rawText.pl);
-  const ua = cleanText(rawText.ua ?? rawText.uk);
-  const en = cleanText(rawText.en);
+  const pl = cleanText(raw.pl);
+  const ua = cleanText(raw.ua ?? raw.uk);
+  const en = cleanText(raw.en);
   if (pl) text.pl = pl;
   if (ua) text.ua = ua;
   if (en) text.en = en;
-  return { enabled, speed, text };
+  return text;
 }
 
 /**
@@ -445,12 +481,42 @@ function sanitizeTicker(raw: unknown): TvTickerConfig | undefined {
  */
 function toPublicTicker(ticker: TvTickerConfig | undefined): TvTickerConfig | undefined {
   if (!ticker) return undefined;
-  const text: TvTickerText = {};
-  for (const key of ['pl', 'ua', 'en'] as const) {
-    const v = ticker.text[key];
-    if (v && !isWifiQrText(v) && !looksLikeWifiLabel(v)) text[key] = v;
+  const publicText = (src: TvTickerText): TvTickerText => {
+    const text: TvTickerText = {};
+    for (const key of ['pl', 'ua', 'en'] as const) {
+      const v = src[key];
+      if (v && !isWifiQrText(v) && !looksLikeWifiLabel(v)) text[key] = v;
+    }
+    return text;
+  };
+  const items = (ticker.items ?? [])
+    .filter((it) => it.enabled)
+    .map((it): TvTickerItem => ({ ...it, text: publicText(it.text) }))
+    .filter((it) => Object.keys(it.text).length > 0);
+  return {
+    enabled: ticker.enabled,
+    speed: ticker.speed,
+    text: publicText(ticker.text),
+    ...(ticker.screens ? { screens: ticker.screens } : {}),
+    ...(items.length > 0 ? { items } : {}),
+  };
+}
+
+/** The ticker lines of one TV in `lang` (falling back to another filled language); [] when the ticker is off there. */
+export function resolveTickerLines(ticker: unknown, screenId: string, lang: string): string[] {
+  const src = ticker && typeof ticker === 'object' ? (ticker as Partial<TvTickerConfig>) : null;
+  if (!src || src.enabled !== true) return [];
+  const key = lang === 'uk' ? 'ua' : lang;
+  const pick = (t: TvTickerText | undefined): string => {
+    const own = key === 'pl' || key === 'ua' || key === 'en' ? t?.[key] : undefined;
+    return String(own || t?.pl || t?.ua || t?.en || '').trim();
+  };
+  const lines: string[] = [];
+  if (isForScreen(src, screenId)) lines.push(pick(src.text));
+  for (const it of Array.isArray(src.items) ? src.items : []) {
+    if (it && it.enabled !== false && isForScreen(it, screenId)) lines.push(pick(it.text));
   }
-  return { enabled: ticker.enabled, speed: ticker.speed, text };
+  return lines.filter(Boolean);
 }
 
 /** Sanitizes an emergency announcement overlay; returns `null` when missing valid text or expiry timestamp. */
@@ -558,6 +624,31 @@ function sanitizeScreenSchedule(raw: unknown, validSceneIds: Set<string>): TvScr
   return rules.length > 0 ? rules : undefined;
 }
 
+/** The shared schedule: the rules of every TV in one list, each with its TVs. */
+function sanitizeSharedSchedule(raw: unknown, validSceneIds: Set<string>): TvScheduleRule[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const rules: TvScheduleRule[] = [];
+  for (const item of raw) {
+    if (rules.length >= TV_LIMITS.maxSharedScheduleRules) break;
+    const rule = sanitizeScreenSchedule([item], validSceneIds)?.[0];
+    if (!rule) continue;
+    const screens = sanitizeScreenTargets((item as { screens?: unknown }).screens, TV_LIMITS.maxScreens);
+    rules.push({ ...rule, ...(screens ? { screens } : {}) });
+  }
+  return rules.length > 0 ? rules : undefined;
+}
+
+function sanitizeOverride(raw: unknown, validSceneIds: Set<string>): TvScreenOverride | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const rec = raw as Record<string, unknown>;
+  const sceneId = typeof rec.sceneId === 'string' ? rec.sceneId.trim() : '';
+  if (!validSceneIds.has(sceneId)) return undefined;
+  if (rec.until === null || rec.until === undefined) return { sceneId, until: null };
+  // An unreadable end time must not turn into "forever".
+  const until = sanitizeTimestampIso(rec.until);
+  return until ? { sceneId, until } : undefined;
+}
+
 function sanitizeSlides(
   rawSlides: unknown[],
   defaultSlideDurationSec: number,
@@ -587,7 +678,7 @@ function sanitizeSlides(
     const focusY = sanitizeFocus(s.focusY);
     const zoom = sanitizeZoom(s.zoom);
     const fit: TvSlideFit | undefined = s.fit === 'contain' ? 'contain' : undefined;
-    const screens = sanitizeSlideScreens(s.screens);
+    const screens = sanitizeScreenTargets(s.screens, TV_LIMITS.maxScreens);
     slides.push({
       id: cleanUniqueId(s.id, slideIds, 'slide'),
       enabled: s.enabled !== false,
@@ -612,24 +703,9 @@ function sanitizeSlides(
   return slides;
 }
 
-/** Screen ids a banner is limited to (valid, unique, at most maxScreens); undefined = every TV. */
-function sanitizeSlideScreens(raw: unknown): string[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const out: string[] = [];
-  for (const item of raw) {
-    if (out.length >= TV_LIMITS.maxScreens) break;
-    if (typeof item !== 'string') continue;
-    const id = item.trim();
-    if (!TV_SCREEN_ID_RE.test(id) || out.includes(id)) continue;
-    out.push(id);
-  }
-  return out.length ? out : undefined;
-}
-
 /** True when the banner is shown on `screenId` (no screen list = every TV). */
 export function isSlideForScreen(slide: { screens?: unknown }, screenId: string): boolean {
-  if (!Array.isArray(slide?.screens) || slide.screens.length === 0) return true;
-  return slide.screens.includes(sanitizeTvScreenId(screenId));
+  return isForScreen(slide, screenId);
 }
 
 export interface SlideMediaStyle {
@@ -684,6 +760,7 @@ function sanitizeQrCards(
     const bgColorRaw = typeof c.bgColor === 'string' ? c.bgColor.trim() : '';
     const bgColor = HEX_COLOR_RE.test(bgColorRaw) ? bgColorRaw.toLowerCase() : '#161b26';
     const bgImageDataUrl = options.isValidImage(c.bgImageDataUrl) ? c.bgImageDataUrl.trim() : undefined;
+    const screens = sanitizeScreenTargets(c.screens, TV_LIMITS.maxScreens);
     qrCards.push({
       id: cleanUniqueId(c.id, cardIds, 'qr'),
       enabled: c.enabled !== false,
@@ -696,22 +773,10 @@ function sanitizeQrCards(
       bgColor,
       ...(bgImageDataUrl ? { bgImageDataUrl } : {}),
       scope,
+      ...(screens ? { screens } : {}),
     });
   }
   return qrCards;
-}
-
-/** Returns true when `raw` is a valid kiosk screen ID (`[a-zA-Z0-9-]{1,32}`). */
-export function isValidTvScreenId(raw: unknown): boolean {
-  if (typeof raw !== 'string') return false;
-  return TV_SCREEN_ID_RE.test(raw.trim());
-}
-
-/** Sanitizes a kiosk screen ID or falls back to `'default'` when invalid/empty. */
-export function sanitizeTvScreenId(raw: unknown, fallback = DEFAULT_TV_SCREEN_ID): string {
-  if (typeof raw !== 'string') return fallback;
-  const trimmed = raw.trim();
-  return TV_SCREEN_ID_RE.test(trimmed) ? trimmed : fallback;
 }
 
 /** Returns the default scene list (legacy migration target: single `map_promo` scene). */
@@ -753,6 +818,11 @@ function sanitizeSceneOptions(type: TvSceneType, rawOpts: unknown, publicOnly = 
     if (slideTag) out.slideTag = slideTag;
   } else if (type === 'prices') {
     if (typeof src.showPackages === 'boolean') out.showPackages = src.showPackages;
+    if (src.pricesView === 'zones' || src.pricesView === 'packages') out.pricesView = src.pricesView;
+    if (Array.isArray(src.priceZones)) {
+      const keys = [...new Set(src.priceZones.map((z) => (typeof z === 'string' ? tvZoneKey(z) : '')).filter(Boolean))];
+      if (keys.length > 0) out.priceZones = keys.slice(0, TV_LIMITS.maxPriceZones);
+    }
   } else if (type === 'promo_full') {
     if (typeof src.showClock === 'boolean') out.showClock = src.showClock;
   } else if (type === 'map_promo' || type === 'map_only') {
@@ -763,6 +833,31 @@ function sanitizeSceneOptions(type: TvSceneType, rawOpts: unknown, publicOnly = 
   }
 
   return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * Stable key of a price zone from its (localized) name: the site content has no zone ids, so the name in the first
+ * filled language identifies the zone for the prices scene filter.
+ */
+export function tvZoneKey(name: unknown): string {
+  const raw =
+    typeof name === 'string'
+      ? name
+      : name && typeof name === 'object'
+        ? ['pl', 'en', 'uk', 'ua', 'ru'].map((l) => (name as Record<string, unknown>)[l]).find((v) => typeof v === 'string' && v.trim())
+        : '';
+  return String(raw ?? '')
+    .replace(INVISIBLE_FORMAT_RE, '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+    .slice(0, 60);
+}
+
+/** Which blocks a prices scene shows; `showPackages: false` is the setting of configs saved before 0.10. */
+export function resolvePricesView(options: { pricesView?: unknown; showPackages?: unknown } | null | undefined): TvPricesView {
+  if (options?.pricesView === 'zones' || options?.pricesView === 'packages') return options.pricesView;
+  return options?.showPackages === false ? 'zones' : 'all';
 }
 
 /** Normalizes `scenes[]` and migrates missing/empty arrays to a single default `map_promo` scene. */
@@ -782,11 +877,13 @@ export function sanitizeScenes(rawScenes: unknown, publicOnly = false): TvScene[
       typeof rec.name === 'string' ? rec.name.replace(INVISIBLE_FORMAT_RE, '').trim().slice(0, 60) : '';
     const name = nameRaw || id;
     const options = sanitizeSceneOptions(type, rec.options, publicOnly);
+    const screens = sanitizeScreenTargets(rec.screens, TV_LIMITS.maxScreens);
     scenes.push({
       id,
       name,
       type,
       ...(options ? { options } : {}),
+      ...(screens ? { screens } : {}),
     });
   }
   return scenes.length > 0 ? scenes : defaultTvScenes();
@@ -812,12 +909,16 @@ function sanitizeScreens(rawScreens: unknown, validSceneIds: Set<string>, fallba
     const sceneId = validSceneIds.has(rawSceneId) ? rawSceneId : fallbackSceneId;
     const schedule = sanitizeScreenSchedule(rec.schedule, validSceneIds);
     const seasonalTheme = sanitizeSeasonalTheme(rec.seasonalTheme);
+    const hud = sanitizeTvHud(rec.hud);
+    const override = sanitizeOverride(rec.override, validSceneIds);
     screens.push({
       id,
       name,
       sceneId,
       ...(schedule ? { schedule } : {}),
       ...(seasonalTheme ? { seasonalTheme } : {}),
+      ...(hud ? { hud } : {}),
+      ...(override ? { override } : {}),
     });
   }
   return screens;
@@ -917,6 +1018,7 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
   const validSceneIds = new Set(scenes.map((s) => s.id));
   const fallbackSceneId = scenes[0]?.id ?? DEFAULT_TV_SCENE_ID;
   const screens = sanitizeScreens(Array.isArray(src.screens) ? src.screens : (base.screens ?? []), validSceneIds, fallbackSceneId);
+  const schedule = sanitizeSharedSchedule(src.schedule !== undefined ? src.schedule : base.schedule, validSceneIds);
   const seasonalTheme = sanitizeGlobalSeasonalTheme(src.seasonalTheme !== undefined ? src.seasonalTheme : base.seasonalTheme);
   const hud = sanitizeTvHud(src.hud !== undefined ? src.hud : base.hud);
   const ticker = sanitizeTicker(src.ticker !== undefined ? src.ticker : base.ticker);
@@ -946,6 +1048,7 @@ export function sanitizeTvConfig(raw: unknown, fallback?: TvDisplayConfig): TvDi
     qrCards,
     scenes,
     screens,
+    ...(schedule ? { schedule } : {}),
   };
 }
 
@@ -986,17 +1089,20 @@ export function sanitizePublicTvConfig(raw: unknown, fallbackUpdatedAt?: number)
   const fallbackSceneId = scenes[0]?.id ?? DEFAULT_TV_SCENE_ID;
   // Public payload: screen ids (the site's heartbeat allow-list), scene, schedule and theme only — names stay in the LAN.
   const screens: PublicTvScreenConfig[] = sanitizeScreens(src.screens, validSceneIds, fallbackSceneId).map(
-    ({ id, sceneId, schedule, seasonalTheme: screenTheme }) => ({
+    ({ id, sceneId, schedule, seasonalTheme: screenTheme, hud: screenHud, override }) => ({
       id,
       sceneId,
       ...(schedule ? { schedule } : {}),
       ...(screenTheme ? { seasonalTheme: screenTheme } : {}),
+      ...(screenHud ? { hud: screenHud } : {}),
+      ...(override ? { override } : {}),
     }),
   );
   // Publish only the default/fallback scene and scenes referenced by at least one screen or its schedule.
   const referencedSceneIds = new Set<string>([fallbackSceneId]);
   for (const scr of screens) {
     referencedSceneIds.add(scr.sceneId);
+    if (scr.override) referencedSceneIds.add(scr.override.sceneId);
     for (const rule of scr.schedule ?? []) {
       referencedSceneIds.add(rule.sceneId);
     }
@@ -1060,7 +1166,9 @@ export function toPublicTvConfig(cfg: TvDisplayConfig): PublicTvDisplayConfig {
       },
     };
   });
-  return sanitizePublicTvConfig({ ...clean, scenes: scenesWithRawOpts }, clean.updatedAt);
+  // The website gets each TV's complete schedule: the shared rules are folded into the screens they apply to.
+  const screens = clean.screens.map((s) => withSharedSchedule(s, clean.schedule));
+  return sanitizePublicTvConfig({ ...clean, scenes: scenesWithRawOpts, screens }, clean.updatedAt);
 }
 
 /** Derives the club website TV config endpoint (/api/tv-config) from the configured site webhook URL. */
@@ -1315,8 +1423,42 @@ export function appendTvQrUtm(qrText: string, screenId: string, siteUrl?: string
 export interface TvScreenStateInput {
   scenes?: ReadonlyArray<PublicTvScene | TvScene> | null;
   screens?: ReadonlyArray<PublicTvScreenConfig | TvScreenConfig> | null;
+  schedule?: ReadonlyArray<TvScheduleRule> | null;
   slides?: ReadonlyArray<TvSlide> | null;
   seasonalTheme?: TvSeasonalTheme;
+}
+
+/** The rules of one TV in the order they are checked: its own, then the shared ones that include it. */
+export function scheduleForScreen(
+  own: ReadonlyArray<TvScreenScheduleRule> | null | undefined,
+  shared: ReadonlyArray<TvScheduleRule> | null | undefined,
+  screenId: string,
+): TvScreenScheduleRule[] {
+  const rules: TvScreenScheduleRule[] = Array.isArray(own) ? own.filter((r) => r && typeof r === 'object') : [];
+  for (const r of Array.isArray(shared) ? (shared as TvScheduleRule[]) : []) {
+    if (!r || typeof r !== 'object' || !isForScreen(r, screenId)) continue;
+    const { screens: _screens, ...rule } = r;
+    rules.push(rule);
+  }
+  return rules;
+}
+
+/** The screen with the shared rules folded into its own schedule: what kiosks and the website get. */
+export function withSharedSchedule<T extends PublicTvScreenConfig>(
+  screen: T,
+  shared: ReadonlyArray<TvScheduleRule> | null | undefined,
+): T {
+  if (!shared?.length) return screen;
+  const schedule = scheduleForScreen(screen.schedule, shared, screen.id).slice(0, TV_LIMITS.maxScheduleRules);
+  return schedule.length > 0 ? { ...screen, schedule } : screen;
+}
+
+/** The forced scene of a screen while it lasts, else null. */
+export function activeOverride(override: TvScreenOverride | null | undefined, nowMs: number): TvScreenOverride | null {
+  if (!override || typeof override.sceneId !== 'string') return null;
+  if (override.until === null || override.until === undefined) return override;
+  const until = Date.parse(override.until);
+  return Number.isFinite(until) && until > nowMs ? override : null;
 }
 
 export interface ResolvedScreenState {
@@ -1324,6 +1466,8 @@ export interface ResolvedScreenState {
   /** The active scene (no name: public configs have none; look it up by id in the editor). */
   scene: PublicTvScene;
   matchedRule: TvScreenScheduleRule | null;
+  /** The forced scene that is on now (it wins over `matchedRule`) */
+  override: TvScreenOverride | null;
   slides: TvSlide[];
   /** The animation to draw now: never `auto` (resolved by the club calendar). */
   seasonalTheme: TvSeasonalTheme;
@@ -1355,9 +1499,10 @@ export function selectSceneSlides(
 }
 
 /**
- * Pure schedule and banner resolver: which scene (first matching `screens[].schedule` rule wins, else the screen's
- * `sceneId`, else the first scene), which banners and which seasonal theme are active for `screenId` at `now` in
- * `tz` (default Europe/Warsaw). Used by the kiosk (LAN and website) and by the launcher preview.
+ * Pure schedule and banner resolver: which scene (a forced one, else the first matching schedule rule, else the
+ * screen's `sceneId`, else the first scene; always one that is meant for this TV), which banners and which seasonal
+ * theme are active for `screenId` at `now` in `tz` (default Europe/Warsaw). Used by the kiosk (LAN and website) and by
+ * the launcher preview. A scene with nothing to show is replaced afterwards by `applySceneFallback`.
  */
 export function resolveScreenState(
   config: TvScreenStateInput,
@@ -1373,7 +1518,9 @@ export function resolveScreenState(
   const validScenes: PublicTvScene[] = rawScenes.filter((sc): sc is PublicTvScene =>
     Boolean(sc && typeof sc.id === 'string' && TV_SCENE_TYPES.includes(sc.type)),
   );
-  const scenes: PublicTvScene[] = validScenes.length > 0 ? validScenes : defaultTvScenes();
+  // Scenes of other TVs do not exist for this one: a rule or base scene that points at them is skipped.
+  const ownScenes = validScenes.filter((sc) => isForScreen(sc, cleanId));
+  const scenes: PublicTvScene[] = ownScenes.length > 0 ? ownScenes : defaultTvScenes();
   const sceneById = new Map(scenes.map((sc) => [sc.id, sc]));
 
   const screens = Array.isArray(config?.screens) ? config.screens : [];
@@ -1381,8 +1528,7 @@ export function resolveScreenState(
 
   let matchedRule: TvScreenScheduleRule | null = null;
   let activeScene: PublicTvScene | undefined;
-  for (const rule of Array.isArray(screenRec?.schedule) ? screenRec.schedule : []) {
-    if (!rule || typeof rule !== 'object') continue;
+  for (const rule of scheduleForScreen(screenRec?.schedule, config?.schedule, cleanId)) {
     const candidate = sceneById.get(rule.sceneId);
     if (!candidate) continue;
     if (matchesDayTimeWindow(sanitizeDays(rule.days), rule.from, rule.to, day, prevDay, minute)) {
@@ -1391,6 +1537,9 @@ export function resolveScreenState(
       break;
     }
   }
+  const forced = activeOverride(screenRec?.override, nowMs);
+  const forcedScene = forced ? sceneById.get(forced.sceneId) : undefined;
+  if (forcedScene) activeScene = forcedScene;
   if (!activeScene && screenRec?.sceneId) activeScene = sceneById.get(screenRec.sceneId);
   if (!activeScene) activeScene = scenes[0];
 
@@ -1401,6 +1550,7 @@ export function resolveScreenState(
     screenId: cleanId,
     scene: activeScene,
     matchedRule,
+    override: forcedScene ? forced : null,
     slides: selectSceneSlides(config?.slides, activeScene, nowMs, tz, cleanId),
     seasonalTheme: theme,
   };

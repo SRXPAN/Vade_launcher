@@ -2,7 +2,6 @@ import {
   CalendarClock,
   Coins,
   DownloadCloud,
-  FileText,
   Gamepad2,
   History,
   LoaderCircle,
@@ -45,7 +44,7 @@ import { HoursEditor, PricingEditor } from './siteContent/HoursPricingEditors';
 import { BookingGamesEditor, ReviewsFaqEditor, SocialsLinksEditor } from './siteContent/ListsEditors';
 import { PromoEditor, StreamEditor } from './siteContent/PromoStreamEditors';
 import { SiteContentPreview } from './siteContent/SiteContentPreview';
-import { ConfirmDialog, Modal, useToast } from './ui';
+import { ConfirmDialog, LoadFailed, Modal, PageHead, useToast } from './ui';
 import { useEntityDraft } from './useDraft';
 import { SiteViz } from './viz/SiteViz';
 
@@ -53,6 +52,7 @@ interface Props {
   settings: AppSettings;
   pcs: PcRecord[];
   runtimes: Record<number, PcRuntime>;
+  initialSection?: ContentSectionId;
   onOpenSiteTab?: () => void;
   onOpenTvTab?: () => void;
 }
@@ -86,20 +86,22 @@ const SECTIONS: Array<{ id: ContentSectionId; labelKey: I18nKey; icon: typeof Ca
 ];
 
 /** Owner-only website content editor (`SiteContent` v1) with live site preview, 4-lang fields, publish, and rollback. */
-export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpenTvTab }: Props) {
+export function SiteContentView({ settings, pcs, runtimes, initialSection = 'hours', onOpenSiteTab, onOpenTvTab }: Props) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const { isOwner, requireOwner, openUnlock } = useRole();
 
   const [savedContent, setSavedContent] = useState<SiteContent>(() => defaultSiteContent());
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadSeq, setLoadSeq] = useState(0);
   const [status, setStatus] = useState<SiteContentStatus | null>(null);
   const [checkingRemote, setCheckingRemote] = useState(false);
   const [pulling, setPulling] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [confirmPull, setConfirmPull] = useState(false);
   const [publishNote, setPublishNote] = useState('');
-  const [activeSection, setActiveSection] = useState<ContentSectionId>('hours');
+  const [activeSection, setActiveSection] = useState<ContentSectionId>(initialSection);
 
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [versionsLoading, setVersionsLoading] = useState(false);
@@ -114,7 +116,7 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
   const siteEndpointUrl = deriveSiteContentUrl(settings.site.url);
 
   const saveContentFn = useCallback((next: SiteContent) => api.siteContentSave(next), []);
-  const { draft, update, dirty, reset, save, saveNow, error: saveError, saving } = useEntityDraft<SiteContent>(
+  const { draft, update, dirty, reset, replaceDraft, save, saveNow, error: saveError, saving } = useEntityDraft<SiteContent>(
     savedContent,
     saveContentFn,
     setSavedContent,
@@ -128,13 +130,12 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
         if (!alive) return;
         setSavedContent(content);
         setStatus(st);
+        setLoadError(null);
         setLoaded(true);
       })
       .catch((e) => {
-        if (alive) {
-          toast('error', errorText(e));
-          setLoaded(true);
-        }
+        // Never open the editor on the built-in defaults: saving them would wipe the real content.
+        if (alive) setLoadError(errorText(e));
       });
 
     const off = api.onSiteContentStatus((st) => {
@@ -144,7 +145,7 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
       alive = false;
       off();
     };
-  }, [toast]);
+  }, [toast, loadSeq]);
 
   const runCheckRemote = useCallback(async () => {
     if (!siteEndpointUrl) return;
@@ -175,6 +176,7 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
     try {
       const res = await api.siteContentPull();
       if (res.ok && res.content) {
+        replaceDraft(res.content);
         setSavedContent(res.content);
         toast('ok', t('siteContent.pullSuccess'));
       } else {
@@ -233,7 +235,10 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
     setLiveBusy(true);
     try {
       const res = await api.siteContentSetLive(draft, { active, autoOffHours: hours });
-      if (res.content) setSavedContent(res.content);
+      if (res.content) {
+        replaceDraft(res.content);
+        setSavedContent(res.content);
+      }
       if (res.ok) {
         toast('ok', active ? t('siteContent.streamStartedToast', { hours }) : t('siteContent.streamStoppedToast'));
       } else {
@@ -285,6 +290,7 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
       const res = await api.siteContentRollback(versionId);
       if (res.ok) {
         const fresh = await api.siteContentGet();
+        replaceDraft(fresh);
         setSavedContent(fresh);
         toast('ok', t('siteContent.rollbackSuccess', { id: versionId }));
         void loadVersions();
@@ -308,22 +314,20 @@ export function SiteContentView({ settings, pcs, runtimes, onOpenSiteTab, onOpen
   const syncBadge = SYNC_BADGE[effectiveSyncState];
 
   if (!loaded) {
-    return <div className="loading">{t('app.loading')}</div>;
+    return loadError ? (
+      <LoadFailed error={loadError} onRetry={() => setLoadSeq((n) => n + 1)} />
+    ) : (
+      <div className="loading">{t('app.loading')}</div>
+    );
   }
 
   return (
     <div className={`page sc-page ${dirty ? 'has-savebar' : ''}`}>
-      <div className="page-title" style={{ flexWrap: 'wrap' }}>
-        <h1>
-          <FileText size={20} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-          {t('siteContent.title')}
-        </h1>
-        <span className="dim">{t('siteContent.subtitle')}</span>
-        <span className="spacer" />
-        <span className={`badge ${overLimit ? 'st-error' : 'st-online'}`} title={t('siteContent.payloadLimitHint')}>
+      <PageHead hint={t('siteContent.subtitle')}>
+        <span className={overLimit ? 'badge st-error' : 'pill'} title={t('siteContent.payloadLimitHint')}>
           {t('siteContent.sizeOfLimitKb', { size: payloadKb, max: maxKb })}
         </span>
-      </div>
+      </PageHead>
 
       {!isOwner && (
         <div className="notice warn" style={{ marginBottom: 14, alignItems: 'center', justifyContent: 'space-between' }}>

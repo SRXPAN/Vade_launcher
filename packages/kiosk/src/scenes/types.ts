@@ -35,6 +35,10 @@ export interface KioskRenderState {
   /** False until the remote map layout is known (or 1.5 s passed): scenes keep the map placeholder until then. */
   mapReady: boolean;
   qrApi?: ExternalQrApi;
+  /** None of these banners could be loaded: they are left out for a while, so the fallback scene takes over. */
+  onMediaBroken?: (slides: TvSlidePayload[]) => void;
+  /** Re-render now (a scene turned its own page) */
+  requestRender?: () => void;
 }
 
 export interface KioskSceneModule {
