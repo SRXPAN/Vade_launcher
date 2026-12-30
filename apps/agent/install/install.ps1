@@ -145,7 +145,9 @@ try {
   }
 
   # ---- firewall -----------------------------------------------------------
-  $remote = if ($cfg.allowFrom.Count -gt 0) { $cfg.allowFrom } else { 'LocalSubnet' }
+  # The own subnet is always allowed (the club key is still required): a pinned admin IP alone
+  # locked the admin out after a router / provider change renumbered the LAN.
+  $remote = @('LocalSubnet') + @($cfg.allowFrom)
   Write-Step "Firewall: allow TCP $($cfg.port) from $($remote -join ', ')"
   Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Protocol TCP -LocalPort $cfg.port -Action Allow `

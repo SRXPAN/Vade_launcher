@@ -9,6 +9,7 @@ import {
   sanitizeMapLayout,
   isValidTvScreenId,
   type AppSettings,
+  type LanInterface,
   type AuditAction,
   type DiagNotifyArgs,
   type DisplayPowerState,
@@ -33,6 +34,8 @@ import {
   type PcAction,
   type PcServiceNoteInput,
   type QueueStartRequest,
+  type RelocateResult,
+  type ScanHost,
   type SteamLoginRequest,
   type TvAnnounceRequest,
   type TvForceSceneRequest,
@@ -54,7 +57,8 @@ import { ClubEventBus } from './eventBus';
 import { AgentHub } from './hub';
 import { appIcon } from './icon';
 import { MaintenanceQueue } from './maintenanceQueue';
-import { localIpv4, scanNetwork } from './scanner';
+import { localIpv4 } from './scanner';
+import { NetworkWatch, scanForPcs } from './network';
 import { MapPublisher, mapPublishAuditDetails } from './mapPublisher';
 import { MediaClient } from './mediaClient';
 import { fetchPublishedConfigTexts, MediaUsageGuard } from './mediaUsageGuard';
@@ -73,7 +77,7 @@ import { fetchRemoteTvScreens, mergeTvScreens } from './tvScreens';
 import { TvServer } from './tvServer';
 import { TvAssetImportError, TvStore } from './tvStore';
 import { AppUpdater } from './updater';
-import { L, setMessageLanguage } from '../shared/l10n';
+import { L, localizeMessage, setMessageLanguage } from '../shared/l10n';
 
 const DEV_URL = process.env.VADE_DEV_URL;
 const ACTIONS: PcAction[] = ['wake', 'test', 'run', 'cancel', 'sleep', 'hibernate', 'shutdown', 'restart', 'cancel-power', 'clean-logins', 'sync-time'];
@@ -260,6 +264,8 @@ function start(): void {
     store.setLastAutoBackupAt(iso);
   });
   const discovery = new AdminDiscoveryListener(store, hub);
+  const netWatch = new NetworkWatch(store);
+  netWatch.on('status', (s) => sendToUi(IPC.networkStatusUpdate, s));
   const queue = new MaintenanceQueue({
     pcs: () => store.pcs,
     runtime: (id) => hub.runtime(id),
@@ -478,6 +484,7 @@ function start(): void {
     hub.sync();
     hub.pushConfigAll();
     discovery.reconfigure();
+    netWatch.check();
     // Only site settings changes force a new request; other edits must not spend the daily budget.
     if (JSON.stringify(prev.site) !== JSON.stringify(saved.site)) {
       site.reconfigure();
@@ -725,9 +732,70 @@ function start(): void {
     recordAudit('pc.steam_login', req.pcIds, req.user);
     return res;
   });
-  ipcMain.handle(IPC.scan, (e) =>
-    scanNetwork(store.settings.network.subnet, store.settings.network.agentPort, (p) => e.sender.send(IPC.scanProgress, p)),
-  );
+  // The network this PC is in: the saved club subnet, or the new one after a router / provider change.
+  ipcMain.handle(IPC.scan, async (e) => (await scanForPcs(store, { onProgress: (p) => e.sender.send(IPC.scanProgress, p) })).hosts);
+  ipcMain.handle(IPC.networkStatus, () => netWatch.check());
+  /** The club subnet + broadcast in the settings become the network this PC is in now. */
+  const adoptNetwork = (lan: LanInterface): AppSettings => {
+    const prev = store.settings.network;
+    const saved = store.saveSettings({ ...store.settings, network: { ...prev, subnet: lan.cidr, broadcast: lan.broadcast } });
+    hub.sync();
+    hub.pushConfigAll();
+    discovery.reconfigure();
+    recordAudit('settings.save', [], `network ${prev.subnet} -> ${lan.cidr}`);
+    netWatch.check();
+    return saved;
+  };
+  ipcMain.handle(IPC.networkAdopt, () => {
+    try {
+      role.requireOwner('settings.edit');
+      const lan = netWatch.status().suggestion;
+      if (!lan) return { ok: false, error: L`Цей ПК уже в мережі клубу з налаштувань` };
+      return { ok: true, settings: adoptNetwork(lan) };
+    } catch (e) {
+      return { ok: false, error: localizeMessage(e instanceof Error ? e.message : String(e)) };
+    }
+  });
+  ipcMain.handle(IPC.relocatePcs, async (e, hosts?: ScanHost[]): Promise<RelocateResult> => {
+    const empty = { scanned: [], devices: 0, moves: [], unchanged: [], notFound: [], blocked: [], pcs: store.pcs };
+    try {
+      role.requireOwner('pc.edit');
+      const before = netWatch.status();
+      const found = await scanForPcs(store, {
+        hosts: Array.isArray(hosts) ? hosts : undefined,
+        lans: before.lans,
+        onProgress: (p) => e.sender.send(IPC.scanProgress, p),
+      });
+      const { moves, blocked } = found.plan;
+      if (moves.length > 0 && !store.setIps(moves)) return { ...empty, ok: false, error: L`IP не оновлено: дві адреси збіглися, перевірте список ПК` };
+      // The PCs answer in this PC's new network: the settings follow it (WoL broadcast, scans, agents' config).
+      if (before.changed && before.suggestion && found.plan.found.length > 0) adoptNetwork(before.suggestion);
+      for (const m of moves) hub.adminLog(m.id, 'info', `IP оновлено за MAC ${m.mac}: ${m.from} → ${m.to}`);
+      if (moves.length > 0) {
+        hub.sync();
+        sendToUi(IPC.pcsChanged, store.pcs);
+        site.notifyChange();
+        tvServer.notifyStatus();
+        recordAudit('pc.save', moves.map((m) => m.id), `IP by MAC: ${moves.map((m) => `#${m.id} ${m.from}->${m.to}`).join(', ')}`);
+      }
+      const moved = new Set(moves.map((m) => m.id));
+      const stuck = new Set(blocked.map((b) => b.id));
+      const seen = new Set(found.plan.found);
+      netWatch.check();
+      return {
+        ok: true,
+        scanned: found.scanned,
+        devices: found.hosts.filter((h) => !h.self).length,
+        moves,
+        unchanged: found.plan.found.filter((id) => !moved.has(id) && !stuck.has(id)),
+        notFound: store.pcs.filter((p) => !seen.has(p.id)).map((p) => p.id),
+        blocked,
+        pcs: store.pcs,
+      };
+    } catch (err) {
+      return { ...empty, ok: false, error: localizeMessage(err instanceof Error ? err.message : String(err)) };
+    }
+  });
   ipcMain.handle(IPC.exportAgent, () => (win ? exportAgentPackage(win, store) : { ok: false }));
   ipcMain.handle(IPC.exportAgentZip, () => (win ? exportAgentZip(win, store) : { ok: false }));
   ipcMain.handle(IPC.gamesList, (_e, pcIds: number[]) => hub.listGames((pcIds ?? []).map(Number)));
@@ -825,6 +893,7 @@ function start(): void {
         hub.sync();
         hub.pushConfigAll();
         discovery.reconfigure();
+        netWatch.check();
         site.reconfigure();
         autoBackup.reconfigure();
         role.syncPinConfig();
@@ -1262,6 +1331,7 @@ function start(): void {
       tray = null;
     }
     discovery.stop();
+    netWatch.stop();
     wol.stop();
     rulesEngine.stop();
     clearInterval(tvOfflineWatchTimer);
@@ -1304,6 +1374,7 @@ function start(): void {
 
   hub.sync();
   discovery.start();
+  netWatch.start();
   wol.start();
   rulesEngine.start();
   site.start();

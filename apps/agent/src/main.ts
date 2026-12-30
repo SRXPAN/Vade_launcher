@@ -3,6 +3,7 @@ import path from 'node:path';
 import { sanitizeTvScreenId, type AgentRole } from '@vade/protocol';
 import { Agent } from './agent';
 import { AgentBeaconSender } from './discovery';
+import { relaxFirewallPin } from './firewall';
 import { installedServicePaths, takeUpdateResult, writeStartedMarker } from './update/selfUpdate';
 import { Logger } from './logger';
 import { AgentServer } from './server';
@@ -87,6 +88,7 @@ async function main(): Promise<void> {
   const server = new AgentServer(agent, { port, bind: store.file.bind, clubKey, allowFrom: store.file.allowFrom });
   await server.start();
   log.info(`Очікую адмін-панель на ${store.file.bind}:${server.port}`);
+  void relaxFirewallPin(sys, log, store.file.allowFrom).catch((e) => log.warn(`Брандмауер: ${errMsg(e)}`));
   await agent.init();
   const beacon = new AgentBeaconSender(server.port, store.file.discoveryPort);
   beacon.start();

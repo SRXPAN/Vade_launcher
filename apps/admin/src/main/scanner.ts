@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { hostsInCidr, normalizeMac } from '@vade/protocol';
+import { hostsInCidr, lanInterfaces, normalizeMac, type LanInterface } from '@vade/protocol';
 import type { ScanHost, ScanProgress } from '../shared/api';
 import { L } from '../shared/l10n';
 
@@ -44,6 +44,11 @@ export function readArp(): Promise<Map<string, string>> {
       resolve(map);
     });
   });
+}
+
+/** This PC's real LAN addresses with their subnets (no VMs / VPNs / 169.254.x.x). */
+export function lanNow(): LanInterface[] {
+  return lanInterfaces(os.networkInterfaces());
 }
 
 export function localIpv4(): Array<{ ip: string; mac: string }> {

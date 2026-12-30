@@ -1,9 +1,10 @@
 import { LoaderCircle, Plus, Radar, RefreshCw } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { AppSettings, PcRecord } from '@vade/protocol';
-import type { ScanHost, ScanProgress } from '../shared/api';
+import type { NetworkStatus, ScanHost, ScanProgress } from '../shared/api';
 import { api, errorText } from './api';
 import { useI18n } from './i18n';
+import { useRole } from './role';
 import { Modal, useToast } from './ui';
 
 interface Props {
@@ -24,6 +25,15 @@ export function ScanDialog({ pcs, settings, onClose, onAdd, onPcsChanged }: Prop
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [net, setNet] = useState<NetworkStatus | null>(null);
+  const [applying, setApplying] = useState(false);
+  const { requireOwner } = useRole();
+
+  useEffect(() => {
+    void api.networkStatus().then(setNet);
+  }, []);
+  // After a router / provider change the scan covers the network this PC is in now.
+  const subnet = net?.changed ? net.lans.map((l) => l.cidr).join(', ') : settings.network.subnet;
 
   const scan = async () => {
     setScanning(true);
@@ -60,11 +70,30 @@ export function ScanDialog({ pcs, settings, onClose, onAdd, onPcsChanged }: Prop
   };
 
   const newCount = rows.filter((r) => !r.byIp && !r.byMac && !r.host.self && r.host.mac).length;
+  const movedCount = rows.filter((r) => !r.byIp && r.byMac && !r.host.self).length;
+
+  /** Every PC found at a new IP by its MAC, in one go (also swaps two PCs' addresses). */
+  const updateAll = () =>
+    requireOwner(tr('pcui.scan.updateAllIpBtn', { count: movedCount }), () => {
+      void (async () => {
+        setApplying(true);
+        try {
+          const r = await api.relocatePcs(hosts ?? []);
+          if (!r.ok) return toast('error', r.error ?? '');
+          onPcsChanged(r.pcs);
+          toast('ok', tr('pcui.scan.updatedAllToast', { count: r.moves.length }));
+        } catch (e) {
+          toast('error', errorText(e));
+        } finally {
+          setApplying(false);
+        }
+      })();
+    });
 
   return (
     <Modal
       wide
-      title={tr('pcui.scan.title', { subnet: settings.network.subnet })}
+      title={tr('pcui.scan.title', { subnet })}
       icon={<Radar size={18} color="var(--accent)" />}
       onClose={onClose}
       footer={
@@ -72,6 +101,11 @@ export function ScanDialog({ pcs, settings, onClose, onAdd, onPcsChanged }: Prop
           <span className="dim" style={{ marginRight: 'auto', fontSize: 13 }}>
             {hosts && !scanning && tr('pcui.scan.summary', { total: hosts.length, newCount })}
           </span>
+          {movedCount > 0 && !scanning && (
+            <button className="btn" disabled={applying} onClick={updateAll}>
+              {applying ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />} {tr('pcui.scan.updateAllIpBtn', { count: movedCount })}
+            </button>
+          )}
           <button className="btn" disabled={scanning} onClick={() => void scan()}>
             <RefreshCw size={15} /> {tr('pcui.scan.rescanBtn')}
           </button>

@@ -1,6 +1,10 @@
 import type { IncomingMessage } from 'node:http';
+import os from 'node:os';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
+  ipInCidr,
+  lanInterfaces,
+  type LanInterface,
   CLOSE_AUTH_FAILED,
   CLOSE_AUTH_TIMEOUT,
   CLOSE_NOT_ALLOWED,
@@ -28,7 +32,21 @@ export interface ServerOptions {
   port: number;
   bind: string;
   clubKey: string;
+  /** Extra admin addresses outside this PC's subnet (a routed office network). */
   allowFrom: string[];
+  /** This PC's subnets right now; injectable for tests. */
+  localLans?: () => LanInterface[];
+}
+
+/**
+ * Who may open a connection (the club key handshake follows anyway): anyone when allowFrom is
+ * empty; otherwise loopback, the listed addresses and every PC of this PC's own subnet.
+ * The subnet is read live, so a new router / provider (10.70.4.x -> 10.70.2.x) never locks the
+ * admin out the way a pinned admin IP did.
+ */
+export function peerAllowed(ip: string, allowFrom: string[], lans: LanInterface[]): boolean {
+  if (allowFrom.length === 0 || ip === '127.0.0.1' || allowFrom.includes(ip)) return true;
+  return lans.some((l) => ipInCidr(ip, l.cidr));
 }
 
 interface Client {
@@ -105,8 +123,9 @@ export class AgentServer {
   private onConnection(ws: WebSocket, req: IncomingMessage): void {
     const ip = cleanIp(req.socket.remoteAddress);
     const { allowFrom, clubKey } = this.opts;
-    if (allowFrom.length > 0 && ip !== '127.0.0.1' && !allowFrom.includes(ip)) {
-      this.agent.log.warn(`Відхилено з'єднання з ${ip}: не в allowFrom`);
+    const lans = allowFrom.length > 0 ? (this.opts.localLans ?? (() => lanInterfaces(os.networkInterfaces())))() : [];
+    if (!peerAllowed(ip, allowFrom, lans)) {
+      this.agent.log.warn(`Відхилено з'єднання з ${ip}: не з підмережі цього ПК і не в allowFrom`);
       ws.close(CLOSE_NOT_ALLOWED, 'not allowed');
       return;
     }

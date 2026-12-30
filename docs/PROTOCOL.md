@@ -16,7 +16,7 @@
 - `4001` (`CLOSE_AUTH_FAILED`) — невірний HMAC
 - `4002` (`CLOSE_AUTH_TIMEOUT`) — таймаут рукостискання
 - `4003` (`CLOSE_PROTOCOL`) — помилка формату/протоколу
-- `4004` (`CLOSE_NOT_ALLOWED`) — IP не входить до `allowFrom`
+- `4004` (`CLOSE_NOT_ALLOWED`) — IP не з підмережі агента і не входить до `allowFrom` (порожній `allowFrom` пускає всіх; ключ клубу потрібен завжди)
 - `4005` (`CLOSE_NOT_CONFIGURED`) — відсутній `clubKey` або конфігурація
 
 Для `steam.login` секрет пароля шифрується (`SealedSecret { iv, ct, tag }`).

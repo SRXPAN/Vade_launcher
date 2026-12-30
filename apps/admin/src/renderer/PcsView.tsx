@@ -57,6 +57,7 @@ import { LogDrawer } from './LogDrawer';
 import { ClubMap, type SelectMode } from './map/ClubMap';
 import { Floating, PcMenu, type Anchor } from './map/MapPopups';
 import { mapTone } from './map/mapStatus';
+import { NetworkBanner } from './NetworkBanner';
 import { NotifyModal } from './NotifyModal';
 import { PcCard } from './PcCard';
 import { PcEditor } from './PcEditor';
@@ -402,6 +403,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
     <div className={`pcs-view ${view}${logPcRecord ? ' has-drawer' : ''}${selIds.length ? ' has-bulk' : ''}`}>
       <div className="pcs-stage">
       <div className="pcs-main" onScroll={() => cardMenu && setCardMenu(null)}>
+      <NetworkBanner pcs={pcs} onPcsChanged={setPcs} onSettingsSaved={onSettingsSaved} />
       <div className="toolbar">
         <div className="toolbar-row">
           <Segmented

@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import os from 'node:os';
 import {
+  broadcastTargets,
   buildAgentConfig,
   ERR_DISPLAY_ROLE,
   ERR_RESERVED,
@@ -35,6 +36,7 @@ import {
 } from '@vade/protocol';
 import type { ActionOptions, ActionResult, LogBatch, PcAction, PcGamesResult, SteamLoginReply, SteamLoginRequest, UiLogLine } from '../shared/api';
 import { AgentLink } from './agentLink';
+import { lanNow } from './scanner';
 import type { AdminStore } from './store';
 import { sendWol } from './wol';
 import { L } from '../shared/l10n';
@@ -263,10 +265,11 @@ export class AgentHub extends EventEmitter<HubEvents> {
     const pc = this.store.pcs.find((p) => p.id === id);
     if (!pc) throw new Error(L`ПК не знайдено`);
     const { broadcast, wolPort } = this.store.settings.network;
-    await sendWol(pc.mac, broadcast, wolPort);
+    const targets = broadcastTargets([broadcast], lanNow());
+    await sendWol(pc.mac, targets, wolPort);
     const r = this.runtime(id);
     r.wolSentAt = new Date().toISOString();
-    this.adminLog(id, 'info', `Wake-on-LAN → ${pc.mac} через ${broadcast}:${wolPort} (${reason})`);
+    this.adminLog(id, 'info', `Wake-on-LAN → ${pc.mac} через ${targets.join(', ')} :${wolPort} (${reason})`);
     this.links.get(id)?.retrySoon(20_000);
     this.pushRuntimes();
   }

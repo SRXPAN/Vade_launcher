@@ -600,6 +600,30 @@ export class AdminStore {
     return true;
   }
 
+  /**
+   * Applies IP moves found by MAC (see planIpMovesByMac) in one write. Applied together, so two
+   * PCs may swap addresses; refused as a whole if the result would give one IP to two PCs.
+   */
+  setIps(moves: Array<{ id: number; to: string }>): boolean {
+    const next = new Map(this.pcs.map((p) => [p.id, p.ip]));
+    for (const m of moves) {
+      if (!next.has(m.id) || !isValidIPv4(m.to)) return false;
+      next.set(m.id, m.to.trim());
+    }
+    const ips = [...next.values()].filter(Boolean);
+    if (new Set(ips).size !== ips.length) return false;
+    let changed = false;
+    for (const pc of this.pcs) {
+      const ip = next.get(pc.id)!;
+      if (pc.ip !== ip) {
+        pc.ip = ip;
+        changed = true;
+      }
+    }
+    if (changed) writeJson(this.pcsFile, this.pcs);
+    return changed;
+  }
+
   private sortPcs(): void {
     this.pcs.sort((a, b) => a.id - b.id);
   }

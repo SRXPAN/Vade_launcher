@@ -17,8 +17,10 @@ import type {
   GamesMoveResult,
   GamesUninstallResult,
   InstalledSteamGame,
+  IpMove,
   JobHistoryEntry,
   JobMode,
+  LanInterface,
   LogLine,
   MapLayout,
   MediaItem,
@@ -180,6 +182,36 @@ export interface ScanHost {
 export interface ScanProgress {
   done: number;
   total: number;
+}
+
+/** Is this admin PC still in the club subnet from the settings? */
+export interface NetworkStatus {
+  savedSubnet: string;
+  savedBroadcast: string;
+  /** This PC's LAN addresses now. */
+  lans: LanInterface[];
+  /** This PC has a LAN address and none of them is in savedSubnet (new router / provider). */
+  changed: boolean;
+  /** The network to switch to when `changed`. */
+  suggestion: LanInterface | null;
+  /** PCs whose saved IP is outside every network of this PC. */
+  pcsOutside: number;
+}
+
+export interface RelocateResult {
+  ok: boolean;
+  error?: string;
+  /** Subnets that were scanned. */
+  scanned: string[];
+  /** Devices that answered. */
+  devices: number;
+  moves: IpMove[];
+  /** Seen at their saved IP already. */
+  unchanged: number[];
+  /** Not seen: switched off, asleep, or in another network. */
+  notFound: number[];
+  blocked: Array<IpMove & { heldBy: number }>;
+  pcs: PcRecord[];
 }
 
 export interface SteamLoginRequest {
@@ -705,6 +737,12 @@ export interface VadeApi {
   getLogs(pcId: number): Promise<UiLogLine[]>;
   steamLogin(req: SteamLoginRequest): Promise<SteamLoginReply[]>;
   scan(): Promise<ScanHost[]>;
+  networkStatus(): Promise<NetworkStatus>;
+  /** Switches the club subnet / broadcast in the settings to the network this PC is in now. */
+  networkAdopt(): Promise<{ ok: boolean; error?: string; settings?: AppSettings }>;
+  /** Finds PCs by MAC (scan + ARP, or the given scan result) and updates their IPs. */
+  relocatePcs(hosts?: ScanHost[]): Promise<RelocateResult>;
+  onNetworkStatus(cb: (s: NetworkStatus) => void): () => void;
   exportAgentPackage(): Promise<{ ok: boolean; path?: string; error?: string }>;
   exportAgentZip(): Promise<{ ok: boolean; path?: string; error?: string }>;
   openDataDir(): Promise<void>;
@@ -851,6 +889,9 @@ export const IPC = {
   logsGet: 'logs:get',
   steamLogin: 'steam:login',
   scan: 'net:scan',
+  networkStatus: 'net:status',
+  networkAdopt: 'net:adopt',
+  relocatePcs: 'net:relocate',
   exportAgent: 'agent:export',
   exportAgentZip: 'agent:export-zip',
   openData: 'app:open-data',
@@ -932,6 +973,7 @@ export const IPC = {
   runtimesUpdate: 'rt:update',
   logsAppend: 'logs:append',
   scanProgress: 'scan:progress',
+  networkStatusUpdate: 'net:status-update',
   pcsChanged: 'pcs:changed',
   historyList: 'history:list',
   historyUpdate: 'history:update',

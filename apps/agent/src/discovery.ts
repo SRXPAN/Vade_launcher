@@ -1,9 +1,8 @@
 import dgram from 'node:dgram';
 import os from 'node:os';
-import { DEFAULT_DISCOVERY_PORT, intToIp, ipToInt, normalizeMac, type DiscoveryBeacon } from '@vade/protocol';
+import { DEFAULT_DISCOVERY_PORT, VIRTUAL_NIC_RE, intToIp, ipToInt, normalizeMac, type DiscoveryBeacon } from '@vade/protocol';
 
 const BEACON_INTERVAL_MS = 60_000;
-const VIRTUAL_NIC_RE = /vethernet|wsl|hyper-v|vmware|virtualbox|vbox|docker|tailscale|zerotier|hamachi|radmin|wireguard|tun|tap|loopback|bluetooth/i;
 
 export interface ActiveLanInfo {
   macs: string[];
