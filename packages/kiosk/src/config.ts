@@ -1,6 +1,7 @@
 import type {
   PublicTournament,
   TvAnnouncementOverlay,
+  TvPricesLayout,
   TvPricesView,
   TvSceneType as ProtocolTvSceneType,
   TvSeasonalTheme as ProtocolTvSeasonalTheme,
@@ -181,6 +182,7 @@ export interface TvSceneOptionsPayload {
   largeCounters?: boolean;
   tournamentId?: string;
   pricesView?: TvPricesView;
+  pricesLayout?: TvPricesLayout;
   priceZones?: string[];
 }
 
@@ -290,6 +292,7 @@ export interface SiteContentZoneRatePayload {
   days?: LocalizedValue;
   hours?: LocalizedValue;
   price?: number;
+  blocks?: Array<{ h?: number; price?: number }>;
 }
 
 export interface SiteContentZonePayload {

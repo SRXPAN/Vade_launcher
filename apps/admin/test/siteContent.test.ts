@@ -631,6 +631,32 @@ describe('SiteContentPublisher', () => {
     expect(urls).toHaveLength(2);
   });
 
+  it('prices of several hours survive a website that does not store them, except for a rollback', async () => {
+    const store = new SiteContentStore(tmp);
+    const zones = (price: number, blocks?: Array<{ h: number; price: number }>) => [{ name: 'Standard', rates: [{ days: 'Pn – Czw', price, ...(blocks ? { blocks } : {}) }] }];
+    store.save({ ...defaultSiteContent(), zones: zones(16, [{ h: 3, price: 39 }]) });
+    let sitePrice = 16;
+    const publisher = new SiteContentPublisher({
+      getSiteSettings: () => makeSite(),
+      getContent: () => store.get(),
+      saveContent: (c) => store.save(c),
+      userAgent: 'VadeLauncher/0.6.0',
+      ...baselined,
+      fetchImpl: async (input) => {
+        if (String(input).endsWith('/rollback')) return new Response(JSON.stringify({ ok: true, rolledBackTo: 4 }), { status: 200 });
+        const api = !String(input).endsWith('/content.default.json');
+        return new Response(JSON.stringify({ ...defaultSiteContent(), ...(api ? { zones: zones(sitePrice), updatedAt: 5 } : {}) }), { status: 200 });
+      },
+    });
+    expect((await publisher.checkRemote()).syncState).toBe('synced');
+    sitePrice = 17;
+    expect((await publisher.checkRemote()).syncState).toBe('outdated');
+    await publisher.pull();
+    expect(store.get().zones?.[0].rates?.[0]).toMatchObject({ price: 17, blocks: [{ h: 3, price: 39 }] });
+    expect((await publisher.rollback(4)).ok).toBe(true);
+    expect(store.get().zones?.[0].rates?.[0]).not.toHaveProperty('blocks');
+  });
+
   it('audits publish and rollback failures with their error code', async () => {
     const store = new SiteContentStore(tmp);
     const details: string[] = [];

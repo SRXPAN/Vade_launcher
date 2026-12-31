@@ -2067,6 +2067,83 @@ describe('prices scene', () => {
   });
 });
 
+describe('prices scene: table look', () => {
+  const zone = (name: string, over: object = {}) => ({
+    name,
+    rates: [
+      { days: 'Pn – Czw', price: 16, blocks: [{ h: 5, price: 55 }, { h: 3, price: 39 }] },
+      { days: 'Pt – Nd', price: 18, blocks: [{ h: 3, price: 64 }] },
+    ],
+    ...over,
+  });
+  const render = (siteContent: unknown, lang = 'pl', size = [1920, 1080]) => {
+    const stage = new Node2('div');
+    vi.stubGlobal('document', { getElementById: (id: string) => (id === 'tvSceneStage' ? stage : null) });
+    vi.stubGlobal('window', { innerWidth: size[0], innerHeight: size[1] });
+    createPricesScene().render({
+      scene: { id: 'p', type: 'prices', options: { pricesLayout: 'table' } },
+      screenId: 'tv-1',
+      cfg: {},
+      status: null,
+      siteContent,
+      now: new Date('2026-12-15T14:00:00Z'),
+      kioskCfg: {},
+      siteCfg: {},
+      i18n: createI18n({}, `?lang=${lang}`),
+      mapRenderer: {},
+      mapLabels: {},
+      mapReady: true,
+    } as never);
+    return stage;
+  };
+  const texts = (root: Node2, sel: string) => root.querySelectorAll(sel).map((n) => n.textContent.replace(/\s+/g, ' ').trim());
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it('a row per tariff, a column per number of hours, the price of one hour under it', () => {
+    const stage = render({ zones: [zone('Standard')] });
+    expect(texts(stage, '.tv-pt-cols')).toEqual(['1 godz. 3 godz. 5 godz.']);
+    const rows = stage.querySelectorAll('.tv-pt-row');
+    expect(texts(rows[0], '.tv-pt-cell')).toEqual(['16 PLN', '39 13 zł/h', '55 11 zł/h']);
+    expect(texts(rows[1], '.tv-pt-cell')).toEqual(['18 PLN', '64 21,33 zł/h', '–']);
+    expect(rows.map((r) => r.classList.has('is-now'))).toEqual([true, false]);
+  });
+
+  it('marks the cheapest hour only when a longer block really is cheaper', () => {
+    const rows = render({ zones: [zone('Standard')] }).querySelectorAll('.tv-pt-row');
+    expect(texts(rows[0], '.is-best')).toEqual(['55 11 zł/h']);
+    expect(rows[1].querySelectorAll('.is-best')).toHaveLength(0); // 21.33 an hour is dearer than 18
+  });
+
+  it('works without blocks, and bad blocks are ignored', () => {
+    const bad = [{ h: 1, price: 5 }, { h: 2.5, price: 5 }, { h: 3, price: 0 }, { h: 4, price: 'x' }, null, { h: 99, price: 1 }, { h: 6, price: Number.NaN }];
+    const stage = render({ zones: [zone('A', { rates: [{ days: 'Pn', price: 10, blocks: bad }] }), zone('B', { rates: undefined, price: 12 })] });
+    expect(texts(stage, '.tv-pt-cols')).toEqual(['1 godz.', '1 godz.']);
+    expect(texts(stage, '.tv-pt-days')).toEqual(['Pn', 'Codziennie']);
+    expect(stage.textContent).not.toMatch(/NaN|undefined|\[object/);
+  });
+
+  it('names are not doubled by the words above them; only the night package has a moon', () => {
+    const stage = render({ zones: [zone('Strefa Stream')], packages: [{ name: { pl: 'Pakiet nocny' }, price: 55, unit: 'pakiet', bonus: '<b>+</b>' }, { name: 'Pakiet', price: 70, unit: 'zł' }] });
+    expect(texts(stage, 'h2')).toEqual(['Stream', 'nocny', 'Pakiet']);
+    expect(texts(stage, '.tv-pt-packprice')).toEqual(['55 PLN / pakiet', '70 PLN']);
+    expect(stage.querySelectorAll('.tv-pt-pack').map((p) => p.classList.has('is-night'))).toEqual([true, false]);
+    expect(stage.querySelector('.tv-pt-bonus')!.querySelectorAll('b')).toHaveLength(0); // text, not markup
+  });
+
+  it('never drops a zone or a package', () => {
+    const zones = Array.from({ length: 16 }, (_, i) => zone(`Z${i + 1}`, i % 4 === 3 ? { rates: undefined } : {}));
+    const packages = Array.from({ length: 7 }, (_, i) => ({ name: `P${i + 1}`, price: 10 + i }));
+    for (const size of [[1920, 1080], [1080, 1920]]) {
+      for (const n of [1, 2, 3, 4, 5, 16]) {
+        for (const p of [0, 1, 2, 3, 7]) {
+          const names = texts(render({ zones: zones.slice(0, n), packages: packages.slice(0, p) }, 'uk', size), 'h2').sort();
+          expect(names).toEqual([...zones.slice(0, n), ...packages.slice(0, p)].map((x) => x.name).sort());
+        }
+      }
+    }
+  });
+});
+
 describe('carousel with files that cannot be loaded', () => {
   const build = (srcs: string[]) => {
     const box = new Node2('div');

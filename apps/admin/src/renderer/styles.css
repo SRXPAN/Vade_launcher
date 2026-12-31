@@ -3840,6 +3840,28 @@ button.pc-chip {
   font-weight: 700;
   color: var(--text-2);
 }
+.sc-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sc-block-row {
+  display: grid;
+  grid-template-columns: 90px 150px minmax(80px, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+.sc-block-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.sc-block-row > .dim {
+  padding-bottom: 8px;
+  font-size: 12px;
+}
 .sc-nested-card {
   background: var(--panel);
   border: 1px solid var(--border);

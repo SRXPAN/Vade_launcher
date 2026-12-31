@@ -99,6 +99,11 @@ const DEFAULT_UI: Record<string, unknown> = {
         en: 'Ask the administrator for the price',
         ru: 'Цену уточняйте у администратора',
       },
+      zoneWord: { pl: 'Strefa', uk: 'Зона', en: 'Zone', ru: 'Зона' },
+      packageWord: { pl: 'Pakiet', uk: 'Пакет', en: 'Package', ru: 'Пакет' },
+      hourShort: { pl: 'godz.', uk: 'год', en: 'h', ru: 'ч' },
+      perHourShort: { pl: 'zł/h', uk: 'zł/год', en: 'zł/h', ru: 'zł/ч' },
+      everyDay: { pl: 'Codziennie', uk: 'Щодня', en: 'Every day', ru: 'Ежедневно' },
       nowLabel: { pl: 'Teraz', uk: 'Зараз', en: 'Now', ru: 'Сейчас' },
       bestDeal: { pl: 'Najlepsza cena', uk: 'Вигідно', en: 'Best deal', ru: 'Выгодно' },
       pricesEmpty: {

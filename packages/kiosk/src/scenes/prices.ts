@@ -3,6 +3,7 @@ import type { SiteContentPackagePayload, SiteContentZonePayload, SiteContentZone
 import { esc } from '../i18n';
 import { clockHtml, hudSig } from './hud';
 import { isWeekendTariffNow, resolveActiveTariffLabel } from './mediaHelpers';
+import { buildTablePages, isNightPackage, tableHeadHtml, tablePagesHtml } from './pricesTable';
 import type { KioskRenderState, KioskSceneModule } from './types';
 
 /** Seconds one page stays on when the price list does not fit one screen. */
@@ -16,18 +17,19 @@ const PER_PAGE = {
 const PACKAGES_WITH_ZONES = { landscape: 3, portrait: 2 } as const;
 const ACCENTS = 6;
 
-interface ZoneView {
+export interface ZoneView {
   name: string;
   badge: string;
   featured: boolean;
   unit: string;
   specs: string[];
-  rates: Array<{ days: string; hours: string; price: string; now: boolean }>;
+  /** `blocks`: prices of several hours at once (table look) */
+  rates: Array<{ days: string; hours: string; price: string; now: boolean; blocks: Array<{ h: number; price: number }> }>;
   /** Stable colour of the zone (its place in the club's list, not on the page) */
   accent: number;
 }
 
-interface PackageView {
+export interface PackageView {
   name: string;
   price: string;
   unit: string;
@@ -36,6 +38,7 @@ interface PackageView {
   bonus: string;
   badge: string;
   featured: boolean;
+  night: boolean;
 }
 
 export interface PricePage {
@@ -54,6 +57,18 @@ function priceText(v: unknown): string {
   if (typeof v === 'number') return Number.isFinite(v) ? String(Math.round(v * 100) / 100) : '';
   if (typeof v === 'string') return v.trim().slice(0, 16);
   return '';
+}
+
+/** Prices of several hours at once: whole hours from 2, one price per length, shortest first. */
+function blocksOf(v: unknown): Array<{ h: number; price: number }> {
+  const out = new Map<number, number>();
+  for (const b of Array.isArray(v) ? v : []) {
+    if (!isObj<{ h?: unknown; price?: unknown }>(b)) continue;
+    const { h, price } = b;
+    if (typeof h !== 'number' || !Number.isInteger(h) || h < 2 || h > 24 || out.has(h)) continue;
+    if (typeof price === 'number' && Number.isFinite(price) && price > 0) out.set(h, Math.round(price * 100) / 100);
+  }
+  return [...out].map(([h, price]) => ({ h, price })).sort((a, b) => a.h - b.h);
 }
 
 /** Localized text clipped to `max` characters (escaped later by esc()). */
@@ -123,6 +138,8 @@ export function createPricesScene(): KioskSceneModule {
 
   /** Long names or many specs: first a slightly smaller text, then without the side details; never cut or overlapped. */
   const fit = (stage: HTMLElement) => {
+    // A table has more in it than a card and may give more.
+    const sizes = stage.querySelector?.('.is-table') ? ['1', '0.94', '0.88', '0.82', '0.76', '0.7', '0.64', '0.58'] : ['1', '0.92', '0.84'];
     stage.querySelectorAll?.('.tv-pz-page').forEach((node) => {
       const page = node as HTMLElement;
       if (!page.classList || typeof page.style?.setProperty !== 'function') return;
@@ -130,7 +147,7 @@ export function createPricesScene(): KioskSceneModule {
         page.scrollHeight > page.clientHeight + 2 ||
         Array.from(page.querySelectorAll<HTMLElement>('.tv-pz-fit')).some((el) => el.scrollHeight > el.clientHeight + 2 || el.scrollWidth > el.clientWidth + 2);
       page.classList.remove('is-tight');
-      for (const k of ['1', '0.92', '0.84']) {
+      for (const k of sizes) {
         page.style.setProperty('--pz-fit', k);
         if (!overflows()) return;
       }
@@ -156,10 +173,10 @@ export function createPricesScene(): KioskSceneModule {
       const zones = items.zones.map((z): ZoneView => {
         const rates = (Array.isArray(z.rates) ? z.rates : [])
           .filter(isObj<SiteContentZoneRatePayload>)
-          .map((r) => ({ days: tx(r.days, 40), hours: r.hours ? tx(r.hours, 60) : '', price: priceText(r.price), now: false }))
+          .map((r) => ({ days: tx(r.days, 40), hours: r.hours ? tx(r.hours, 60) : '', price: priceText(r.price), now: false, blocks: blocksOf(r.blocks) }))
           .filter((r) => r.price);
         const flat = priceText(z.price);
-        if (rates.length === 0 && flat) rates.push({ days: '', hours: '', price: flat, now: false });
+        if (rates.length === 0 && flat) rates.push({ days: '', hours: '', price: flat, now: false, blocks: [] });
         // Two rates are "weekday" and "weekend" by the club's convention; for other lists nothing says which one is on.
         if (rates.length === 2) rates[weekendNow ? 1 : 0].now = true;
         return {
@@ -182,12 +199,14 @@ export function createPricesScene(): KioskSceneModule {
           bonus: tx(p.bonus),
           badge: p.badge ? tx(p.badge, 24) : '',
           featured: p.featured === true,
+          night: isNightPackage(p.name),
         }),
       );
 
       const win = typeof window !== 'undefined' ? window : undefined;
       const portrait = Number(win?.innerHeight) > Number(win?.innerWidth);
-      const pages = buildPricePages(zones, packages, portrait);
+      const table = state.scene.options?.pricesLayout === 'table';
+      const pages = table ? buildTablePages(zones, packages, portrait) : buildPricePages(zones, packages, portrait);
       const ask = i18n.ui('availability.scenes.askPrice');
       const nowLabel = i18n.ui('availability.scenes.nowLabel');
       const hasTariff = zones.some((z) => z.rates.some((r) => r.now));
@@ -244,7 +263,7 @@ export function createPricesScene(): KioskSceneModule {
       };
 
       const group = (cls: string, n: number, html: string) => `<div class="tv-pz-grid ${cls} tv-pz-n${Math.min(n, 6)}">${html}</div>`;
-      const pagesHtml = pages
+      const cardsHtml = () => pages
         .map((pg, i) => {
           const only = pg.zones.length === 0 && pg.asks.length === 0;
           const few = only && pg.packages.length <= (portrait ? 2 : 1);
@@ -260,13 +279,16 @@ export function createPricesScene(): KioskSceneModule {
           </section>`;
         })
         .join('');
+      const pagesHtml = table
+        ? tablePagesHtml(pages, i18n, { ask, now: nowLabel, perHour: i18n.ui('availability.scenes.perHourShort'), bestDeal: i18n.ui('availability.scenes.bestDeal') })
+        : cardsHtml();
 
       const tariff = hasTariff
         ? `<div class="tv-pz-tariff">${esc(i18n.ui('availability.scenes.activeNow', { tariff: clip(resolveActiveTariffLabel(state.siteContent, i18n, state.now), 40) }))}</div>`
         : '';
       const titleText = i18n.ui('availability.scenes.pricesTitle');
       const emptyHtml = `<div class="tv-pz-empty">${esc(i18n.ui('availability.scenes.pricesEmpty'))}</div>`;
-      const sig = `${state.scene.id}|${portrait}|${hudSig(state)}|${site.logo || ''}|${site.name || ''}|${titleText}|${tariff}|${pagesHtml}`;
+      const sig = `${state.scene.id}|${table}|${portrait}|${hudSig(state)}|${site.logo || ''}|${site.name || ''}|${titleText}|${tariff}|${pagesHtml}`;
       if (sig === lastSig && stage.querySelector('.tv-scene--prices')) {
         const clockEl = stage.querySelector('.tv-clock');
         if (clockEl) clockEl.textContent = i18n.formatClubTime(state.now);
@@ -275,15 +297,21 @@ export function createPricesScene(): KioskSceneModule {
       lastSig = sig;
       pageCount = pages.length;
 
-      stage.innerHTML = `
-        <div class="tv-scene tv-scene--prices">
+      const dots =
+        pages.length > 1 ? `<div class="tv-pz-dots" aria-hidden="true">${pages.map((_, i) => `<span class="tv-pz-dot${i === 0 ? ' is-active' : ''}"></span>`).join('')}</div>` : '';
+      const tableTitle = zones.length === 0 && packages.length > 0 ? i18n.ui('availability.scenes.packagesTitle') : [titleText, packages.length > 0 ? i18n.ui('availability.scenes.packagesTitle') : ''].filter(Boolean).join(' · ');
+      const cardsHead = () => `
           <header class="tv-pz-top">
             <img class="tv-pz-logo" src="${esc(site.logo || 'assets/logo.svg')}" alt="" width="54" height="54">
             <h1>${esc(titleText)}</h1>
-            ${pages.length > 1 ? `<div class="tv-pz-dots" aria-hidden="true">${pages.map((_, i) => `<span class="tv-pz-dot${i === 0 ? ' is-active' : ''}"></span>`).join('')}</div>` : ''}
+            ${dots}
             ${tariff}
             ${clockHtml(state)}
-          </header>
+          </header>`;
+
+      stage.innerHTML = `
+        <div class="tv-scene tv-scene--prices${table ? ' is-table' : ''}${table && pages.some((p) => p.zones.length > 0 && p.packages.length + p.asks.length > 1) ? ' is-crowded' : ''}">
+          ${table ? tableHeadHtml(typeof site.name === 'string' ? site.name : '', tableTitle, clockHtml(state), dots) : cardsHead()}
           <main class="tv-pz-pages">${pagesHtml || emptyHtml}</main>
         </div>`;
       fit(stage);

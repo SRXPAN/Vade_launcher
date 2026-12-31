@@ -7,7 +7,7 @@ export const SUPPORTED_SITE_CONTENT_SCHEMA_VERSIONS = [1] as const;
 export const MAX_SITE_CONTENT_BYTES = 64 * 1024;
 export const MAX_SITE_CONTENT_VERSIONS = 30;
 /** Longer lists are cut on save: the editors stop adding at the same numbers. */
-export const SITE_CONTENT_LIMITS = { zones: 16, packages: 16, zoneRates: 14, zoneSpecs: 12, unitLen: 20 } as const;
+export const SITE_CONTENT_LIMITS = { zones: 16, packages: 16, zoneRates: 14, zoneSpecs: 12, unitLen: 20, rateBlocks: 4 } as const;
 
 export const ALLOWED_CONTENT_KEYS = [
   'hours',
@@ -45,10 +45,19 @@ export interface SiteContentHours {
   exceptions: SiteContentHourException[];
 }
 
+/** Price of several hours at once: h = 3, price = 39. */
+export interface SiteContentPriceBlock {
+  h: number;
+  price: number;
+}
+
 export interface SiteContentZoneRate {
   days: LocalizedText;
   hours?: LocalizedText;
+  /** One hour */
   price: number;
+  /** Longer blocks, shortest first */
+  blocks?: SiteContentPriceBlock[];
 }
 
 export interface SiteContentZone {
@@ -315,6 +324,18 @@ function sanitizeHours(raw: unknown): SiteContentHours | null {
   return out;
 }
 
+/** Whole hours from 2 to 24, one price per length, shortest first; a block without a price is not a block. */
+function sanitizeBlocks(raw: unknown): SiteContentPriceBlock[] {
+  const out = new Map<number, number>();
+  for (const b of Array.isArray(raw) ? raw : []) {
+    if (out.size >= SITE_CONTENT_LIMITS.rateBlocks) break;
+    if (!isPlainObject(b) || typeof b.h !== 'number' || !Number.isInteger(b.h) || b.h < 2 || b.h > 24 || out.has(b.h)) continue;
+    const price = sanitizePrice(b.price);
+    if (price) out.set(b.h, price);
+  }
+  return [...out].map(([h, price]) => ({ h, price })).sort((x, y) => x.h - y.h);
+}
+
 function sanitizeZones(raw: unknown): SiteContentZone[] {
   if (!Array.isArray(raw)) return [];
   const zones: SiteContentZone[] = [];
@@ -338,10 +359,12 @@ function sanitizeZones(raw: unknown): SiteContentZone[] {
         const days = sanitizeLocalized(r.days, 60);
         const hours = sanitizeLocalized(r.hours, 80);
         if (!hasText(days)) continue;
+        const blocks = sanitizeBlocks(r.blocks);
         rates.push({
           days,
           ...(hasText(hours) ? { hours } : {}),
           price,
+          ...(blocks.length > 0 ? { blocks } : {}),
         });
       }
       if (rates.length) zone.rates = rates;
@@ -709,6 +732,39 @@ export function mergeSiteContent(base: unknown, overlay: unknown): SiteContent {
   applyLayer(overlaySource);
 
   return sanitizeSiteContent(merged) ?? defaultSiteContent();
+}
+
+const localizedKey = (v: LocalizedText): string =>
+  (typeof v === 'string' ? v : (v.pl ?? v.en ?? v.uk ?? v.ru ?? '')).trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** Does any tariff have prices for several hours? */
+export function hasPriceBlocks(content: Pick<SiteContent, 'zones'> | null | undefined): boolean {
+  return Boolean(content?.zones?.some((z) => z.rates?.some((r) => (r.blocks?.length ?? 0) > 0)));
+}
+
+/**
+ * A website deployed before price blocks existed drops them from what the launcher publishes. When `remote` has none at
+ * all, the blocks of `local` are put back into the same tariffs (zone name + days), so reading the content from the
+ * website does not wipe the price table of the TVs.
+ */
+export function keepLocalPriceBlocks(remote: SiteContent, local: SiteContent | null | undefined): SiteContent {
+  if (!local || hasPriceBlocks(remote) || !hasPriceBlocks(local)) return remote;
+  const known = new Map<string, SiteContentPriceBlock[]>();
+  for (const z of local.zones ?? []) for (const r of z.rates ?? []) if (r.blocks?.length) known.set(`${localizedKey(z.name)}|${localizedKey(r.days)}`, r.blocks);
+  return {
+    ...remote,
+    zones: remote.zones?.map((z) => ({
+      ...z,
+      ...(z.rates
+        ? {
+            rates: z.rates.map((r) => {
+              const blocks = known.get(`${localizedKey(z.name)}|${localizedKey(r.days)}`);
+              return blocks ? { ...r, blocks: blocks.map((b) => ({ ...b })) } : r;
+            }),
+          }
+        : {}),
+    })),
+  };
 }
 
 /** Derives `/api/site-content` from the configured club status webhook URL. */

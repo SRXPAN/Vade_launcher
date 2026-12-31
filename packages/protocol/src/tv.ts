@@ -819,6 +819,7 @@ function sanitizeSceneOptions(type: TvSceneType, rawOpts: unknown, publicOnly = 
   } else if (type === 'prices') {
     if (typeof src.showPackages === 'boolean') out.showPackages = src.showPackages;
     if (src.pricesView === 'zones' || src.pricesView === 'packages') out.pricesView = src.pricesView;
+    if (src.pricesLayout === 'table') out.pricesLayout = 'table';
     if (Array.isArray(src.priceZones)) {
       const keys = [...new Set(src.priceZones.map((z) => (typeof z === 'string' ? tvZoneKey(z) : '')).filter(Boolean))];
       if (keys.length > 0) out.priceZones = keys.slice(0, TV_LIMITS.maxPriceZones);

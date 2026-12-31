@@ -1,6 +1,6 @@
 import { CircleCheck, Coins, LoaderCircle, Pencil, Plus, Send, Trash2, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
-import { resolvePricesView, TV_LIMITS, tvZoneKey, type SiteContentZone, type TvPricesView, type TvScene } from '@vade/protocol';
+import { hasPriceBlocks, resolvePricesView, TV_LIMITS, tvZoneKey, type SiteContentZone, type TvPricesLayout, type TvPricesView, type TvScene } from '@vade/protocol';
 import { api, errorText } from '../api';
 import { Segmented } from '../ui';
 import { ScreenTargetPicker } from './ScreenTargetPicker';
@@ -27,6 +27,19 @@ export function PriceSceneOptions({ s, scene }: { s: TvStudio; scene: TvScene })
 
   return (
     <>
+      <Segmented<TvPricesLayout>
+        value={scene.options?.pricesLayout === 'table' ? 'table' : 'cards'}
+        options={[
+          { value: 'table', label: tr('tv.prices.layoutTable') },
+          { value: 'cards', label: tr('tv.prices.layoutCards') },
+        ]}
+        onChange={(next) =>
+          patchScene(s, scene.id, (x) => {
+            const { pricesLayout: _layout, ...rest } = x.options ?? {};
+            x.options = next === 'table' ? { ...rest, pricesLayout: next } : rest;
+          })
+        }
+      />
       <Segmented<TvPricesView>
         value={view}
         options={[
@@ -62,6 +75,7 @@ export function PriceSceneOptions({ s, scene }: { s: TvStudio; scene: TvScene })
           })}
         </div>
       )}
+      {scene.options?.pricesLayout === 'table' && view !== 'packages' && !hasPriceBlocks(s.siteContent) && <span className="hint">{tr('tv.prices.noBlocks')}</span>}
       {gone.length > 0 && <span className="hint is-warn">{tr('tv.prices.zonesGone', { names: gone.join(', ') })}</span>}
     </>
   );

@@ -176,6 +176,7 @@ export function addScene(d: TvDisplayConfig, type: TvSceneType, name: string): T
     name: same > 0 ? `${name} ${same + 1}` : name,
     type,
     ...(type === 'night' ? { options: { dimOpacity: 0.58, slideTag: 'night' } } : {}),
+    ...(type === 'prices' ? { options: { pricesLayout: 'table' as const } } : {}),
   };
   d.scenes.push(scene);
   return scene;

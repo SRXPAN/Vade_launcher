@@ -942,11 +942,14 @@ export interface TvSceneOptions {
   tournamentId?: string;
   /** Prices scene: both blocks (default), only the hourly zones, or only the packages */
   pricesView?: TvPricesView;
+  /** Prices scene: 'table' = zones as tables of tariffs and hours; missing = cards */
+  pricesLayout?: TvPricesLayout;
   /** Prices scene: only these zones (tvZoneKey of the zone name); missing = every zone */
   priceZones?: string[];
 }
 
 export type TvPricesView = 'all' | 'zones' | 'packages';
+export type TvPricesLayout = 'cards' | 'table';
 
 /**
  * Which TVs show an item (banner, scene, QR card, ticker line, schedule rule, announcement): screen ids.
