@@ -1,6 +1,7 @@
 import { FileText, PlugZap } from 'lucide-react';
 import type { AppSettings, PcRecord, PcRuntime } from '@vade/protocol';
 import { useLeaveGuard } from './draftGuard';
+import { useViewMode } from './viewMode';
 import { useI18n, type I18nKey } from './i18n';
 import type { ContentSectionId } from './siteContent/helpers';
 import { SiteContentView } from './SiteContentView';
@@ -12,6 +13,7 @@ const SECTIONS: Array<{ id: SiteSection; icon: typeof FileText; labelKey: I18nKe
   { id: 'content', icon: FileText, labelKey: 'site.tabContent' },
   { id: 'connection', icon: PlugZap, labelKey: 'site.tabConnection' },
 ];
+
 
 interface Props {
   section: SiteSection;
@@ -29,9 +31,11 @@ interface Props {
 export function SiteHub({ section, onSection, contentSection, settings, onSaved, pcs, runtimes, onOpenTvTab }: Props) {
   const { t } = useI18n();
   const leave = useLeaveGuard();
+  const { simple } = useViewMode();
   return (
     <>
-      <div className="section-bar">
+      {/* How the launcher reaches the website is set up once: not a choice for every day */}
+      {!(simple && section === 'content') && <div className="section-bar">
         <nav className="section-tabs" role="tablist" aria-label={t('nav.site')}>
           {SECTIONS.map((x) => (
             <button
@@ -46,7 +50,7 @@ export function SiteHub({ section, onSection, contentSection, settings, onSaved,
             </button>
           ))}
         </nav>
-      </div>
+      </div>}
       {section === 'content' ? (
         <SiteContentView
           settings={settings}

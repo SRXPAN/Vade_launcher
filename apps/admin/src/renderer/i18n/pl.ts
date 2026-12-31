@@ -6,6 +6,15 @@ import { streamTexts } from './simple/stream';
 import { bookingGamesTexts } from './simple/bookingGames';
 import { reviewsFaqTexts } from './simple/reviewsFaq';
 import { socialsLinksTexts } from './simple/socialsLinks';
+import { pcsTabTexts } from './simple/tabs/pcs';
+import { gamesTabTexts } from './simple/tabs/games';
+import { scheduleTabTexts } from './simple/tabs/schedule';
+import { historyTabTexts } from './simple/tabs/history';
+import { mediaTabTexts } from './simple/tabs/media';
+import { tvTabTexts } from './simple/tabs/tv';
+import { tournamentsTabTexts } from './simple/tabs/tournaments';
+import { rulesTabTexts } from './simple/tabs/rules';
+import { settingsTabTexts } from './simple/tabs/settings';
 import type { I18nKey } from './uk';
 
 export const pl: Record<I18nKey, string> = {
@@ -3093,4 +3102,13 @@ export const pl: Record<I18nKey, string> = {
   ...bookingGamesTexts.pl,
   ...reviewsFaqTexts.pl,
   ...socialsLinksTexts.pl,
+  ...pcsTabTexts.pl,
+  ...gamesTabTexts.pl,
+  ...scheduleTabTexts.pl,
+  ...historyTabTexts.pl,
+  ...mediaTabTexts.pl,
+  ...tvTabTexts.pl,
+  ...tournamentsTabTexts.pl,
+  ...rulesTabTexts.pl,
+  ...settingsTabTexts.pl,
 };

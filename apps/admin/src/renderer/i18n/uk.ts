@@ -6,6 +6,15 @@ import { streamTexts } from './simple/stream';
 import { bookingGamesTexts } from './simple/bookingGames';
 import { reviewsFaqTexts } from './simple/reviewsFaq';
 import { socialsLinksTexts } from './simple/socialsLinks';
+import { pcsTabTexts } from './simple/tabs/pcs';
+import { gamesTabTexts } from './simple/tabs/games';
+import { scheduleTabTexts } from './simple/tabs/schedule';
+import { historyTabTexts } from './simple/tabs/history';
+import { mediaTabTexts } from './simple/tabs/media';
+import { tvTabTexts } from './simple/tabs/tv';
+import { tournamentsTabTexts } from './simple/tabs/tournaments';
+import { rulesTabTexts } from './simple/tabs/rules';
+import { settingsTabTexts } from './simple/tabs/settings';
 
 export const uk = {
   // Common & App shell
@@ -3091,6 +3100,15 @@ export const uk = {
   ...bookingGamesTexts.uk,
   ...reviewsFaqTexts.uk,
   ...socialsLinksTexts.uk,
+  ...pcsTabTexts.uk,
+  ...gamesTabTexts.uk,
+  ...scheduleTabTexts.uk,
+  ...historyTabTexts.uk,
+  ...mediaTabTexts.uk,
+  ...tvTabTexts.uk,
+  ...tournamentsTabTexts.uk,
+  ...rulesTabTexts.uk,
+  ...settingsTabTexts.uk,
 } as const;
 
 export type I18nKey = keyof typeof uk;

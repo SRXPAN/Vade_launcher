@@ -52,7 +52,8 @@ import { ReviewsFaqSimple } from './siteContent/simple/ReviewsFaqSimple';
 import { SocialsLinksSimple } from './siteContent/simple/SocialsLinksSimple';
 import { StreamSimple } from './siteContent/simple/StreamSimple';
 import { SiteContentPreview } from './siteContent/SiteContentPreview';
-import { ConfirmDialog, LoadFailed, Modal, PageHead, useToast, Segmented } from './ui';
+import { ConfirmDialog, LoadFailed, Modal, PageHead, useToast } from './ui';
+import { useViewMode } from './viewMode';
 import { useEntityDraft } from './useDraft';
 import { SiteViz } from './viz/SiteViz';
 
@@ -93,16 +94,6 @@ const SECTIONS: Array<{ id: ContentSectionId; labelKey: I18nKey; icon: typeof Ca
   { id: 'socialsLinks', labelKey: 'siteContent.tabSocialsLinks', icon: Share2 },
 ];
 
-const MODE_KEY = 'vade.siteEditorMode';
-type EditorMode = 'simple' | 'full';
-function loadMode(): EditorMode {
-  try {
-    return localStorage.getItem(MODE_KEY) === 'full' ? 'full' : 'simple';
-  } catch {
-    return 'simple';
-  }
-}
-
 /** Owner-only website content editor (`SiteContent` v1) with live site preview, 4-lang fields, publish, and rollback. */
 export function SiteContentView({ settings, pcs, runtimes, initialSection = 'hours', onOpenSiteTab, onOpenTvTab }: Props) {
   const { t, locale } = useI18n();
@@ -121,16 +112,7 @@ export function SiteContentView({ settings, pcs, runtimes, initialSection = 'hou
   const [publishNote, setPublishNote] = useState('');
   const [activeSection, setActiveSection] = useState<ContentSectionId>(initialSection);
 
-  const [mode, setMode] = useState<EditorMode>(loadMode);
-  const simple = mode === 'simple';
-  const changeMode = (next: EditorMode) => {
-    setMode(next);
-    try {
-      localStorage.setItem(MODE_KEY, next);
-    } catch {
-      // only for this visit
-    }
-  };
+  const { simple } = useViewMode();
 
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [versionsLoading, setVersionsLoading] = useState(false);
@@ -358,14 +340,6 @@ export function SiteContentView({ settings, pcs, runtimes, initialSection = 'hou
             {t('siteContent.sizeOfLimitKb', { size: payloadKb, max: maxKb })}
           </span>
         )}
-        <Segmented<EditorMode>
-          value={mode}
-          options={[
-            { value: 'simple', label: t('ez.modeSimple') },
-            { value: 'full', label: t('ez.modeFull') },
-          ]}
-          onChange={changeMode}
-        />
       </PageHead>
 
       {!isOwner && (

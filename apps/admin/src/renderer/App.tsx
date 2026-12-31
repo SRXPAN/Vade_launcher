@@ -50,9 +50,19 @@ import { ScheduleView } from './ScheduleView';
 import { SettingsView } from './SettingsView';
 import type { ContentSectionId } from './siteContent/helpers';
 import { SiteHub, type SiteSection } from './SiteHub';
+import { GamesSimple } from './simple/GamesSimple';
+import { HistorySimple } from './simple/HistorySimple';
+import { MediaSimple } from './simple/MediaSimple';
+import { PcsSimple } from './simple/PcsSimple';
+import { RulesSimple } from './simple/RulesSimple';
+import { ScheduleSimple } from './simple/ScheduleSimple';
+import { SettingsSimple } from './simple/SettingsSimple';
+import { TournamentsSimple } from './simple/TournamentsSimple';
+import { TvSimple } from './simple/TvSimple';
 import { TournamentsView } from './TournamentsView';
 import { TvView } from './tv/TvView';
-import { LoadFailed, ToastProvider, useNow, useToast } from './ui';
+import { LoadFailed, Segmented, ToastProvider, useNow, useToast } from './ui';
+import { useViewMode, ViewModeProvider, type ViewMode } from './viewMode';
 import { applyPaletteToDocument, findPreset } from './theme';
 
 type Tab = 'pcs' | 'games' | 'schedule' | 'history' | 'site' | 'media' | 'tv' | 'tournaments' | 'rules' | 'settings';
@@ -129,10 +139,17 @@ function AppShell(props: {
   const { t, locale } = useI18n();
   const toast = useToast();
   const { requireOwner } = useRole();
+  const { mode, simple, setMode } = useViewMode();
   const [tab, setTabNow] = useState<Tab>('pcs');
   const leave = useLeaveGuard();
   const setTab = (next: Tab) => {
     if (next !== tab) leave(() => setTabNow(next));
+  };
+  /** The other view of a tab starts from the saved state; only the website editor keeps its draft in both. */
+  const changeMode = (next: ViewMode) => {
+    if (next === mode) return;
+    if (tab === 'site') setMode(next);
+    else leave(() => setMode(next));
   };
   const [siteSection, setSiteSection] = useState<SiteSection>('content');
   const [contentSection, setContentSection] = useState<ContentSectionId | undefined>();
@@ -235,6 +252,16 @@ function AppShell(props: {
   const tabLabel = (item: NavItemDef) => settings.ui.navLabels?.[item.id]?.trim() || t(item.labelKey);
   const showRulesPauseBtn = rulesConfig.stopped || rulesConfig.rules.some((r) => r.enabled);
 
+  const PcsTab = simple ? PcsSimple : PcsView;
+  const GamesTab = simple ? GamesSimple : GamesView;
+  const ScheduleTab = simple ? ScheduleSimple : ScheduleView;
+  const HistoryTab = simple ? HistorySimple : HistoryView;
+  const MediaTab = simple ? MediaSimple : MediaView;
+  const TvTab = simple ? TvSimple : TvView;
+  const TournamentsTab = simple ? TournamentsSimple : TournamentsView;
+  const RulesTab = simple ? RulesSimple : RulesView;
+  const SettingsTab = simple ? SettingsSimple : SettingsView;
+
   return (
     <div className={`app ${showUpdateBanner ? 'has-banner' : ''}`}>
       <aside className="sidebar">
@@ -311,6 +338,14 @@ function AppShell(props: {
               {rulesConfig.stopped ? t('rules.agentStoppedBtn') : t('rules.stopAgentBtn')}
             </button>
           )}
+          <Segmented<ViewMode>
+            value={mode}
+            options={[
+              { value: 'simple', label: t('ez.modeSimple') },
+              { value: 'full', label: t('ez.modeFull') },
+            ]}
+            onChange={changeMode}
+          />
           <span className="clock">{now.toLocaleTimeString(locale)}</span>
         </header>
         {showUpdateBanner && (
@@ -332,7 +367,7 @@ function AppShell(props: {
         )}
         <main className="content">
           {tab === 'pcs' && (
-            <PcsView
+            <PcsTab
               pcs={pcs}
               setPcs={setPcs}
               runtimes={runtimes}
@@ -342,9 +377,9 @@ function AppShell(props: {
               onOpenAnnounce={openAnnounce}
             />
           )}
-          {tab === 'games' && <GamesView pcs={gamingPcs} runtimes={runtimes} settings={settings} onSettingsSaved={setSettings} />}
-          {tab === 'schedule' && <ScheduleView settings={settings} onSaved={setSettings} pcs={gamingPcs} setPcs={setPcs} />}
-          {tab === 'history' && <HistoryView pcs={pcs} />}
+          {tab === 'games' && <GamesTab pcs={gamingPcs} runtimes={runtimes} settings={settings} onSettingsSaved={setSettings} />}
+          {tab === 'schedule' && <ScheduleTab settings={settings} onSaved={setSettings} pcs={gamingPcs} setPcs={setPcs} />}
+          {tab === 'history' && <HistoryTab pcs={pcs} />}
           {tab === 'site' && (
             <SiteHub
               section={siteSection}
@@ -358,7 +393,7 @@ function AppShell(props: {
             />
           )}
           {tab === 'media' && (
-            <MediaView
+            <MediaTab
               settings={settings}
               onOpenSiteTab={() => openSite('connection')}
               onOpenTvTab={() => setTab('tv')}
@@ -366,7 +401,7 @@ function AppShell(props: {
             />
           )}
           {tab === 'tv' && (
-            <TvView
+            <TvTab
               settings={settings}
               onSettingsSaved={setSettings}
               pcs={pcs}
@@ -376,10 +411,10 @@ function AppShell(props: {
               onOpenPricesEditor={() => openSite('content', 'pricing')}
             />
           )}
-          {tab === 'tournaments' && <TournamentsView pcs={gamingPcs} settings={settings} runtimes={runtimes} />}
-          {tab === 'rules' && <RulesView pcs={pcs} settings={settings} runtimes={runtimes} />}
+          {tab === 'tournaments' && <TournamentsTab pcs={gamingPcs} settings={settings} runtimes={runtimes} />}
+          {tab === 'rules' && <RulesTab pcs={pcs} settings={settings} runtimes={runtimes} />}
           {tab === 'settings' && (
-            <SettingsView
+            <SettingsTab
               settings={settings}
               onSaved={setSettings}
               onRestored={(res) => {
@@ -496,6 +531,7 @@ export function App() {
       <ToastProvider>
         <RoleProvider>
           <DraftGuardProvider>
+            <ViewModeProvider>
             <AppShell
               settings={settings}
               setSettings={setSettings}
@@ -506,6 +542,7 @@ export function App() {
               resolvedTheme={resolvedTheme}
               toggleTheme={toggleTheme}
             />
+            </ViewModeProvider>
           </DraftGuardProvider>
         </RoleProvider>
       </ToastProvider>
