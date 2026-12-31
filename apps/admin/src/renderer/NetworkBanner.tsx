@@ -1,6 +1,6 @@
 import { LoaderCircle, Network, Radar } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { AppSettings, PcRecord } from '@vade/protocol';
+import type { AppSettings, PcRecord, PcRuntime } from '@vade/protocol';
 import type { NetworkStatus, RelocateResult, ScanProgress } from '../shared/api';
 import { api, errorText } from './api';
 import { useI18n } from './i18n';
@@ -9,16 +9,32 @@ import { useToast } from './ui';
 
 interface Props {
   pcs: PcRecord[];
+  runtimes: Record<number, PcRuntime>;
+  /** The cloud relay is set up: PCs of another network may still come online through it */
+  relayOn: boolean;
   onPcsChanged: (pcs: PcRecord[]) => void;
   onSettingsSaved: (s: AppSettings) => void;
+}
+
+const DISMISS_KEY = 'vade.netBannerDismissed';
+/** The relay needs two failed direct attempts first; until then "the PCs are not connected" would be a false alarm. */
+const RELAY_WAIT_MS = 45_000;
+
+function readDismissed(): string {
+  try {
+    return localStorage.getItem(DISMISS_KEY) ?? '';
+  } catch {
+    return '';
+  }
 }
 
 /**
  * Shown on the PCs page when this admin PC left the club subnet from the settings (a new router
  * or provider renumbered the LAN), or most saved PC IPs are outside its network. One click finds
- * the PCs by MAC and moves the settings to the new network.
+ * the PCs by MAC and moves the settings to the new network. Not shown while PCs are online anyway (cloud relay), and
+ * "Hide" is remembered until the network changes again.
  */
-export function NetworkBanner({ pcs, onPcsChanged, onSettingsSaved }: Props) {
+export function NetworkBanner({ pcs, runtimes, relayOn, onPcsChanged, onSettingsSaved }: Props) {
   const { t } = useI18n();
   const tr = (k: string, p?: Record<string, string | number>) => t(k as never, p);
   const toast = useToast();
@@ -27,7 +43,13 @@ export function NetworkBanner({ pcs, onPcsChanged, onSettingsSaved }: Props) {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [result, setResult] = useState<RelocateResult | null>(null);
-  const [hidden, setHidden] = useState(false);
+  const [dismissed, setDismissed] = useState(readDismissed);
+  const [waited, setWaited] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setWaited(true), RELAY_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -42,7 +64,21 @@ export function NetworkBanner({ pcs, onPcsChanged, onSettingsSaved }: Props) {
   const lan = status?.suggestion ?? status?.lans[0] ?? null;
   // Half of the list outside this PC's network is a renumbered LAN, not one odd PC.
   const outside = !!status && !status.changed && pcs.length > 0 && status.pcsOutside * 2 >= pcs.length;
-  if (!status || !lan || hidden || (!status.changed && !outside && !result)) return null;
+  if (!status || !lan || (!status.changed && !outside && !result)) return null;
+  // The same pair of networks was hidden before: only another change is news.
+  const situation = `${status.savedSubnet}|${lan.cidr}`;
+  if (dismissed === situation) return null;
+  const online = pcs.some((p) => runtimes[p.id]?.link === 'online');
+  if (!busy && !result && (online || (relayOn && !waited))) return null;
+
+  const dismiss = () => {
+    setDismissed(situation);
+    try {
+      localStorage.setItem(DISMISS_KEY, situation);
+    } catch {
+      // hidden until the page is opened again
+    }
+  };
 
   const refreshSettings = async () => onSettingsSaved(await api.getSettings());
 
@@ -133,7 +169,7 @@ export function NetworkBanner({ pcs, onPcsChanged, onSettingsSaved }: Props) {
               {tr('net.adoptBtn', { cidr: lan.cidr })}
             </button>
           )}
-          <button className="btn small ghost" disabled={busy} onClick={() => setHidden(true)}>
+          <button className="btn small ghost" disabled={busy} onClick={dismiss}>
             {tr('net.dismiss')}
           </button>
         </div>

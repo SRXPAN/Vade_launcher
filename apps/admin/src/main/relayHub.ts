@@ -82,6 +82,17 @@ export class RelayHub extends EventEmitter<{ status: [RelayStatus]; join: [strin
       return null;
     }
     this.absent.delete(id);
+    return this.openId(id);
+  }
+
+  /** Agents on the relay now (empty while not connected). */
+  online(): RelayAgentInfo[] {
+    return this.connected() ? [...this.presence.values()] : [];
+  }
+
+  /** A channel to an agent that is on the relay now. */
+  openId(id: string): VirtualSocket | null {
+    if (!this.connected() || !this.presence.has(id)) return null;
     const ch = `${Date.now().toString(36)}-${++this.seq}`;
     const send = (e: AdminToRelay) => {
       if (this.connected()) this.ws!.send(JSON.stringify(e));

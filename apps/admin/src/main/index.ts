@@ -60,6 +60,7 @@ import { MaintenanceQueue } from './maintenanceQueue';
 import { localIpv4 } from './scanner';
 import { NetworkWatch, scanForPcs } from './network';
 import { RelayHub } from './relayHub';
+import { RelayStrangers } from './relayStrangers';
 import { MapPublisher, mapPublishAuditDetails } from './mapPublisher';
 import { MediaClient } from './mediaClient';
 import { fetchPublishedConfigTexts, MediaUsageGuard } from './mediaUsageGuard';
@@ -280,7 +281,12 @@ function start(): void {
   const discovery = new AdminDiscoveryListener(store, hub);
   const netWatch = new NetworkWatch(store);
   netWatch.on('status', (s) => sendToUi(IPC.networkStatusUpdate, s));
-  relayHub.on('status', (s) => sendToUi(IPC.relayStatusUpdate, s));
+  const strangers = new RelayStrangers({ relay: relayHub, macs: () => store.pcs.map((p) => p.mac).filter(Boolean), clubKey: () => store.settings.security.clubKey, clientName: `Vade Launcher ${app.getVersion()}` });
+  strangers.on('change', (list) => sendToUi(IPC.relayStrangersUpdate, list));
+  relayHub.on('status', (s) => {
+    sendToUi(IPC.relayStatusUpdate, s);
+    void strangers.refresh();
+  });
   const queue = new MaintenanceQueue({
     pcs: () => store.pcs,
     runtime: (id) => hub.runtime(id),
@@ -556,6 +562,7 @@ function start(): void {
     const r = store.savePc(pc, originalId);
     if (!r.ok) return r;
     hub.sync();
+    void strangers.refresh();
     void hub.pushConfig(Number(pc.id)).catch(() => undefined);
     site.notifyChange();
     tvServer.notifyStatus();
@@ -752,6 +759,7 @@ function start(): void {
   ipcMain.handle(IPC.scan, async (e) => (await scanForPcs(store, { onProgress: (p) => e.sender.send(IPC.scanProgress, p) })).hosts);
   ipcMain.handle(IPC.networkStatus, () => netWatch.check());
   ipcMain.handle(IPC.relayStatus, () => relayHub.status());
+  ipcMain.handle(IPC.relayStrangers, () => strangers.list());
   /** The club subnet + broadcast in the settings become the network this PC is in now. */
   const adoptNetwork = (lan: LanInterface): AppSettings => {
     const prev = store.settings.network;

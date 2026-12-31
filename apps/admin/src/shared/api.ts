@@ -213,6 +213,14 @@ export interface RelayStatus {
   usage: RelayUsage | null;
 }
 
+/** An agent on the relay whose MAC is not in the PC list. */
+export interface RelayStranger {
+  hostname: string;
+  ip: string;
+  mac: string;
+  version: string;
+}
+
 export interface RelocateResult {
   ok: boolean;
   error?: string;
@@ -759,6 +767,8 @@ export interface VadeApi {
   relocatePcs(hosts?: ScanHost[]): Promise<RelocateResult>;
   onNetworkStatus(cb: (s: NetworkStatus) => void): () => void;
   relayStatus(): Promise<RelayStatus>;
+  relayStrangers(): Promise<RelayStranger[]>;
+  onRelayStrangers(cb: (list: RelayStranger[]) => void): () => void;
   onRelayStatus(cb: (s: RelayStatus) => void): () => void;
   exportAgentPackage(): Promise<{ ok: boolean; path?: string; error?: string }>;
   exportAgentZip(): Promise<{ ok: boolean; path?: string; error?: string }>;
@@ -909,6 +919,7 @@ export const IPC = {
   networkStatus: 'net:status',
   networkAdopt: 'net:adopt',
   relayStatus: 'relay:status',
+  relayStrangers: 'relay:strangers',
   relocatePcs: 'net:relocate',
   exportAgent: 'agent:export',
   exportAgentZip: 'agent:export-zip',
@@ -993,6 +1004,7 @@ export const IPC = {
   scanProgress: 'scan:progress',
   networkStatusUpdate: 'net:status-update',
   relayStatusUpdate: 'relay:status-update',
+  relayStrangersUpdate: 'relay:strangers-update',
   pcsChanged: 'pcs:changed',
   historyList: 'history:list',
   historyUpdate: 'history:update',

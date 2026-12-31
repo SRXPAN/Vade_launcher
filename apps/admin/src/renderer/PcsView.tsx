@@ -66,6 +66,7 @@ import { useRole } from './role';
 import { AgentUpdateDialog, QueueDialog } from './RunDialogs';
 import { startTrackedRun, TRACKED_KINDS, withResults, type TrackedRun } from './viz/pcsPlan';
 import { PcsWaves, type WaveSource } from './viz/PcsWaveViz';
+import { RelayStrangers } from './RelayStrangers';
 import { ScanDialog } from './ScanDialog';
 import { ServiceNoteModal } from './ServiceNoteModal';
 import { ShiftMacroModal } from './ShiftMacroModal';
@@ -399,11 +400,15 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
     </button>
   );
 
+  /** A PC found by the scan or on the cloud relay. */
+  const addFound = (ip: string, mac: string) => requireOwner(t('pcs.addPc'), () => setEditor({ pc: { id: nextFreeId(pcs), ip, mac, zone: 'Regular' }, originalId: null }));
+
   return (
     <div className={`pcs-view ${view}${logPcRecord ? ' has-drawer' : ''}${selIds.length ? ' has-bulk' : ''}`}>
       <div className="pcs-stage">
       <div className="pcs-main" onScroll={() => cardMenu && setCardMenu(null)}>
-      <NetworkBanner pcs={pcs} onPcsChanged={setPcs} onSettingsSaved={onSettingsSaved} />
+      <NetworkBanner pcs={pcs} runtimes={runtimes} relayOn={settings.relay.enabled && !!settings.relay.url} onPcsChanged={setPcs} onSettingsSaved={onSettingsSaved} />
+      <RelayStrangers pcs={pcs} runtimes={runtimes} onPcsChanged={setPcs} onAdd={addFound} />
       <div className="toolbar">
         <div className="toolbar-row">
           <Segmented
@@ -840,7 +845,7 @@ export function PcsView({ pcs, setPcs, runtimes, settings, onSettingsSaved, hasA
           pcs={pcs}
           settings={settings}
           onClose={() => setScanOpen(false)}
-          onAdd={(ip, mac) => requireOwner(t('pcs.addPc'), () => setEditor({ pc: { id: nextFreeId(pcs), ip, mac, zone: 'Regular' }, originalId: null }))}
+          onAdd={addFound}
           onPcsChanged={setPcs}
         />
       )}
