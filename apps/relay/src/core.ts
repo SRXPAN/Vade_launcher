@@ -18,6 +18,11 @@ import {
   type RelayUsage,
 } from '@vade/protocol/relay';
 
+/** `allowed`: the secret RELAY_ROOMS, room names separated by commas. Without the secret nobody gets in. */
+export function roomAllowed(room: string, allowed: string | undefined): boolean {
+  return (allowed ?? '').split(',').some((r) => r.trim() === room);
+}
+
 /** Incoming WebSocket messages are billed 20:1. */
 export const TICKS_PER_UNIT = 20;
 /** From this share of the daily limit on, status and log frames are dropped. */

@@ -4,11 +4,13 @@
  */
 import { DurableObject } from 'cloudflare:workers';
 import { isRelayRoom, RELAY_CLOSE_LIMIT, RELAY_DEFAULT_DAILY_LIMIT } from '@vade/protocol/relay';
-import { adminTag, agentTag, RelayCore, type RelaySocket, type SocketState, type StoredUsage } from './core';
+import { adminTag, agentTag, RelayCore, roomAllowed, type RelaySocket, type SocketState, type StoredUsage } from './core';
 
 interface Env {
   RELAY: DurableObjectNamespace;
   RELAY_DAILY_LIMIT?: string;
+  /** Secret: the rooms that may use this relay */
+  RELAY_ROOMS?: string;
 }
 
 const wrap = (ws: WorkerSocket): RelaySocket => ({
@@ -89,6 +91,8 @@ export default {
     const m = /^\/r\/([^/]+)$/.exec(new URL(req.url).pathname);
     if (!m || !isRelayRoom(m[1])) return new Response(null, { status: 404 });
     if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response(null, { status: 426 });
+    // Strangers must not open rooms of their own: every room is a Durable Object with its own daily limit.
+    if (!roomAllowed(m[1], env.RELAY_ROOMS)) return new Response(null, { status: 403 });
     return env.RELAY.getByName(m[1]).fetch(req);
   },
 };

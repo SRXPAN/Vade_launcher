@@ -1,4 +1,5 @@
 # Deploy (PowerShell): cd apps/relay; $env:WRANGLER_SEND_METRICS='false'; npx --yes wrangler@4 deploy
+# Once, and after every change of the club key: node scripts/setRoom.mjs (secret RELAY_ROOMS; without it the relay refuses everyone).
 name = "vade-relay"
 main = "src/worker.ts"
 compatibility_date = "2026-09-01"

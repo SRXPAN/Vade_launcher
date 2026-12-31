@@ -1,6 +1,14 @@
 import { RELAY_CLOSE_REPLACED, type RelayToAdmin } from '@vade/protocol/relay';
 import { describe, expect, it } from 'vitest';
-import { adminTag, agentTag, RelayCore, type RelaySocket, type SocketState, type StoredUsage } from '../src/core';
+import { adminTag, agentTag, RelayCore, roomAllowed, type RelaySocket, type SocketState, type StoredUsage } from '../src/core';
+
+it('lets in only the rooms of the secret, and nobody without it', () => {
+  const [mine, second, other] = ['1', '2', '3'].map((c) => c.repeat(64));
+  expect(roomAllowed(mine, mine)).toBe(true);
+  expect(roomAllowed(second, `${mine}, ${second}\n`)).toBe(true);
+  expect(roomAllowed(other, `${mine},${second}`)).toBe(false);
+  for (const unset of [undefined, '', ',']) expect(roomAllowed(mine, unset)).toBe(false);
+});
 
 const A = 'a'.repeat(24);
 const B = 'b'.repeat(24);
