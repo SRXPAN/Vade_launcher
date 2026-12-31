@@ -3042,6 +3042,7 @@ export const pl: Record<I18nKey, string> = {
   'tv.prices.layoutTable': "Tabela",
   'tv.prices.layoutCards': "Karty",
   'tv.prices.noBlocks': "Aby tabela miała kolumny 3 i 5 godzin, dodaj ich ceny: „Strona klubu” → „Treść” → „Ceny”.",
+  'tv.screensCopyUrl': "Skopiuj adres ekranu",
   'tv.prices.viewAll': "Strefy i pakiety",
   'tv.prices.viewZones': "Tylko strefy",
   'tv.prices.viewPackages': "Tylko pakiety",

@@ -3040,6 +3040,7 @@ export const uk = {
   'tv.prices.layoutTable': "Таблиця",
   'tv.prices.layoutCards': "Картки",
   'tv.prices.noBlocks': "Щоб у таблиці були колонки 3 і 5 годин, додайте їх ціни: «Сайт клубу» → «Контент» → «Ціни».",
+  'tv.screensCopyUrl': "Скопіювати адресу екрана",
   'tv.prices.viewAll': "Зони та пакети",
   'tv.prices.viewZones': "Лише зони",
   'tv.prices.viewPackages': "Лише пакети",

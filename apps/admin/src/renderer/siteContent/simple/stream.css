@@ -1,1 +1,205 @@
-/* Simple "stream" editor: classes start with .ez-stream- */
+/* Simple "stream" editor: the state is the biggest thing on the page. */
+.ez-stream-state {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 18px;
+  padding: 24px;
+  border: 3px dashed var(--border-strong);
+  border-radius: 18px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+.ez-stream-state.is-on {
+  border: 3px solid var(--err);
+  background: var(--err);
+  color: #fff;
+}
+.ez-stream-state-ico {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+.ez-stream-state.is-on .ez-stream-state-ico {
+  color: var(--err);
+  animation: ez-stream-pulse 1.8s ease-in-out infinite;
+}
+@keyframes ez-stream-pulse {
+  50% {
+    transform: scale(1.08);
+  }
+}
+.ez-stream-state-text {
+  flex: 1;
+  min-width: 220px;
+}
+.ez-stream-state-text h3 {
+  margin: 0;
+  font-size: 32px;
+  line-height: 1.15;
+}
+.ez-stream-state-text p {
+  margin: 6px 0 0;
+  font-size: 16px;
+  line-height: 1.4;
+}
+.ez-stream-state-text .ez-stream-what {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.ez-stream-start,
+.ez-stream-stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  border: 0;
+  border-radius: 14px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ez-stream-start {
+  width: 100%;
+  min-height: 72px;
+  padding: 12px 20px;
+  background: var(--err);
+  color: #fff;
+  font-size: 24px;
+}
+.ez-stream-stop {
+  min-height: 60px;
+  padding: 10px 24px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 19px;
+}
+.ez-stream-start:hover:not(:disabled),
+.ez-stream-stop:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.ez-stream-start:disabled {
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  cursor: default;
+}
+.ez-stream-stop:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+.ez-stream-start:focus-visible,
+.ez-stream-stop:focus-visible {
+  outline: 3px solid var(--accent-2);
+  outline-offset: 3px;
+}
+.ez-stream-go p {
+  margin: 10px 0 0;
+  font-size: 15px;
+  line-height: 1.45;
+  text-align: center;
+  color: var(--text-secondary);
+}
+.ez-stream-go p.is-blocked {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.btn.ez-stream-longer {
+  align-self: flex-start;
+  height: auto;
+  min-height: 46px;
+  padding-inline: 18px;
+  font-size: 16px;
+  white-space: normal;
+}
+.ez-stream-link {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ez-stream-link label {
+  font-size: 14px;
+  font-weight: 600;
+}
+.ez-stream-found {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.ez-stream-found svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--ok);
+}
+.ez-stream-found strong {
+  display: block;
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+.ez-stream-found span {
+  color: var(--text-secondary);
+}
+.btn.ez-stream-fix {
+  display: flex;
+  height: auto;
+  min-height: 42px;
+  margin-top: 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.ez-stream-fix svg {
+  margin-top: 0;
+}
+
+/* the button as guests see it on the website, with the texts to type into */
+.ez-stream-pic {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 16px;
+  border: 2px solid var(--err);
+  border-radius: 16px;
+  background: var(--err-soft);
+}
+.ez-stream-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--err);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+.ez-stream-badge i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fff;
+}
+.ez-stream-pic-text {
+  flex: 1;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ez-stream-pic-title .input.ez-input {
+  font-size: 19px;
+  font-weight: 700;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ez-stream-state.is-on .ez-stream-state-ico {
+    animation: none;
+  }
+}

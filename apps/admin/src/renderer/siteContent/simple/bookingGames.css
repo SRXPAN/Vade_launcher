@@ -1,1 +1,263 @@
-/* Simple "bookingGames" editor: classes start with .ez-bookingGames- */
+/* Simple "bookingGames" editor: the button and the tiles look like on the website. */
+.btn.ez-bookingGames-big {
+  height: auto;
+  min-height: 44px;
+  padding: 8px 16px;
+  font-size: 15px;
+  text-align: left;
+  white-space: normal;
+}
+.ez-note .ez-bookingGames-big {
+  margin: 8px 0 0 8px;
+}
+
+/* the booking button, typed into */
+.ez-bookingGames-btn {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  max-width: 640px;
+  padding: 18px;
+  border-radius: 18px;
+  background: var(--accent);
+  color: #fff;
+}
+.ez-bookingGames-btn > svg {
+  flex: none;
+}
+.ez-bookingGames-ico {
+  box-sizing: content-box;
+  padding: 11px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.18);
+}
+.ez-bookingGames-words {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.ez-bookingGames-words .ez-note {
+  margin-top: 8px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+.ez-bookingGames-words .input.ez-input {
+  border-color: rgba(255, 255, 255, 0.55);
+  background: rgba(0, 0, 0, 0.22);
+  color: #fff;
+}
+.ez-bookingGames-words > :first-child .input.ez-input {
+  font-size: 21px;
+  font-weight: 700;
+}
+.ez-bookingGames-words :is(.ez-langs, .ez-small.is-warn) {
+  color: #fff;
+}
+.ez-bookingGames-words .ez-lang {
+  border-color: rgba(255, 255, 255, 0.55);
+  color: #fff;
+}
+.ez-bookingGames-words .ez-lang.is-on {
+  border-color: #fff;
+  background: #fff;
+  color: #14323a;
+}
+.ez-bookingGames-words :is(.ez-lang, .input):focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+
+.ez-bookingGames-target {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ez-bookingGames-target label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.ez-bookingGames-target .input.ez-input {
+  min-height: 54px;
+  font-size: 21px;
+}
+.ez-bookingGames-target .input.is-bad {
+  border-color: var(--err);
+}
+.ez-bookingGames-result .ez-note {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+/* tiles */
+.ez-bookingGames-count {
+  color: var(--text-secondary);
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ez-bookingGames-box {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ez-bookingGames-add {
+  display: flex;
+  gap: 10px;
+}
+.ez-bookingGames-add .input {
+  flex: 1;
+  min-width: 0;
+}
+.ez-bookingGames-empty {
+  margin: 0;
+  padding: 22px;
+  border: 2px dashed var(--border-strong);
+  border-radius: 14px;
+  color: var(--text-secondary);
+  font-size: 15px;
+  text-align: center;
+}
+.ez-bookingGames-wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ez-bookingGames-tile {
+  display: flex;
+  flex-direction: column;
+  border: 2px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+.ez-bookingGames-tile.is-open {
+  border-color: var(--accent-2);
+}
+.ez-bookingGames-tile.is-over {
+  border-style: dashed;
+  border-color: var(--warn);
+}
+.ez-bookingGames-tile button {
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.ez-bookingGames-tile .ez-bookingGames-name {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 56px;
+  padding: 8px 10px;
+  color: var(--text-primary);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.ez-bookingGames-name span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ez-bookingGames-name svg {
+  flex: none;
+  color: var(--text-muted);
+}
+.ez-bookingGames-tools {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-top: 1px solid var(--border);
+}
+.ez-bookingGames-tools button {
+  display: grid;
+  place-items: center;
+  min-height: 42px;
+}
+.ez-bookingGames-tools button + button {
+  border-left: 1px solid var(--border);
+}
+.ez-bookingGames-tools .is-remove {
+  color: var(--err);
+}
+.ez-bookingGames-tile button:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+.ez-bookingGames-tools .is-remove:hover:not(:disabled) {
+  background: var(--err-soft);
+}
+.ez-bookingGames-tile button:disabled {
+  cursor: default;
+}
+.ez-bookingGames-tools button:disabled {
+  opacity: 0.3;
+}
+.ez-bookingGames-tile button:focus-visible {
+  outline: 3px solid var(--accent-2);
+  outline-offset: -3px;
+}
+.ez-bookingGames-edit {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 2px solid var(--accent-2);
+  border-radius: 14px;
+}
+.ez-bookingGames-edit .ez-note {
+  margin-top: 8px;
+}
+.ez-bookingGames-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* stays in sight while the wall is longer than the window */
+.ez-bookingGames-undo {
+  position: sticky;
+  bottom: 10px;
+  z-index: 2;
+}
+.ez-bookingGames-undo:empty {
+  display: none;
+}
+.ez-bookingGames-undo > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  font-size: 15px;
+}
+.ez-bookingGames-undo span {
+  flex: 1;
+  min-width: 160px;
+  overflow-wrap: anywhere;
+}
+.ez-bookingGames-popular {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 15px;
+}
+.ez-bookingGames-popular .btn {
+  border-style: dashed;
+}
+.btn.ez-bookingGames-pcs {
+  align-self: flex-start;
+}

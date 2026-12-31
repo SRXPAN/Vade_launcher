@@ -3042,6 +3042,7 @@ export const en: Record<I18nKey, string> = {
   'tv.prices.layoutTable': "Table",
   'tv.prices.layoutCards': "Cards",
   'tv.prices.noBlocks': "To get columns for 3 and 5 hours, add their prices: Club website → Content → Prices.",
+  'tv.screensCopyUrl': "Copy the screen address",
   'tv.prices.viewAll': "Zones & packages",
   'tv.prices.viewZones': "Zones only",
   'tv.prices.viewPackages': "Packages only",

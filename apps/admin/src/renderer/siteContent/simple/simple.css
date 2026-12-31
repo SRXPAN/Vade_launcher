@@ -234,8 +234,8 @@ button.ez-step.is-now:not(:disabled) {
   color: var(--text-muted);
 }
 .ez-lang {
-  min-width: 40px;
-  min-height: 32px;
+  min-width: 44px;
+  min-height: 40px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: transparent;

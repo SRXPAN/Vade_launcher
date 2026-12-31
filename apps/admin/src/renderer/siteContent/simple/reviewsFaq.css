@@ -1,1 +1,329 @@
-/* Simple "reviewsFaq" editor: classes start with .ez-reviewsFaq- */
+/* Simple "reviewsFaq" editor: reviews as cards, questions as the list a guest opens. */
+.btn.ez-reviewsFaq-btn {
+  height: auto;
+  min-height: 44px;
+  padding: 8px 14px;
+  font-size: 15px;
+  text-align: left;
+  white-space: normal;
+}
+.btn.ez-reviewsFaq-btn svg {
+  flex: none;
+}
+.btn.ez-reviewsFaq-btn.is-icon {
+  justify-content: center;
+  width: 44px;
+  padding: 0;
+}
+.btn.ez-reviewsFaq-btn[aria-pressed='true'] {
+  border-color: var(--accent-2);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1px var(--accent-2);
+}
+.ez-reviewsFaq-field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.ez-reviewsFaq-field > label,
+.ez-reviewsFaq-field > strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.ez-reviewsFaq-field > .btn {
+  align-self: flex-start;
+}
+
+/* rating */
+.ez-reviewsFaq-rating {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.ez-reviewsFaq-num {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  min-height: 56px;
+  border: 2px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg-app);
+  overflow: hidden;
+}
+.ez-reviewsFaq-num:focus-within {
+  border-color: var(--accent-2);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+.ez-reviewsFaq-num.is-bad {
+  border-color: var(--err);
+}
+.ez-reviewsFaq-num button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.ez-reviewsFaq-num button:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.ez-reviewsFaq-num button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.ez-reviewsFaq-num input {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 25px;
+  font-weight: 700;
+  text-align: center;
+}
+.ez-reviewsFaq-num input::placeholder {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.ez-reviewsFaq-say {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  font-size: 14px;
+}
+.ez-reviewsFaq-say.is-shown {
+  background: var(--ok-soft);
+}
+.ez-reviewsFaq-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  font-size: 16px;
+}
+.ez-reviewsFaq-chip svg {
+  color: var(--warn);
+  fill: currentColor;
+}
+
+/* reviews */
+.ez-reviewsFaq-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 64px;
+  border: 2px dashed var(--accent-2);
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ez-reviewsFaq-add:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ez-reviewsFaq-review {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--bg-app);
+}
+.ez-reviewsFaq-review.is-new {
+  border: 2px solid var(--accent-2);
+}
+.ez-reviewsFaq-by {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+.ez-reviewsFaq-by .input.ez-input {
+  flex: 1 1 140px;
+  width: auto;
+  min-width: 0;
+  font-weight: 700;
+}
+.ez-reviewsFaq-face {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 19px;
+  font-weight: 700;
+}
+.ez-reviewsFaq-stars {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.ez-reviewsFaq-stars > div {
+  display: flex;
+}
+.ez-reviewsFaq-stars button {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.ez-reviewsFaq-stars button:disabled {
+  cursor: default;
+}
+.ez-reviewsFaq-stars button.is-on {
+  color: var(--warn);
+}
+.ez-reviewsFaq-stars button.is-on svg {
+  fill: currentColor;
+}
+.ez-reviewsFaq-stars button:hover:not(:disabled) {
+  background: var(--warn-soft);
+}
+.ez-reviewsFaq-langs,
+.ez-reviewsFaq-ideas,
+.ez-reviewsFaq-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ez-reviewsFaq-gap {
+  flex: 1;
+}
+.ez-reviewsFaq-more {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+}
+.ez-reviewsFaq-more p {
+  margin: 0;
+}
+
+/* questions */
+.ez-reviewsFaq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ez-reviewsFaq-q {
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg-app);
+}
+.ez-reviewsFaq-q.is-open {
+  border-color: var(--accent-2);
+}
+.ez-reviewsFaq-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+}
+.ez-reviewsFaq-ask {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+  text-align: left;
+  cursor: pointer;
+}
+.ez-reviewsFaq-ask:hover {
+  background: var(--accent-soft);
+}
+.ez-reviewsFaq-ask strong {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ez-reviewsFaq-none {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.ez-reviewsFaq-chev {
+  flex: none;
+  transition: transform 0.15s;
+}
+.is-open .ez-reviewsFaq-chev {
+  transform: rotate(180deg);
+}
+.ez-reviewsFaq-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 8px 16px 16px;
+}
+.ez-reviewsFaq-own {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.ez-reviewsFaq-own .ez-text {
+  width: 100%;
+}
+:is(.ez-reviewsFaq-btn, .ez-reviewsFaq-add, .ez-reviewsFaq-ask, .ez-reviewsFaq-stars button):focus-visible {
+  outline: 3px solid var(--accent-2);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ez-reviewsFaq-chev {
+    transition: none;
+  }
+}
+/* the whole text is visible, like on the website */
+:is(.ez-reviewsFaq-field, .ez-reviewsFaq-answer) textarea {
+  field-sizing: content;
+  min-height: 90px;
+}

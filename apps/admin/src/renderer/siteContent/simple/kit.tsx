@@ -71,7 +71,12 @@ export function EasyText({ label, value, onChange, disabled, maxLength, placehol
   const map = readLocalizedMap(value);
   const empty = SITE_CONTENT_LANGS.filter((l) => !map[l].trim());
   const started = empty.length < SITE_CONTENT_LANGS.length;
-  const set = (text: string) => onChange(shared && value ? text : { ...map, [lang]: text });
+  const set = (text: string) => {
+    if (shared && value) return onChange(text);
+    // An empty language is left out: the website then shows the Polish text instead of nothing.
+    const filled = Object.entries({ ...map, [lang]: text }).filter(([, v]) => v !== '');
+    onChange(filled.length > 0 ? Object.fromEntries(filled) : '');
+  };
   const props = { id, value: map[lang], disabled, maxLength, placeholder, className: 'input ez-input' };
   return (
     <div className="ez-text">

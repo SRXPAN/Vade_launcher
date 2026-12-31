@@ -1,1 +1,402 @@
 /* Simple "hours" editor: classes start with .ez-hours- */
+.ez-hours-say {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 16px;
+}
+.ez-hours-say strong {
+  font-size: 19px;
+}
+
+/* the week as a picture */
+.ez-hours-week {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ez-hours-day {
+  border: 2px solid transparent;
+  border-radius: 12px;
+}
+.ez-hours-day.is-open {
+  border-color: var(--accent-2);
+}
+.ez-hours-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 132px 18px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+button.ez-hours-row:hover {
+  background: var(--accent-soft);
+}
+.ez-hours-row > strong {
+  font-size: 17px;
+}
+.ez-hours-row > svg {
+  color: var(--text-secondary);
+}
+.ez-hours-row > .ez-hours-check {
+  color: var(--warn);
+}
+.ez-hours-row.is-axis {
+  min-height: 20px;
+  padding-block: 0;
+  cursor: default;
+}
+.ez-hours-axis {
+  position: relative;
+  height: 18px;
+}
+.ez-hours-axis i {
+  position: absolute;
+  transform: translateX(-50%);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+.ez-hours-track {
+  position: relative;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+/* after midnight */
+.ez-hours-night {
+  position: absolute;
+  inset: 0 0 0 auto;
+  border-left: 2px dashed var(--sleep);
+  background: var(--sleep-soft);
+}
+.ez-hours-bar {
+  position: absolute;
+  inset-block: 3px;
+  min-width: 4px;
+  border-radius: 6px;
+  background: var(--accent-2);
+}
+.ez-hours-bar.is-all {
+  background: var(--ok);
+}
+.ez-hours-text {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ez-hours-text svg {
+  color: var(--sleep);
+}
+.ez-hours-text.is-none {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.ez-hours-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 12px;
+}
+
+/* big clocks */
+.ez-hours-times {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 16px;
+}
+.ez-hours-time {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ez-hours-time > label {
+  font-size: 15px;
+  font-weight: 600;
+}
+.ez-hours-clock {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) 52px;
+  min-height: 60px;
+  border: 2px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg-app);
+  overflow: hidden;
+}
+.ez-hours-clock:focus-within {
+  border-color: var(--accent-2);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+.ez-hours-time.is-bad .ez-hours-clock {
+  border-color: var(--warn);
+}
+.ez-hours-clock button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.ez-hours-clock button:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.ez-hours-clock button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.ez-hours-clock input {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 28px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.ez-hours-below {
+  color: var(--sleep);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* small choices */
+.ez-hours-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ez-hours-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 48px;
+  min-height: 40px;
+  padding: 4px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.ez-hours-chip:hover:not(:disabled) {
+  border-color: var(--accent-2);
+}
+.ez-hours-chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ez-hours-chip.is-on {
+  border-color: var(--accent-2);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 700;
+  opacity: 1;
+}
+.ez-hours-chip.is-date {
+  flex-direction: column;
+  gap: 0;
+  font-weight: 600;
+}
+.ez-hours-chip small {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+.ez-hours-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.btn.ez-hours-btn {
+  height: auto;
+  min-height: 40px;
+  justify-content: center;
+}
+.ez-hours-undo {
+  align-self: flex-start;
+}
+.ez-hours-sum {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  font-size: 15px;
+  line-height: 1.55;
+}
+.ez-hours-sum ul,
+.ez-hours-past ul {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* special days */
+.ez-hours-add {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.ez-hours-addbtn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 10px 16px;
+  border: 2px dashed var(--border-strong);
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.ez-hours-addbtn svg {
+  flex: none;
+  color: var(--accent-text);
+}
+.ez-hours-addbtn:hover:not(:disabled),
+.ez-hours-addbtn.is-on {
+  border-style: solid;
+  border-color: var(--accent-2);
+  background: var(--accent-soft);
+}
+.ez-hours-addbtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ez-hours-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 2px solid var(--accent-2);
+  border-radius: 14px;
+}
+.ez-hours-calendar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.ez-hours-calendar .input.ez-input {
+  width: 170px;
+}
+.ez-hours-empty {
+  margin: 0;
+  color: var(--text-secondary);
+}
+.ez-hours-special {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.ez-hours-special.is-open {
+  border-color: var(--accent-2);
+}
+.ez-hours-shead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.ez-hours-leaf {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 54px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-app);
+  overflow: hidden;
+}
+.ez-hours-leaf small {
+  align-self: stretch;
+  min-height: 18px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+}
+.ez-hours-leaf.is-closed small {
+  background: var(--err);
+}
+.ez-hours-leaf b {
+  font-size: 22px;
+  line-height: 32px;
+}
+.ez-hours-swhat {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 170px;
+}
+.ez-hours-swhat strong {
+  font-size: 16px;
+}
+.ez-hours-past summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.ez-hours-past ul {
+  margin: 0 0 12px;
+  line-height: 1.7;
+}
+:is(.ez-hours-row, .ez-hours-chip, .ez-hours-addbtn, .ez-hours-clock button, .ez-hours-btn, .ez-hours-past summary):focus-visible {
+  outline: 3px solid var(--accent-2);
+  outline-offset: 2px;
+}
+.ez-hours-clock button:focus-visible {
+  outline-offset: -4px;
+}
+
+@media (max-width: 560px) {
+  .ez-hours-row {
+    grid-template-columns: 36px minmax(0, 1fr) 118px 16px;
+    gap: 8px;
+  }
+}
