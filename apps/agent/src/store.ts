@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DEFAULT_AGENT_PORT, DEFAULT_DISCOVERY_PORT, sanitizeTvScreenId, type AgentConfigPayload, type AgentRole, type JobState, type QuickCleanInfo } from '@vade/protocol';
+import { DEFAULT_AGENT_PORT, DEFAULT_DISCOVERY_PORT, sanitizeRelayUrl, sanitizeTvScreenId, type AgentConfigPayload, type AgentRole, type JobState, type QuickCleanInfo } from '@vade/protocol';
 import { parseJsonFile } from './util';
 
 /** agent.json — written by the installer, read-only for the agent. */
@@ -18,6 +18,8 @@ export interface AgentFileConfig {
   screenId?: string;
   /** Optional kiosk URL auto-opened on agent start when role === 'display'. */
   kioskUrl?: string;
+  /** Cloud relay address used until the admin app sends its own (written by the exported installer). */
+  relayUrl?: string;
 }
 
 /** state.json — owned by the agent. */
@@ -64,6 +66,7 @@ export class AgentStore {
       ...(raw.role === 'display' || raw.role === 'gaming' ? { role: raw.role } : {}),
       ...(typeof raw.screenId === 'string' && raw.screenId.trim() ? { screenId: sanitizeTvScreenId(raw.screenId) } : {}),
       ...(typeof raw.kioskUrl === 'string' && raw.kioskUrl.trim() ? { kioskUrl: raw.kioskUrl.trim().slice(0, 1024) } : {}),
+      ...(sanitizeRelayUrl(raw.relayUrl) ? { relayUrl: sanitizeRelayUrl(raw.relayUrl)! } : {}),
     };
   }
 

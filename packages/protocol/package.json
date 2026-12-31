@@ -1,10 +1,12 @@
 {
   "name": "@vade/protocol",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "private": true,
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./auth": "./src/auth.ts"
+    "./auth": "./src/auth.ts",
+    "./node": "./src/node.ts",
+    "./relay": "./src/relay.ts"
   }
 }

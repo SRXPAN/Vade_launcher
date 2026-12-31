@@ -59,6 +59,7 @@ import { appIcon } from './icon';
 import { MaintenanceQueue } from './maintenanceQueue';
 import { localIpv4 } from './scanner';
 import { NetworkWatch, scanForPcs } from './network';
+import { RelayHub } from './relayHub';
 import { MapPublisher, mapPublishAuditDetails } from './mapPublisher';
 import { MediaClient } from './mediaClient';
 import { fetchPublishedConfigTexts, MediaUsageGuard } from './mediaUsageGuard';
@@ -192,7 +193,20 @@ function start(): void {
       fetchPublishedConfigTexts(store.settings.site.url, { userAgent: `VadeLauncher/${app.getVersion()}` }),
     cachedKeyForSha256: (sha) => mediaClient.cachedKeyForSha256(sha),
   });
-  const hub = new AgentHub(store, () => tournamentStore.getPublicActive());
+  /** Backup link over the internet; connects only when some PC cannot be reached over the LAN. */
+  const relayHub = new RelayHub({
+    getConfig: () => ({ ...store.settings.relay, clubKey: store.settings.security.clubKey }),
+    version: app.getVersion(),
+    macs: () => store.pcs.map((p) => p.mac).filter(Boolean),
+    hold: () => hub.relayHold(),
+    absentTtlMs: (mac) => hub.relayAbsentTtlMs(mac),
+  });
+  const hub: AgentHub = new AgentHub(store, () => tournamentStore.getPublicActive(), { relay: relayHub });
+  relayHub.on('join', (id) => hub.relayJoined(id));
+  /** Agents on the relay must still get the new settings through the old connection. */
+  const pushConfigThenRelay = (): void => {
+    void Promise.race([hub.pushConfigAll(), new Promise((r) => setTimeout(r, 5000))]).then(() => relayHub.reconfigure());
+  };
   /** Sends to the window while it exists: events keep coming from timers and sockets while the app is closing. */
   const sendToUi = (channel: string, payload: unknown): void => {
     if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, payload);
@@ -266,6 +280,7 @@ function start(): void {
   const discovery = new AdminDiscoveryListener(store, hub);
   const netWatch = new NetworkWatch(store);
   netWatch.on('status', (s) => sendToUi(IPC.networkStatusUpdate, s));
+  relayHub.on('status', (s) => sendToUi(IPC.relayStatusUpdate, s));
   const queue = new MaintenanceQueue({
     pcs: () => store.pcs,
     runtime: (id) => hub.runtime(id),
@@ -482,7 +497,7 @@ function start(): void {
     if (prev.ui.language !== saved.ui.language) updateTrayMenu();
     if (prev.ui.theme !== saved.ui.theme) nativeTheme.themeSource = saved.ui.theme;
     hub.sync();
-    hub.pushConfigAll();
+    pushConfigThenRelay();
     discovery.reconfigure();
     netWatch.check();
     // Only site settings changes force a new request; other edits must not spend the daily budget.
@@ -513,6 +528,7 @@ function start(): void {
     role.requireOwner('settings.edit');
     const saved = store.regenerateKey();
     hub.sync();
+    relayHub.reconfigure();
     recordAudit('settings.regen_key');
     return saved;
   });
@@ -735,12 +751,13 @@ function start(): void {
   // The network this PC is in: the saved club subnet, or the new one after a router / provider change.
   ipcMain.handle(IPC.scan, async (e) => (await scanForPcs(store, { onProgress: (p) => e.sender.send(IPC.scanProgress, p) })).hosts);
   ipcMain.handle(IPC.networkStatus, () => netWatch.check());
+  ipcMain.handle(IPC.relayStatus, () => relayHub.status());
   /** The club subnet + broadcast in the settings become the network this PC is in now. */
   const adoptNetwork = (lan: LanInterface): AppSettings => {
     const prev = store.settings.network;
     const saved = store.saveSettings({ ...store.settings, network: { ...prev, subnet: lan.cidr, broadcast: lan.broadcast } });
     hub.sync();
-    hub.pushConfigAll();
+    void hub.pushConfigAll();
     discovery.reconfigure();
     recordAudit('settings.save', [], `network ${prev.subnet} -> ${lan.cidr}`);
     netWatch.check();
@@ -891,7 +908,7 @@ function start(): void {
       const r = await importBackupDialog(win, backupStore);
       if (r.ok) {
         hub.sync();
-        hub.pushConfigAll();
+        pushConfigThenRelay();
         discovery.reconfigure();
         netWatch.check();
         site.reconfigure();
@@ -1348,6 +1365,7 @@ function start(): void {
     deploy.stop();
     appUpdater.stop();
     hub.stopAll();
+    relayHub.stop();
   };
 
   ipcMain.handle(IPC.appUpdateInstall, () => appUpdater.quitAndInstall(cleanupAll));

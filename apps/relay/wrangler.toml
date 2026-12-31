@@ -1,0 +1,24 @@
+# Deploy (PowerShell): cd apps/relay; $env:WRANGLER_SEND_METRICS='false'; npx --yes wrangler@4 deploy
+# Once, and after every change of the club key: node scripts/setRoom.mjs (secret RELAY_ROOMS; without it the relay refuses everyone).
+name = "vade-relay"
+main = "src/worker.ts"
+compatibility_date = "2026-09-01"
+workers_dev = true
+preview_urls = false
+
+# One Durable Object per club; it hibernates while nobody sends anything.
+[[durable_objects.bindings]]
+name = "RELAY"
+class_name = "RelayRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RelayRoom"]
+
+[vars]
+# Units per UTC day: a connection = 1, an incoming message = 0.05
+RELAY_DAILY_LIMIT = "9000"
+
+# No request logs: the address contains the club's room name.
+[observability]
+enabled = false

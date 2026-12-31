@@ -16,7 +16,7 @@ function ping(ip: string): Promise<boolean> {
   });
 }
 
-function probeTcp(ip: string, port: number, timeoutMs = 700): Promise<boolean> {
+export function probeTcp(ip: string, port: number, timeoutMs = 700): Promise<boolean> {
   return new Promise((resolve) => {
     const s = net.connect({ host: ip, port });
     const done = (ok: boolean) => {

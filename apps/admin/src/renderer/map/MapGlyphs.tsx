@@ -45,13 +45,15 @@ interface PcGlyphProps {
   outOfService?: boolean;
   /** PC has an active desk note */
   hasNote?: boolean;
+  /** Online through the cloud relay, not the LAN */
+  cloud?: boolean;
   /** Rendered under the pointer while dragging / placing */
   ghost?: boolean;
   /** Highlight invalid drop cell during group drag */
   conflict?: boolean;
 }
 
-function PcGlyphImpl({ id, x, y, tone, selected, editSelected, dim, disk, progress, outOfService, hasNote, ghost, conflict }: PcGlyphProps) {
+function PcGlyphImpl({ id, x, y, tone, selected, editSelected, dim, disk, progress, outOfService, hasNote, cloud, ghost, conflict }: PcGlyphProps) {
   const c = TONE_COLOR[tone];
   const empty = tone === 'empty';
   const muted = empty || tone === 'offline';
@@ -140,6 +142,19 @@ function PcGlyphImpl({ id, x, y, tone, selected, editSelected, dim, disk, progre
             stroke="#fff"
             strokeWidth={1.35}
             strokeLinecap="round"
+          />
+        </g>
+      )}
+      {cloud && (
+        <g className="pc-cloud-badge">
+          <circle cx={8.5} cy={39.5} r={6} fill="var(--accent)" stroke="var(--map-floor)" strokeWidth={1.5} />
+          <path
+            d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"
+            transform="translate(8.5 39.5) scale(0.33) translate(-12 -12)"
+            fill="none"
+            stroke="#fff"
+            strokeWidth={3}
+            strokeLinejoin="round"
           />
         </g>
       )}

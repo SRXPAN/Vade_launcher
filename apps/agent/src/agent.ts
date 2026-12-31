@@ -43,8 +43,11 @@ import {
   type PostSessionCleanSettings,
   type PowerAction,
   type QuickCleanResult,
+  type RelaySettings,
   type SteamLoginResult,
 } from '@vade/protocol';
+import { wolPacket } from '@vade/protocol/node';
+import { collectActiveLanInfo } from './discovery';
 import { downloadDeployFile, execDeployCommand } from './jobs/deploy';
 import { installSteamGame, moveSteamGame, uninstallSteamGame } from './jobs/games';
 import { runQuickClean } from './jobs/quickClean';
@@ -53,6 +56,7 @@ import type { Logger } from './logger';
 import { OccupancyDetector } from './occupancy/detector';
 import { PostSessionWatcher } from './occupancy/postSession';
 import { PresenceReporter, type PresenceMode } from './occupancy/presence';
+import { effectiveRelay } from './relay';
 import { findLibraries, listInstalledGames } from './steam/libraries';
 import { downloadVerified, installedServicePaths, launchUpdateHelper, updateHelperScript } from './update/selfUpdate';
 import { ensureDefenderExclusions } from './win/defender';
@@ -185,7 +189,7 @@ export function validateConfigPayload(p: unknown): string | null {
 
 /**
  * The agent core: owns the job runner, the local scheduler and pending power actions,
- * and exposes the current status. Emits 'status', 'log' and 'power.pending'.
+ * and exposes the current status. Emits 'status', 'log', 'power.pending' and 'relay' (new relay settings).
  */
 export class Agent extends EventEmitter {
   readonly runner: JobRunner;
@@ -282,6 +286,17 @@ export class Agent extends EventEmitter {
 
   role(): AgentRole {
     return this.d.store.file.role === 'display' || this.d.store.state.config?.role === 'display' ? 'display' : 'gaming';
+  }
+
+  relaySettings(): RelaySettings {
+    return effectiveRelay(this.d.store.state.config, this.d.store.file.relayUrl);
+  }
+
+  /** Magic packet to every LAN of this PC: the admin PC may sit in another, isolated network. */
+  async sendWol(mac: string): Promise<{ sent: number }> {
+    const packet = wolPacket(mac);
+    if (!packet) throw new Error('mac');
+    return { sent: await this.d.sys.sendUdp('Wake-on-LAN', packet, collectActiveLanInfo().broadcasts, 9) };
   }
 
   screenId(): string | undefined {
@@ -442,6 +457,7 @@ export class Agent extends EventEmitter {
       if (scheduleChanged) await syncWakeTask(this.d.sys, this.d.log, s);
     }
     if (healthChanged) this.health.reconfigure();
+    if (JSON.stringify(prev?.relay) !== JSON.stringify(p.relay)) this.emit('relay', this.relaySettings());
     this.changed();
     return { changed: true, nextRunAt: nextRole === 'display' ? null : this.scheduler.nextRunAt() };
   }

@@ -202,6 +202,7 @@ export function PcTooltip({ id, pc, rt, tone, settings, runState, latestAgentVer
         <span className="mt-dot" style={{ background: TONE_COLOR[tone] }} />
         <b>{toneLabel(tone, tr)}</b>
       </div>
+      {rt?.via === 'relay' && <div className="mt-row dim">☁ {tr('relay.badge')}</div>}
       {tone === 'busy' && <div className="mt-row dim">{occupancyText(rt)}</div>}
       {pc.serviceNote?.outOfService && (
         <div className="mt-row mt-repair" style={{ color: 'var(--occ)', fontWeight: 600 }}>

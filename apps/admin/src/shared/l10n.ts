@@ -259,6 +259,9 @@ export const MESSAGES: Record<string, Translation> = {
   // settings, PCs, PIN
   'Некоректний час старту (HH:MM).': ['Nieprawidłowa godzina startu (HH:MM).', 'Invalid start time (HH:MM).'],
   'Некоректна підмережа (наприклад 192.168.1.0/24).': ['Nieprawidłowa podsieć (na przykład 192.168.1.0/24).', 'Invalid subnet (for example 192.168.1.0/24).'],
+  'Адреса хмарного мосту має починатися з https:// (до 300 символів).': ['Adres mostu w chmurze musi zaczynać się od https:// (do 300 znaków).', 'The cloud relay address must start with https:// (up to 300 characters).'],
+  'Через хмарний міст оновлення недоступне — потрібен прямий зв\'язок': ['Przez most w chmurze aktualizacja jest niedostępna, potrzebne jest bezpośrednie połączenie', 'The update is not available through the cloud relay: a direct connection is needed'],
+  'Через хмарний міст передача файлів недоступна — потрібен прямий зв\'язок': ['Przez most w chmurze wysyłanie plików jest niedostępne, potrzebne jest bezpośrednie połączenie', 'File transfer is not available through the cloud relay: a direct connection is needed'],
   'Некоректна broadcast-адреса.': ['Nieprawidłowy adres broadcast.', 'Invalid broadcast address.'],
   'Шлях до Steam має бути повним, наприклад C:\\Program Files (x86)\\Steam.': ['Ścieżka do Steam musi być pełna, na przykład C:\\Program Files (x86)\\Steam.', 'The Steam path must be absolute, for example C:\\Program Files (x86)\\Steam.'],
   'Шлях до SteamCMD має бути повним, наприклад C:\\steamcmd.': ['Ścieżka do SteamCMD musi być pełna, na przykład C:\\steamcmd.', 'The SteamCMD path must be absolute, for example C:\\steamcmd.'],

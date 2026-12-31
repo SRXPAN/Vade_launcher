@@ -1309,6 +1309,7 @@ export function ClubMap(props: Props) {
       progress: pc ? jobProgress(rt) : null,
       outOfService: Boolean(pc?.serviceNote?.outOfService),
       hasNote: Boolean(pc?.serviceNote?.text?.trim()),
+      cloud: rt?.via === 'relay',
     };
   };
 

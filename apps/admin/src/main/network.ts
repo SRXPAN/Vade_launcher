@@ -11,7 +11,7 @@ interface NetworkSource {
 export function networkStatus(store: NetworkSource, lans: LanInterface[]): NetworkStatus {
   const { subnet, broadcast } = store.settings.network;
   const check = checkClubNetwork(subnet, lans);
-  const pcsOutside = lans.length === 0 ? 0 : store.pcs.filter((p) => !lans.some((l) => ipInCidr(p.ip, l.cidr))).length;
+  const pcsOutside = lans.length === 0 ? 0 : store.pcs.filter((p) => !inOwnLan(p.ip, lans)).length;
   return { savedSubnet: subnet, savedBroadcast: broadcast, lans, changed: check.changed, suggestion: check.suggestion, pcsOutside };
 }
 
@@ -56,6 +56,11 @@ export class NetworkWatch extends EventEmitter {
     }
     return s;
   }
+}
+
+/** Is this IP in one of this PC's networks, i.e. can it be reached (and woken) directly at all? */
+export function inOwnLan(ip: string, lans: LanInterface[]): boolean {
+  return lans.some((l) => ipInCidr(ip, l.cidr));
 }
 
 /** Where to look for the PCs: the saved club subnet while this PC is in it, otherwise every network of this PC. */

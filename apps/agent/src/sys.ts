@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import dgram from 'node:dgram';
 import type { Stats } from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -123,6 +124,29 @@ export class Sys {
       return { code: 0, stdout: '', stderr: '' };
     }
     return this.exec(file, args, timeoutMs, encoding);
+  }
+
+  /** Broadcasts a UDP packet three times to every target; returns how many were sent. Nothing leaves the PC in dry-run. */
+  async sendUdp(what: string, packet: Buffer, targets: string[], port: number): Promise<number> {
+    if (this.dryRun) {
+      this.log.info(`[dry-run] ${what} → ${targets.join(', ')} :${port}`);
+      return 0;
+    }
+    const sock = dgram.createSocket('udp4');
+    try {
+      await new Promise<void>((resolve, reject) => {
+        sock.once('error', reject);
+        sock.bind(0, () => {
+          sock.setBroadcast(true);
+          resolve();
+        });
+      });
+      sock.on('error', () => undefined);
+      const results = await Promise.all([...targets, ...targets, ...targets].map((host) => new Promise<boolean>((resolve) => sock.send(packet, port, host, (e) => resolve(!e)))));
+      return results.filter(Boolean).length;
+    } finally {
+      sock.close();
+    }
   }
 
   /** Runs a PowerShell script passed as -EncodedCommand with explicit UTF-8 output encoding. */

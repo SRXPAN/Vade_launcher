@@ -38,7 +38,7 @@ export async function exportAgentPackage(win: BrowserWindow, store: AdminStore):
   await fsp.cp(src, dest, { recursive: true, force: true });
   const { clubKey } = store.settings.security;
   const { agentPort } = store.settings.network;
-  await fsp.writeFile(path.join(dest, 'agent.json'), JSON.stringify({ clubKey, port: agentPort, allowFrom: [] }, null, 2));
+  await fsp.writeFile(path.join(dest, 'agent.json'), JSON.stringify({ clubKey, port: agentPort, allowFrom: [], ...relayPreset(store) }, null, 2));
   await fsp.writeFile(
     path.join(dest, 'README.txt'),
     [
@@ -56,6 +56,12 @@ export async function exportAgentPackage(win: BrowserWindow, store: AdminStore):
   );
   shell.showItemInFolder(path.join(dest, 'install.cmd'));
   return { ok: true, path: dest };
+}
+
+/** A freshly installed agent finds the cloud relay before its first contact with the admin app. */
+export function relayPreset(store: Pick<AdminStore, 'settings'>): { relayUrl?: string } {
+  const { enabled, url } = store.settings.relay;
+  return enabled && url ? { relayUrl: url } : {};
 }
 
 /** Picks the admin PC's IPv4 belonging to the club subnet, or first local IPv4. */
@@ -114,6 +120,7 @@ export async function exportAgentZip(win: BrowserWindow, store: AdminStore): Pro
     port: agentPort,
     adminIp,
     allowFrom: adminIp ? [adminIp] : [],
+    ...relayPreset(store),
   };
   entries.push({ name: 'preconfig.json', data: JSON.stringify(preconfig, null, 2) });
   entries.push({

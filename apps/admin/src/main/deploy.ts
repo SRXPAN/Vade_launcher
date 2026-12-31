@@ -137,6 +137,7 @@ export class DeployManager extends EventEmitter<{ status: [DeployRunStatus | nul
       concurrency: 4,
       worker: async (id, ctx): Promise<WorkerResult> => {
         if (this.host.runtime(id).link !== 'online') return { state: 'skipped', message: L`не в мережі` };
+        if (this.host.runtime(id).via === 'relay') throw new Error(L`Через хмарний міст передача файлів недоступна — потрібен прямий зв'язок`);
         const addr = this.host.localAddressOf(id);
         if (!addr) throw new Error(L`невідома адреса адмін-ПК`);
         ctx.setMessage(L`завантаження…`);
