@@ -1,1 +1,247 @@
 /* Simple "rules" tab: classes start with .ez-rules- */
+.ez-rules-say {
+  --c: var(--ok);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 18px;
+  border: 2px solid var(--c);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--c) 14%, var(--bg-surface));
+  font-size: 18px;
+  line-height: 1.4;
+}
+.ez-rules-say.is-idle {
+  --c: var(--border-strong);
+}
+.ez-rules-say.is-practice {
+  --c: var(--sleep);
+  border-style: dashed;
+}
+.ez-rules-say.is-pause {
+  --c: var(--warn);
+}
+.ez-rules-say > svg {
+  flex: none;
+  color: var(--c);
+}
+.ez-rules-say.is-idle > svg {
+  color: var(--text-secondary);
+}
+.ez-rules-say > div {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.ez-rules-say span {
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.ez-rules-list,
+.ez-rules-log {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ez-rules-helper {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 190px;
+  align-items: start;
+  gap: 14px;
+  padding: 16px;
+  border: 2px dashed var(--border-strong);
+  border-radius: 14px;
+}
+.ez-rules-helper.is-on {
+  border-style: solid;
+  background: var(--bg-elevated);
+}
+.ez-rules-helper.is-live {
+  border-color: var(--ok);
+}
+.ez-rules-helper.is-practice {
+  border-color: var(--sleep);
+}
+.ez-rules-helper.is-pause {
+  border-color: var(--warn);
+}
+.ez-rules-body,
+.ez-rules-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+:is(.ez-rules-body, .ez-rules-ask) > strong {
+  font-size: 17px;
+}
+.ez-rules-text {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.ez-rules-ask {
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+}
+.ez-rules-lead {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.45;
+}
+.ez-rules-dangers,
+.ez-rules-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.ez-rules-dangers {
+  gap: 8px;
+}
+:is(.ez-rules-dangers, .ez-rules-facts) span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+:is(.ez-rules-dangers, .ez-rules-facts) svg {
+  flex: none;
+}
+.ez-rules-dangers span {
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--warn-soft);
+  color: var(--text-primary);
+}
+.ez-rules-dangers svg {
+  color: var(--warn);
+}
+.ez-rules-dangers .is-game {
+  background: var(--err-soft);
+}
+.ez-rules-dangers .is-game svg {
+  color: var(--err);
+}
+.ez-rules-switch {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ez-rules-switch span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.ez-rules-switch svg {
+  flex: none;
+}
+.ez-rules-switch .btn,
+.btn.ez-rules-btn {
+  justify-content: center;
+  height: auto;
+  min-height: 44px;
+  font-size: 15px;
+}
+
+.ez-rules-log li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.ez-rules-log li:last-child {
+  padding-bottom: 0;
+  border: 0;
+}
+.ez-rules-log li > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.ez-rules-log strong,
+.ez-rules-result {
+  font-size: 15px;
+}
+.ez-rules-log li > svg {
+  color: var(--text-secondary);
+}
+.ez-rules-log .is-done > svg {
+  color: var(--ok);
+}
+.ez-rules-log .is-partly > svg {
+  color: var(--warn);
+}
+.ez-rules-log .is-failed > svg {
+  color: var(--err);
+}
+.ez-rules-log .is-practice > svg {
+  color: var(--sleep);
+}
+.ez-rules-log summary {
+  width: max-content;
+  min-height: 40px;
+  line-height: 40px;
+  color: var(--accent-text);
+  cursor: pointer;
+}
+.ez-rules-log details span {
+  display: block;
+  color: var(--text-secondary);
+}
+.ez-rules-time {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-size: 14px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.ez-rules-time span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ez-rules-reach {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 15px;
+}
+.ez-rules-reach strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 17px;
+}
+.ez-rules-reach b {
+  color: var(--err);
+}
+:is(.ez-rules-switch .btn, .ez-rules-btn, .ez-rules-log summary):focus-visible {
+  outline: 3px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
+@media (max-width: 820px) {
+  .ez-rules-helper {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .ez-rules-switch {
+    grid-column: 1 / -1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ez-rules-say .spin {
+    animation: none;
+  }
+}

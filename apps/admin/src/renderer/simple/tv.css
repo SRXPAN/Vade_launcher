@@ -1,1 +1,396 @@
 /* Simple "tv" tab: classes start with .ez-tv- */
+.ez-tv-page.has-savebar {
+  padding-bottom: 110px;
+}
+.ez-tv-page .btn {
+  min-height: 42px;
+  font-size: 14px;
+}
+.ez-tv-page h4 {
+  margin: 0;
+  font-size: 16px;
+}
+.ez-tv-retry {
+  align-self: flex-start;
+}
+.ez-tv-locked {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  font-size: 14px;
+}
+.ez-tv-locked span {
+  flex: 1;
+  min-width: 200px;
+}
+
+/* the wall of TVs; an opened panel takes a whole row under its TV, "dense" keeps the TVs beside it in place */
+.ez-tv-wall,
+.ez-tv-banners {
+  display: grid;
+  grid-auto-flow: row dense;
+  gap: 16px;
+}
+.ez-tv-wall {
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+}
+.ez-tv-banners {
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+}
+.ez-tv-panel {
+  grid-column: 1 / -1;
+  scroll-margin-block: 16px 90px;
+  min-width: 0;
+}
+.ez-tv-panel > .ez-card {
+  border-width: 2px;
+}
+.ez-tv-card,
+.ez-tv-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  border: 2px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-elevated);
+}
+.ez-tv-card.is-open,
+.ez-tv-banner.is-open {
+  border-color: var(--accent-2);
+}
+.ez-tv-card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ez-tv-card header strong {
+  overflow-wrap: anywhere;
+  font-size: 17px;
+}
+.ez-tv-state {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--off-soft);
+  color: var(--text-secondary);
+}
+.ez-tv-state.is-on {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.ez-tv-screen {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ez-tv-screen:hover .ez-tv-glass {
+  border-color: var(--accent-2);
+}
+.ez-tv-set {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.ez-tv-glass {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 5px solid var(--border-strong);
+  border-radius: 10px;
+  background: #07090e;
+}
+.ez-tv-set.is-off .ez-tv-glass > * {
+  opacity: 0.3;
+  filter: grayscale(1);
+}
+.ez-tv-stand {
+  width: 34%;
+  height: 8px;
+  border-radius: 0 0 8px 8px;
+  background: var(--border-strong);
+}
+.ez-tv-words {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.ez-tv-words strong {
+  font-size: 17px;
+  color: var(--text-primary);
+}
+.ez-tv-words em {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--text-primary);
+  font-style: normal;
+  font-weight: 600;
+}
+.ez-tv-wake {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+}
+.ez-tv-address {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ez-tv-address code {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.ez-tv-card footer,
+.ez-tv-banner footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+}
+
+/* choosing a picture */
+.ez-tv-choose {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  align-items: start;
+  gap: 20px;
+}
+.ez-tv-live,
+.ez-tv-options,
+.ez-tv-long,
+.ez-tv-where {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.ez-tv-options {
+  gap: 20px;
+}
+.ez-tv-live .btn {
+  align-self: flex-start;
+}
+.ez-tv-pics {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 12px;
+}
+.ez-tv-pic {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 8px 12px;
+  border: 2px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.ez-tv-pic:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.ez-tv-pic.is-on {
+  border-color: var(--accent-2);
+  background: var(--accent-soft);
+}
+.ez-tv-pic:disabled {
+  cursor: default;
+  border-style: dashed;
+}
+.ez-tv-pic strong {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 15px;
+  color: var(--text-primary);
+}
+.ez-tv-pic strong svg {
+  flex: none;
+}
+.ez-tv-pic-draw {
+  display: grid;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #07090e;
+}
+.ez-tv-pic-draw > svg {
+  place-self: center;
+  color: #a4aab3;
+}
+/* the drawings are made for a wide frame: shrink them as a whole, texts included */
+.ez-tv-pic-draw .tv-draw {
+  zoom: 0.55;
+}
+.ez-tv-card .tv-draw {
+  zoom: 0.85;
+}
+
+/* banners */
+.ez-tv-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 220px;
+  padding: 16px;
+  border: 2px dashed var(--accent-2);
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 14px;
+  text-align: center;
+  cursor: pointer;
+}
+.ez-tv-add strong {
+  font-size: 18px;
+  color: var(--text-primary);
+}
+.ez-tv-add span {
+  color: var(--text-secondary);
+}
+.ez-tv-add > * {
+  pointer-events: none;
+}
+.ez-tv-add.is-drag {
+  border-style: solid;
+}
+.ez-tv-banner-pic {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #07090e;
+}
+.modal .ez-tv-banner-pic {
+  max-width: 320px;
+  margin-bottom: 12px;
+}
+.ez-tv-banner:is(.is-off, .is-ended) .ez-tv-banner-pic {
+  opacity: 0.45;
+}
+.ez-tv-banner > strong {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.ez-tv-banner-state {
+  font-size: 14px;
+  line-height: 1.4;
+}
+.ez-tv-banner.is-seen .ez-tv-banner-state {
+  color: var(--ok);
+  font-weight: 600;
+}
+.ez-tv-banner:is(.is-hidden, .is-nowhere, .is-ended, .is-off) .ez-tv-banner-state {
+  padding-left: 10px;
+  border-left: 3px solid var(--warn);
+}
+.ez-tv-where .tv-target {
+  gap: 8px;
+}
+.ez-tv-where .tv-target-chip {
+  min-height: 42px;
+  padding: 0 14px;
+  border-width: 2px;
+  border-radius: 12px;
+  font-size: 15px;
+}
+.ez-tv-where .tv-target-nobody {
+  font-size: 14px;
+}
+.ez-tv-day {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 14px;
+}
+.ez-tv-day .ez-input {
+  width: 190px;
+}
+
+.ez-tv-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+.ez-tv-steps li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 8px;
+  min-height: 36px;
+  padding-left: 50px;
+  font-size: 16px;
+  counter-increment: step;
+}
+.ez-tv-steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 700;
+}
+:is(.ez-tv-pic, .ez-tv-add, .ez-tv-where .tv-target-chip):focus-visible {
+  outline: 3px solid var(--accent-2);
+  outline-offset: 2px;
+}
+@media (max-width: 900px) {
+  .ez-tv-choose {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ez-tv-page .spin {
+    animation: none;
+  }
+}

@@ -1,1 +1,201 @@
 /* Simple "history" tab: classes start with .ez-history- */
+.ez-history-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* the answer: a sign, a sentence, and the colour only repeats them */
+.ez-history-say,
+.ez-history-day {
+  --c: var(--tone-offline);
+}
+:is(.ez-history-say, .ez-history-day).is-ok {
+  --c: var(--ok);
+}
+:is(.ez-history-say, .ez-history-day).is-look {
+  --c: var(--warn);
+}
+:is(.ez-history-say, .ez-history-day).is-busy {
+  --c: var(--accent-2);
+}
+.ez-history-say {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 18px;
+  border: 2px solid var(--c);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--c) 14%, var(--bg-surface));
+}
+.ez-history-sign {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--bg-surface);
+  color: var(--c);
+}
+.ez-history-say strong {
+  display: block;
+  font-size: 21px;
+  line-height: 1.3;
+}
+.ez-history-say div span {
+  font-size: 15px;
+}
+.ez-history-p,
+.ez-history-troubles p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.ez-history-p.ez-small {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 22px;
+  font-size: 13px;
+}
+
+.ez-history-troubles,
+.ez-history-log {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ez-history-troubles {
+  gap: 10px;
+}
+.ez-history-troubles li {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+}
+.ez-history-ids {
+  font-size: 19px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+.ez-history-troubles strong {
+  font-size: 16px;
+}
+.ez-history-troubles p {
+  margin-top: 4px;
+}
+
+/* the days, a week in a row */
+.ez-history-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+}
+.ez-history-days > i {
+  font-size: 13px;
+  font-style: normal;
+  text-align: center;
+  color: var(--text-secondary);
+}
+.ez-history-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-height: 88px;
+  padding: 8px 4px;
+  border: 2px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--c) 12%, var(--bg-surface));
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.ez-history-day:is(.is-empty, .is-off) {
+  border-style: dashed;
+  background: transparent;
+}
+.ez-history-day b {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.ez-history-day svg {
+  color: var(--c);
+}
+.ez-history-day span {
+  font-size: 12.5px;
+  line-height: 1.2;
+}
+.ez-history-day:hover {
+  border-color: var(--c);
+}
+.ez-history-day.is-on {
+  border-color: var(--accent-2);
+  border-style: solid;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+:is(.ez-history-day, .ez-history-more):focus-visible {
+  outline: 3px solid var(--accent-2);
+  outline-offset: 2px;
+}
+.ez-history-shown h4,
+.ez-history-date {
+  margin: 0;
+  font-size: 15px;
+}
+.ez-history-shown h4 {
+  margin-bottom: 8px;
+}
+
+/* who did what */
+.ez-history-log li {
+  display: grid;
+  grid-template-columns: 104px 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+  font-size: 15px;
+}
+.ez-history-log b {
+  font-variant-numeric: tabular-nums;
+}
+.ez-history-log svg {
+  color: var(--text-secondary);
+}
+.ez-history-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.btn.ez-history-more {
+  align-self: center;
+  height: auto;
+  min-height: 44px;
+  padding-inline: 24px;
+  font-size: 15px;
+}
+
+@media (max-width: 720px) {
+  .ez-history-troubles li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .ez-history-log li {
+    grid-template-columns: 104px 18px minmax(0, 1fr);
+  }
+  .ez-history-who {
+    grid-column: 3;
+  }
+}

@@ -199,6 +199,8 @@ function AppShell(props: {
         .catch((e) => toast('error', errorText(e)));
       return;
     }
+    // The simple tab first shows what the rules would do to the PCs right now.
+    if (simple) return setTab('rules');
     requireOwner(t('rules.unlockHint'), () => {
       void api
         .setRulesStopped(false)

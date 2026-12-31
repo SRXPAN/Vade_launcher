@@ -376,6 +376,8 @@ export class Agent extends EventEmitter {
     if (this.powering) state = 'powering';
     else if (this.runner.isRunning()) state = this.runner.phase() ?? 'cleaning';
     else if (this.loginBusy) state = 'steam-login';
+    // Installing, moving or removing a game: not "idle", or the admin app would offer to switch the PC off mid-way.
+    else if (this.gamesBusy) state = 'updating';
     return {
       state,
       job: this.runner.current,
