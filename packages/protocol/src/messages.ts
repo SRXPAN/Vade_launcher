@@ -124,6 +124,8 @@ export interface Commands {
   'agent.selfUpdate': { args: { url: string; sha256: string; version: string }; result: { message: string } };
   /** Start w32time if stopped and run `w32tm /resync /force`. */
   'time.sync': { args: Record<string, never>; result: { ok: boolean; agentTimeMs: number; message: string } };
+  /** Magic packet to every LAN of this agent: wakes a neighbour the admin PC cannot reach. sent = 0 in dry-run. */
+  'wol.send': { args: { mac: string }; result: { sent: number } };
   'games.list': { args: Record<string, never>; result: InstalledSteamGame[] };
   'games.libraries': { args: Record<string, never>; result: string[] };
   'games.uninstall': { args: { appId: number; libraryPath: string }; result: GamesUninstallResult };

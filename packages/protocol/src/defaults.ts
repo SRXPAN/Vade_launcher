@@ -18,6 +18,7 @@ import type {
   StepId,
   TvDisplayConfig,
 } from './types';
+import { DEFAULT_RELAY_URL } from './relay';
 import { DEFAULT_AGENT_PORT, DEFAULT_DISCOVERY_PORT, DEFAULT_TV_PORT } from './types';
 import { defaultTvScenes, SUPPORTED_TV_SCHEMA_VERSIONS, TV_LIMITS, TV_SCHEMA_VERSION } from './tv';
 
@@ -199,6 +200,7 @@ export function defaultSettings(clubKey: string): AppSettings {
       discoveryEnabled: true,
       discoveryPort: DEFAULT_DISCOVERY_PORT,
     },
+    relay: { enabled: true, url: DEFAULT_RELAY_URL },
     schedule: {
       enabled: true,
       startTime: '11:00',

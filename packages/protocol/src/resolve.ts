@@ -68,6 +68,7 @@ export function buildAgentConfig(settings: AppSettings, pc: PcRecord): AgentConf
     detector,
     postSessionClean,
     health: structuredClone(settings.health ?? DEFAULT_HEALTH_TELEMETRY),
+    ...(settings.relay ? { relay: { enabled: settings.relay.enabled, url: settings.relay.url } } : {}),
   };
   return { rev: hashString(stableStringify(body)), ...body };
 }

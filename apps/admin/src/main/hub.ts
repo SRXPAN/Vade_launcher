@@ -27,6 +27,7 @@ import {
   type GamesUninstallResult,
   type JobHistoryEntry,
   type JobMode,
+  type LanInterface,
   type LogLevel,
   type PcRecord,
   type PcRuntime,
@@ -35,10 +36,11 @@ import {
   type RestartLauncherApp,
 } from '@vade/protocol';
 import type { ActionOptions, ActionResult, LogBatch, PcAction, PcGamesResult, SteamLoginReply, SteamLoginRequest, UiLogLine } from '../shared/api';
-import { AgentLink } from './agentLink';
+import { AgentLink, type LinkSocket } from './agentLink';
+import { inOwnLan } from './network';
 import { lanNow } from './scanner';
 import type { AdminStore } from './store';
-import { sendWol } from './wol';
+import { sendWol, wolHelpers, type WolHelper } from './wol';
 import { L } from '../shared/l10n';
 
 const LOG_LIMIT = 2000;
@@ -47,6 +49,27 @@ const POWER_DELAY_SEC = 3;
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
+
+/** The cloud relay as the hub sees it (RelayHub; tests use a fake). */
+export interface HubRelay {
+  enabled(): boolean;
+  open(mac: string): Promise<LinkSocket | null>;
+  agentId(mac: string): string | null;
+  /** Drop a remembered "not on the relay" */
+  forget(mac: string): void;
+}
+
+export interface HubDeps {
+  relay?: HubRelay;
+  lans?: () => LanInterface[];
+  sendWol?: typeof sendWol;
+}
+
+/** The LAN works and the PC is just off: ask the relay about it once an hour, otherwise every 10 minutes. */
+const ABSENT_LAN_OK_MS = 60 * 60_000;
+const ABSENT_MS = 10 * 60_000;
+/** A PC that worked through the relay before is expected back there. */
+const ABSENT_RELAY_MS = 60_000;
 
 export interface HubEvents {
   runtimes: [PcRuntime[]];
@@ -71,12 +94,49 @@ export class AgentHub extends EventEmitter<HubEvents> {
   private logTimer: NodeJS.Timeout | null = null;
   /** Checks of pending waitFor() calls, run on every runtime change */
   private readonly waiters = new Set<() => void>();
+  /** PCs whose last working connection went through the cloud relay */
+  private readonly lastViaRelay = new Set<number>();
+  private readonly lans: () => LanInterface[];
 
   constructor(
     private readonly store: AdminStore,
     private readonly getActiveTournament?: () => PublicTournament | null,
+    private readonly deps: HubDeps = {},
   ) {
     super();
+    this.lans = deps.lans ?? lanNow;
+  }
+
+  /** Is some other PC of the same /24 online directly? Then the LAN works and this PC is simply off. */
+  private lanProven(pc: PcRecord): boolean {
+    const net = pc.ip.split('.').slice(0, 3).join('.');
+    return this.store.pcs.some((p) => p.id !== pc.id && p.ip.startsWith(`${net}.`) && this.links.get(p.id)?.state === 'online' && this.links.get(p.id)?.via === 'lan');
+  }
+
+  /** Asleep since the LAN still worked: nothing to look for on the relay. */
+  private relayAllowed(id: number): boolean {
+    const pc = this.store.pcs.find((p) => p.id === id);
+    if (!pc || !this.deps.relay?.enabled()) return false;
+    return !(this.runtime(id).sleeping && !this.lastViaRelay.has(id) && inOwnLan(pc.ip, this.lans()));
+  }
+
+  /** RelayHub: how long a PC that was not on the relay is not asked about again. */
+  relayAbsentTtlMs(mac: string): number {
+    const pc = this.store.pcs.find((p) => p.mac === mac);
+    if (pc && this.lastViaRelay.has(pc.id)) return ABSENT_RELAY_MS;
+    return pc && this.lanProven(pc) ? ABSENT_LAN_OK_MS : ABSENT_MS;
+  }
+
+  /** RelayHub: an offline PC of another network, or one that worked through the relay before, may appear there any moment. */
+  relayHold(): boolean {
+    const lans = this.lans();
+    return this.store.pcs.some((p) => !!p.mac && this.links.get(p.id)?.state !== 'online' && (this.lastViaRelay.has(p.id) || !inOwnLan(p.ip, lans)));
+  }
+
+  /** RelayHub: an agent has just connected to the relay. */
+  relayJoined(agentId: string): void {
+    const pc = this.store.pcs.find((p) => !!p.mac && this.deps.relay?.agentId(p.mac) === agentId);
+    if (pc) this.links.get(pc.id)?.relayJoined();
   }
 
   isPcReserved(id: number): boolean {
@@ -123,13 +183,14 @@ export class AgentHub extends EventEmitter<HubEvents> {
         this.links.delete(id);
         if (!pc) {
           this.rt.delete(id);
+          this.lastViaRelay.delete(id);
           this.logs.delete(id);
-        } else Object.assign(this.runtime(id), { link: 'offline', lastError: null });
-      }
+        } else Object.assign(this.runtime(id), { link: 'offline', lastError: null, via: undefined });
+      } else link.opts.mac = pc.mac;
     }
     for (const pc of pcs) {
       if (this.links.has(pc.id)) continue;
-      const link = this.createLink(pc.id, pc.ip, port, key);
+      const link = this.createLink(pc.id, pc.ip, pc.mac, port, key);
       this.links.set(pc.id, link);
       link.start();
     }
@@ -140,13 +201,39 @@ export class AgentHub extends EventEmitter<HubEvents> {
     for (const l of this.links.values()) l.stop();
   }
 
-  private createLink(id: number, host: string, port: number, clubKey: string): AgentLink {
-    const link = new AgentLink({ host, port, clubKey, clientName: os.hostname() });
+  private createLink(id: number, host: string, mac: string, port: number, clubKey: string): AgentLink {
+    const { relay } = this.deps;
+    const link = new AgentLink({
+      host,
+      port,
+      clubKey,
+      clientName: os.hostname(),
+      mac,
+      ...(relay ? { relay: { enabled: () => this.relayAllowed(id), open: (m: string) => relay.open(m) } } : {}),
+    });
+    link.via = this.lastViaRelay.has(id) ? 'relay' : 'lan';
+    const setVia = () => {
+      const r = this.runtime(id);
+      if (link.state !== 'online') delete r.via;
+      else if (link.via === 'relay') {
+        r.via = 'relay';
+        this.lastViaRelay.add(id);
+      } else {
+        delete r.via;
+        this.lastViaRelay.delete(id);
+      }
+    };
+    link.on('via', (via) => {
+      setVia();
+      this.adminLog(id, 'info', via === 'relay' ? 'Зв\'язок через хмарний міст' : 'Знову напряму (локальна мережа)');
+      this.pushRuntimes();
+    });
     link.on('link', (state) => {
       const r = this.runtime(id);
       const wasOnline = r.link === 'online';
       r.link = state;
       r.lastError = link.lastError;
+      setVia();
       const now = new Date().toISOString();
       if (state === 'online') {
         r.sleeping = false;
@@ -239,6 +326,8 @@ export class AgentHub extends EventEmitter<HubEvents> {
     if (!reported || reported === pc.mac) return;
     if (!pc.mac) {
       this.store.setMac(id, reported);
+      const link = this.links.get(id);
+      if (link) link.opts.mac = reported;
       this.emit('pcsChanged', this.store.pcs);
       this.adminLog(id, 'info', `MAC-адресу заповнено з агента: ${reported}`);
     } else {
@@ -255,23 +344,57 @@ export class AgentHub extends EventEmitter<HubEvents> {
   }
 
   /** After settings/PC edits: every online agent gets its new config. */
-  pushConfigAll(): void {
-    for (const pc of this.store.pcs) {
-      void this.pushConfig(pc.id).catch((e) => this.adminLog(pc.id, 'error', `Налаштування не передано: ${errMsg(e)}`));
-    }
+  async pushConfigAll(): Promise<void> {
+    await Promise.all(
+      this.store.pcs.map((pc) => this.pushConfig(pc.id).catch((e) => this.adminLog(pc.id, 'error', `Налаштування не передано: ${errMsg(e)}`))),
+    );
   }
 
   async wake(id: number, reason: string): Promise<void> {
     const pc = this.store.pcs.find((p) => p.id === id);
     if (!pc) throw new Error(L`ПК не знайдено`);
     const { broadcast, wolPort } = this.store.settings.network;
-    const targets = broadcastTargets([broadcast], lanNow());
-    await sendWol(pc.mac, targets, wolPort);
+    const lans = this.lans();
+    const targets = broadcastTargets([broadcast], lans);
+    // A broadcast does not leave this PC's network: a neighbour of the sleeping PC has to send it.
+    const remote = this.lastViaRelay.has(id) || (lans.length > 0 && !inOwnLan(pc.ip, lans));
+    const local = (this.deps.sendWol ?? sendWol)(pc.mac, targets, wolPort).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    const helper = remote ? await this.wakeByNeighbour(pc) : null;
+    const localError = await local;
+    if (localError && helper === null) throw localError;
     const r = this.runtime(id);
     r.wolSentAt = new Date().toISOString();
     this.adminLog(id, 'info', `Wake-on-LAN → ${pc.mac} через ${targets.join(', ')} :${wolPort} (${reason})`);
+    if (helper !== null) this.adminLog(id, 'info', `Wake-on-LAN надіслав також агент ПК №${helper}`);
+    else if (remote) this.adminLog(id, 'warn', 'Wake-on-LAN: ПК в іншій мережі, а жоден сусідній агент не на зв\'язку — сигнал може не дійти');
+    this.deps.relay?.forget(pc.mac);
     this.links.get(id)?.retrySoon(20_000);
     this.pushRuntimes();
+  }
+
+  /** Asks online agents to send the magic packet until one of the target's own network did; returns the helper's id. */
+  private async wakeByNeighbour(pc: PcRecord): Promise<number | null> {
+    const online: WolHelper[] = [];
+    for (const p of this.store.pcs) {
+      if (p.id === pc.id || this.links.get(p.id)?.state !== 'online') continue;
+      const rt = this.runtime(p.id);
+      online.push({ id: p.id, display: isDisplayPc(p, rt), ips: rt.info?.nics.map((n) => n.ip) ?? [p.ip] });
+    }
+    const net = pc.ip.split('.').slice(0, 3).join('.');
+    let done: number | null = null;
+    // Three helpers at most: an old agent does not know the command, a dry-run one sends nothing.
+    for (const h of wolHelpers(pc.ip, online).slice(0, 3)) {
+      const res = await this.onlineLink(h.id)
+        .request('wol.send', { mac: pc.mac }, 8000)
+        .catch(() => null);
+      if (!res || !(res.sent > 0)) continue;
+      done ??= h.id;
+      if (h.ips.some((ip) => ip.startsWith(`${net}.`))) return h.id;
+    }
+    return done;
   }
 
   /** Resolves true as soon as pred(runtime) holds, false on timeout or abort. */

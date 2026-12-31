@@ -3,6 +3,7 @@ out/
 dist/
 dist-dev/
 dist-dev-*/
+.wrangler/
 release/
 apps/agent/vendor/
 apps/agent/dev-data/

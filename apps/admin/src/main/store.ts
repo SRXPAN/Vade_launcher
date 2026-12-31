@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   BROWSER_IDS,
   DEFAULT_CLEAN_LAUNCHERS,
+  DEFAULT_RELAY_URL,
   defaultMapLayout,
   defaultSettings,
   isValidIPv4,
@@ -11,6 +12,7 @@ import {
   parseCidr,
   parseHHMM,
   sanitizeMapLayout,
+  sanitizeRelayUrl,
   sanitizeTimestampIso,
   sanitizeTvScreenId,
   SEED_PCS,
@@ -187,6 +189,7 @@ export function sanitizeSettings(input: AppSettings, current: AppSettings): AppS
   if (!/^[A-Za-z]:\\.+/.test(s.maintenance.steamPath)) errors.push(L`Шлях до Steam має бути повним, наприклад C:\\Program Files (x86)\\Steam.`);
   if (!/^[A-Za-z]:\\.+/.test(s.maintenance.steamcmdDir)) errors.push(L`Шлях до SteamCMD має бути повним, наприклад C:\\steamcmd.`);
   if (s.security.clubKey.trim().length < 16) errors.push(L`Ключ клубу закороткий (мінімум 16 символів).`);
+  if (String(s.relay.url ?? '').trim() && !sanitizeRelayUrl(s.relay.url)) errors.push(L`Адреса хмарного мосту має починатися з https:// (до 300 символів).`);
   s.site.url = s.site.url.trim();
   if (s.site.enabled && !s.site.url) errors.push(L`Вкажіть Webhook URL або вимкніть синхронізацію з сайтом.`);
   if (s.site.url) {
@@ -251,6 +254,7 @@ export function sanitizeSettings(input: AppSettings, current: AppSettings): AppS
   s.network.wolPort = clamp(s.network.wolPort, 1, 65535, 9);
   s.network.discoveryEnabled = s.network.discoveryEnabled !== false;
   s.network.discoveryPort = clamp(s.network.discoveryPort, 1, 65535, 7422);
+  s.relay = { enabled: s.relay.enabled !== false, url: sanitizeRelayUrl(s.relay.url) ?? DEFAULT_RELAY_URL };
   s.maintenance.after.delaySec = clamp(s.maintenance.after.delaySec, 30, 60, 30);
   s.maintenance.update.appIds = cleanIds(s.maintenance.update.appIds);
   s.maintenance.update.ignoreAppIds = cleanIds(s.maintenance.update.ignoreAppIds);
@@ -358,6 +362,7 @@ export class AdminStore {
     this.settings = mergeDefaults(defaultSettings(baseKey), loaded);
     this.settings.alerts.zoneThresholds = sanitizeZoneThresholds(loaded?.alerts?.zoneThresholds);
     this.settings.clubAppIds = cleanIds(this.settings.clubAppIds);
+    this.settings.relay = { enabled: this.settings.relay.enabled !== false, url: sanitizeRelayUrl(this.settings.relay.url) ?? DEFAULT_RELAY_URL };
     this.settings.security.ownerSessionMin = clamp(this.settings.security.ownerSessionMin, 1, 240, 20);
     this.settings.health.enabled = this.settings.health.enabled !== false;
     this.settings.health.pollIntervalSec = clamp(this.settings.health.pollIntervalSec, 30, 600, 60);

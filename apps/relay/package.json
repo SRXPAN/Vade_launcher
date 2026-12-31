@@ -1,0 +1,13 @@
+{
+  "name": "@vade/relay",
+  "version": "0.10.1",
+  "private": true,
+  "description": "Cloudflare Worker: backup link between the admin app and the agents (cloud relay)",
+  "type": "module",
+  "scripts": {
+    "deploy": "npx --yes wrangler@4 deploy"
+  },
+  "devDependencies": {
+    "@vade/protocol": "0.10.1"
+  }
+}

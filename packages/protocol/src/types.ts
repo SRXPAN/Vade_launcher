@@ -4,6 +4,8 @@
  * Everything here must stay JSON-serialisable.
  */
 
+import type { RelaySettings } from './relay';
+
 export const PROTOCOL_VERSION = 1;
 export const DEFAULT_AGENT_PORT = 7420;
 export const DEFAULT_DISCOVERY_PORT = 7422;
@@ -412,6 +414,8 @@ export interface UiSettings {
 export interface AppSettings {
   version: 1;
   network: NetworkSettings;
+  /** Backup link to the agents over the internet when the LAN path does not work */
+  relay: RelaySettings;
   schedule: ScheduleSettings;
   maintenance: MaintenanceConfig;
   /** Official Steam AppIDs expected to be installed across the club */
@@ -478,6 +482,8 @@ export interface AgentConfigPayload {
   detector: DetectorSettings;
   postSessionClean: PostSessionCleanSettings;
   health?: HealthTelemetrySettings;
+  /** Cloud relay; older admin apps do not send it, older agents ignore it */
+  relay?: RelaySettings;
 }
 
 /* ------------------------------------------------------------------ */
@@ -652,6 +658,8 @@ export interface PcRuntime {
   lastSeen: string | null;
   lastError: string | null;
   wolSentAt: string | null;
+  /** Set while the PC is online through the cloud relay instead of the LAN */
+  via?: 'relay';
 }
 
 /* ------------------------------------------------------------------ */

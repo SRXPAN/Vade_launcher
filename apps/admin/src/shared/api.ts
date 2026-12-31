@@ -27,6 +27,7 @@ import type {
   PcRecord,
   PcReservation,
   PcRuntime,
+  RelayUsage,
   RestartLauncherApp,
   RuleRunLogEntry,
   RulesConfig,
@@ -196,6 +197,20 @@ export interface NetworkStatus {
   suggestion: LanInterface | null;
   /** PCs whose saved IP is outside every network of this PC. */
   pcsOutside: number;
+}
+
+/** Cloud relay (backup link over the internet). */
+export interface RelayStatus {
+  /** Turned on and has an address */
+  enabled: boolean;
+  /** The admin app is connected to the relay now; normally it is not, while the LAN works. */
+  connected: boolean;
+  /** PCs of the list that are on the relay (0 while not connected) */
+  agents: number;
+  /** The daily budget is spent, the relay does not accept anything */
+  limited: boolean;
+  /** Today's (UTC) usage as of the last connection */
+  usage: RelayUsage | null;
 }
 
 export interface RelocateResult {
@@ -743,6 +758,8 @@ export interface VadeApi {
   /** Finds PCs by MAC (scan + ARP, or the given scan result) and updates their IPs. */
   relocatePcs(hosts?: ScanHost[]): Promise<RelocateResult>;
   onNetworkStatus(cb: (s: NetworkStatus) => void): () => void;
+  relayStatus(): Promise<RelayStatus>;
+  onRelayStatus(cb: (s: RelayStatus) => void): () => void;
   exportAgentPackage(): Promise<{ ok: boolean; path?: string; error?: string }>;
   exportAgentZip(): Promise<{ ok: boolean; path?: string; error?: string }>;
   openDataDir(): Promise<void>;
@@ -891,6 +908,7 @@ export const IPC = {
   scan: 'net:scan',
   networkStatus: 'net:status',
   networkAdopt: 'net:adopt',
+  relayStatus: 'relay:status',
   relocatePcs: 'net:relocate',
   exportAgent: 'agent:export',
   exportAgentZip: 'agent:export-zip',
@@ -974,6 +992,7 @@ export const IPC = {
   logsAppend: 'logs:append',
   scanProgress: 'scan:progress',
   networkStatusUpdate: 'net:status-update',
+  relayStatusUpdate: 'relay:status-update',
   pcsChanged: 'pcs:changed',
   historyList: 'history:list',
   historyUpdate: 'history:update',

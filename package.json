@@ -17,7 +17,7 @@
     "build:agent": "npm run build -w @vade/agent",
     "build:admin": "npm run build -w @vade/admin",
     "dist": "npm run build:kiosk && npm run build:agent && npm run dist -w @vade/admin",
-    "typecheck": "tsc -p packages/protocol --noEmit && tsc -p packages/kiosk --noEmit && tsc -p apps/agent --noEmit && tsc -p apps/admin --noEmit",
+    "typecheck": "tsc -p packages/protocol --noEmit && tsc -p packages/kiosk --noEmit && tsc -p apps/relay --noEmit && tsc -p apps/agent --noEmit && tsc -p apps/admin --noEmit",
     "test": "npm run build:kiosk && vitest run",
     "schemas:generate": "node scripts/generate-site-schemas.mjs",
     "kiosk:export": "node scripts/kiosk-export.mjs"

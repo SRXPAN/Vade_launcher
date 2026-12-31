@@ -11,7 +11,9 @@ import {
   CLOSE_NOT_CONFIGURED,
   CLOSE_PROTOCOL,
   PROTOCOL_VERSION,
+  type AgentStatus,
   type AgentToAdmin,
+  type LogLine,
   type CommandName,
   type EventName,
   type Events,
@@ -21,11 +23,15 @@ import {
   type RestartLauncherApp,
 } from '@vade/protocol';
 import { agentProof, authMac, newNonce, safeEqual, sessionKey, unseal } from '@vade/protocol/auth';
+import type { VirtualSocket } from '@vade/protocol/node';
 import type { Agent } from './agent';
 import { AgentError, errMsg } from './util';
 
 const AUTH_TIMEOUT_MS = 5000;
 const HEARTBEAT_MS = 15_000;
+/** Through the cloud relay every frame counts: at most one status per 30 s, or per 5 s while a job runs. */
+const RELAY_STATUS_MS = 30_000;
+const RELAY_JOB_STATUS_MS = 5000;
 const POWER_ACTIONS: PowerAction[] = ['sleep', 'hibernate', 'shutdown', 'restart'];
 
 export interface ServerOptions {
@@ -36,6 +42,8 @@ export interface ServerOptions {
   allowFrom: string[];
   /** This PC's subnets right now; injectable for tests. */
   localLans?: () => LanInterface[];
+  /** Tests shorten the status intervals of relay clients. */
+  relayStatusMs?: { idle: number; job: number };
 }
 
 /**
@@ -50,11 +58,22 @@ export function peerAllowed(ip: string, allowFrom: string[], lans: LanInterface[
 }
 
 interface Client {
-  ws: WebSocket;
+  ws: WebSocket | VirtualSocket;
+  /** Set for a client that came through the cloud relay */
+  relay: RelayGate | null;
   ip: string;
   authed: boolean;
   alive: boolean;
   sessKey: Buffer | null;
+}
+
+/** Holds back status frames of a relay client; the last one is always sent. */
+interface RelayGate {
+  sock: VirtualSocket;
+  sentAt: number;
+  sentJob: boolean;
+  next: AgentStatus | null;
+  timer: NodeJS.Timeout | null;
 }
 
 function cleanIp(addr: string | undefined): string {
@@ -111,36 +130,72 @@ export class AgentServer {
     return new Promise((resolve) => (this.wss ? this.wss.close(() => resolve()) : resolve()));
   }
 
-  private send(ws: WebSocket, msg: AgentToAdmin): void {
+  private send(ws: Client['ws'], msg: AgentToAdmin): void {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
   }
 
   broadcast<E extends EventName>(ev: E, data: Events[E]): void {
     const frame = JSON.stringify({ t: 'evt', ev, data });
-    for (const c of this.clients) if (c.authed && c.ws.readyState === c.ws.OPEN) c.ws.send(frame);
+    for (const c of this.clients) {
+      if (!c.authed || c.ws.readyState !== c.ws.OPEN) continue;
+      if (!c.relay || ev === 'power.pending') c.ws.send(frame);
+      else if (ev === 'status') this.relayStatus(c.relay, data as AgentStatus);
+      else if (['warn', 'error'].includes((data as LogLine).level)) c.relay.sock.sendLow(frame);
+    }
+  }
+
+  private relayStatus(g: RelayGate, s: AgentStatus): void {
+    g.next = s;
+    if (g.timer) clearTimeout(g.timer);
+    const every = this.opts.relayStatusMs ?? { idle: RELAY_STATUS_MS, job: RELAY_JOB_STATUS_MS };
+    // The end of a job is news too, so the short interval applies to the first status after it.
+    const wait = g.sentAt + (s.job || g.sentJob ? every.job : every.idle) - Date.now();
+    const flush = () => {
+      g.timer = null;
+      if (!g.next) return;
+      g.sentAt = Date.now();
+      g.sentJob = !!g.next.job;
+      g.sock.sendLow(JSON.stringify({ t: 'evt', ev: 'status', data: g.next }));
+      g.next = null;
+    };
+    if (wait <= 0) flush();
+    else g.timer = setTimeout(flush, wait);
+  }
+
+  /** A channel of the cloud relay. No peer address to check, but the club key handshake is the same. */
+  attachVirtual(sock: VirtualSocket): void {
+    this.accept(sock, 'relay', { sock, sentAt: Date.now(), sentJob: false, next: null, timer: null });
   }
 
   private onConnection(ws: WebSocket, req: IncomingMessage): void {
     const ip = cleanIp(req.socket.remoteAddress);
-    const { allowFrom, clubKey } = this.opts;
+    const { allowFrom } = this.opts;
     const lans = allowFrom.length > 0 ? (this.opts.localLans ?? (() => lanInterfaces(os.networkInterfaces())))() : [];
     if (!peerAllowed(ip, allowFrom, lans)) {
       this.agent.log.warn(`Відхилено з'єднання з ${ip}: не з підмережі цього ПК і не в allowFrom`);
       ws.close(CLOSE_NOT_ALLOWED, 'not allowed');
       return;
     }
-    const client: Client = { ws, ip, authed: false, alive: true, sessKey: null };
+    this.accept(ws, ip, null);
+  }
+
+  private accept(ws: Client['ws'], ip: string, relay: RelayGate | null): void {
+    const { clubKey } = this.opts;
+    const client: Client = { ws, relay, ip, authed: false, alive: true, sessKey: null };
     this.clients.add(client);
     const nonce = newNonce();
     const authTimer = setTimeout(() => ws.close(CLOSE_AUTH_TIMEOUT, 'auth timeout'), AUTH_TIMEOUT_MS);
 
-    ws.on('pong', () => (client.alive = true));
-    ws.on('close', () => {
+    // ws and VirtualSocket have the same events, but TypeScript cannot call `on` of the union.
+    const sock = ws as WebSocket;
+    sock.on('pong', () => (client.alive = true));
+    sock.on('close', () => {
       clearTimeout(authTimer);
+      if (relay?.timer) clearTimeout(relay.timer);
       this.clients.delete(client);
     });
-    ws.on('error', () => undefined);
-    ws.on('message', (raw) => {
+    sock.on('error', () => undefined);
+    sock.on('message', (raw) => {
       let msg: MsgAuth | MsgRequest;
       try {
         msg = JSON.parse(raw.toString());
@@ -220,6 +275,8 @@ export class AgentServer {
         return a.selfUpdate({ url: String(args.url ?? ''), sha256: String(args.sha256 ?? ''), version: String(args.version ?? '') });
       case 'time.sync':
         return a.syncTime();
+      case 'wol.send':
+        return a.sendWol(String(args.mac ?? ''));
       case 'games.list':
         return a.listGames();
       case 'games.libraries':

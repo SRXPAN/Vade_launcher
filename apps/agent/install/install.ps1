@@ -49,6 +49,7 @@ try {
       $j = Get-Content -LiteralPath $cfgFile -Raw | ConvertFrom-Json
       if ($j.clubKey) { $cfg.clubKey = [string]$j.clubKey }
       if ($j.port) { $cfg.port = [int]$j.port }
+      if ($j.relayUrl) { $cfg.relayUrl = [string]$j.relayUrl }
       if ($j.allowFrom -and @($j.allowFrom).Count -gt 0) {
         $cfg.allowFrom = @($j.allowFrom)
       } elseif ($j.adminIp) {
@@ -106,7 +107,9 @@ try {
   Write-Step "Writing $dataDir\agent.json"
   New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
   & icacls.exe $dataDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
-  $json = [ordered]@{ clubKey = $cfg.clubKey; port = $cfg.port; bind = $cfg.bind; allowFrom = @($cfg.allowFrom) } | ConvertTo-Json
+  $out = [ordered]@{ clubKey = $cfg.clubKey; port = $cfg.port; bind = $cfg.bind; allowFrom = @($cfg.allowFrom) }
+  if ($cfg.relayUrl) { $out.relayUrl = $cfg.relayUrl }
+  $json = $out | ConvertTo-Json
   [IO.File]::WriteAllText((Join-Path $dataDir 'agent.json'), $json, (New-Object Text.UTF8Encoding $false))
 
   # ---- the old club_night_sleep.bat task would fight over C:\steamcmd\steamapps

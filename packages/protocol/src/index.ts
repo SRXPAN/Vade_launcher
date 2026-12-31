@@ -5,6 +5,7 @@ export * from './defaults';
 export * from './schedule';
 export * from './validate';
 export * from './lan';
+export * from './relay';
 export * from './resolve';
 export * from './tv';
 export * from './tvRouting';

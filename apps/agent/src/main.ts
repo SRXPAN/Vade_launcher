@@ -6,6 +6,7 @@ import { AgentBeaconSender } from './discovery';
 import { relaxFirewallPin } from './firewall';
 import { installedServicePaths, takeUpdateResult, writeStartedMarker } from './update/selfUpdate';
 import { Logger } from './logger';
+import { RelayClient } from './relay';
 import { AgentServer } from './server';
 import { AgentStore } from './store';
 import { Sys } from './sys';
@@ -92,6 +93,16 @@ async function main(): Promise<void> {
   await agent.init();
   const beacon = new AgentBeaconSender(server.port, store.file.discoveryPort);
   beacon.start();
+  const relay = new RelayClient({
+    clubKey,
+    version: AGENT_VERSION,
+    settings: agent.relaySettings(),
+    attach: (sock) => server.attachVirtual(sock),
+    log: (msg) => log.info(msg),
+  });
+  // The answer to config.apply may travel through the relay: let it leave before reconnecting.
+  agent.on('relay', (s) => setTimeout(() => relay.configure(s), 1500));
+  relay.start();
 
   // Self-update bookkeeping: report the helper's verdict, drop a leftover download, tell the helper we run.
   const update = takeUpdateResult(opts.dataDir);
@@ -106,6 +117,7 @@ async function main(): Promise<void> {
     stopping = true;
     log.info(`Зупинка (${sig})…`);
     beacon.stop();
+    relay.stop();
     await agent.shutdown();
     await server.close();
     process.exit(0);

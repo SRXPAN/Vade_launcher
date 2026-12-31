@@ -4,6 +4,7 @@
  */
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { SealedSecret } from './messages';
+import { normalizeMac } from './validate';
 
 const DOMAIN = 'vade/1';
 
@@ -39,6 +40,22 @@ export function safeEqual(a: string, b: string): boolean {
 /** Per-connection key for sealing secrets such as the Steam password. */
 export function sessionKey(key: string, agentNonce: string, adminNonce: string): Buffer {
   return hmac(key, `${DOMAIN}|session|${agentNonce}|${adminNonce}`);
+}
+
+/** Name of the club's room on the cloud relay: only holders of the club key can find it. */
+export function relayRoom(clubKey: string): string {
+  return hmac(clubKey, 'vade-relay-room/v1').toString('hex');
+}
+
+/** What the relay sees instead of a MAC address: a keyed hash. Null for a malformed MAC. */
+export function relayAgentId(clubKey: string, mac: string): string | null {
+  const norm = normalizeMac(mac);
+  return norm ? hmac(clubKey, `vade-relay-mac/v1:${norm}`).toString('hex').slice(0, 24) : null;
+}
+
+/** End-to-end key of one relay channel; both salts are random, so every channel has its own key. */
+export function relayChannelKey(clubKey: string, adminSalt: string, agentSalt: string): Buffer {
+  return hmac(clubKey, `vade-relay-channel/v1|${adminSalt}|${agentSalt}`);
 }
 
 export function seal(sessKey: Buffer, plaintext: string): SealedSecret {

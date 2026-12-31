@@ -27,6 +27,7 @@ import type { AppInfo, AppUpdateState, BackupStatus } from '../shared/api';
 import { api, errorText } from './api';
 import { fmtDateTime } from './format';
 import { LANGUAGE_LABELS, useI18n, type I18nKey } from './i18n';
+import { RelayStatusLine } from './RelayStatusLine';
 import { useRole } from './role';
 import { SaveBar } from './SaveBar';
 import {
@@ -859,6 +860,23 @@ export function SettingsView({ settings, onSaved, onRestored, info, pcs = NO_PCS
                     </div>
                   </div>
                 </Option>
+                <Option title={tr('relay.title')} desc={tr('relay.desc')} on={draft.relay.enabled} onChange={(v) => update((d) => void (d.relay.enabled = v))}>
+                  <div className="field">
+                    <label>{tr('relay.urlLabel')}</label>
+                    <input
+                      className="input mono"
+                      maxLength={300}
+                      spellCheck={false}
+                      placeholder="https://…"
+                      value={draft.relay.url}
+                      onChange={(e) => update((d) => void (d.relay.url = e.target.value))}
+                    />
+                    <div className="hint" style={{ marginTop: 4 }}>
+                      {tr('relay.urlHint')}
+                    </div>
+                  </div>
+                </Option>
+                <RelayStatusLine />
               </div>
             </section>
 

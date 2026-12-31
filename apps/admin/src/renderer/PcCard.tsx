@@ -1,4 +1,4 @@
-import { Clock, LogOut, StickyNote, TimerOff, User, Wrench } from 'lucide-react';
+import { Clock, Cloud, LogOut, StickyNote, TimerOff, User, Wrench } from 'lucide-react';
 import { memo } from 'react';
 import {
   clockDriftSec,
@@ -137,6 +137,11 @@ function PcCardImpl({
           ) : null}
           {st?.dryRun ? <span className="dim"> · dry-run</span> : null}
         </div>
+        {rt?.via === 'relay' && (
+          <span className="via-cloud" title={tr('relay.badgeTitle')}>
+            <Cloud size={12} /> {tr('relay.badge')}
+          </span>
+        )}
         {occ && (
           <span className={`occ occ-${occ}`} title={occupancyText(rt, tr)}>
             {occ === 'occupied' && <User size={11} strokeWidth={3} />}

@@ -197,6 +197,8 @@ export class AgentUpdater extends EventEmitter<{ status: [AgentUpdateStatus | nu
     if (rt.link !== 'online') return { state: 'skipped', message: L`не в мережі` };
     const from = rt.info?.version ?? '?';
     if (!includeSame && from === src.version) return { state: 'skipped', message: L`вже ${src.version}` };
+    // The new exe is served from this PC over the LAN; the relay carries commands only.
+    if (rt.via === 'relay') throw new Error(L`Через хмарний міст оновлення недоступне — потрібен прямий зв'язок`);
     const addr = host.localAddressOf(id);
     if (!addr) throw new Error(L`невідома адреса адмін-ПК для цього агента`);
 
