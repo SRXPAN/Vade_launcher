@@ -1493,6 +1493,9 @@ describe('forced scenes and the safe fallback', () => {
     expect(resolvePricesView({ showPackages: false, pricesView: 'all' })).toBe('zones');
     const scene = sanitizeScenes([{ id: 'p', name: 'P', type: 'prices', options: { pricesView: 'packages', priceZones: [' VIP  Room ', 'vip room', ''] } }])[0];
     expect(scene.options).toEqual({ pricesView: 'packages', priceZones: ['vip room'] });
+    const layout = (pricesLayout: unknown) => sanitizeScenes([{ id: 'p', name: 'P', type: 'prices', options: { pricesLayout } }])[0].options;
+    expect(layout('table')).toEqual({ pricesLayout: 'table' });
+    for (const other of ['cards', 'x', 1, null]) expect(layout(other)).toBeUndefined();
   });
 });
 

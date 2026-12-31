@@ -155,6 +155,8 @@ const api: VadeApi = {
   onNetworkStatus: subscribe(IPC.networkStatusUpdate),
   relayStatus: () => ipcRenderer.invoke(IPC.relayStatus),
   onRelayStatus: subscribe(IPC.relayStatusUpdate),
+  relayStrangers: () => ipcRenderer.invoke(IPC.relayStrangers),
+  onRelayStrangers: subscribe(IPC.relayStrangersUpdate),
   onPcsChanged: subscribe(IPC.pcsChanged),
   listHistory: () => ipcRenderer.invoke(IPC.historyList),
   onHistoryChanged: subscribe(IPC.historyUpdate),

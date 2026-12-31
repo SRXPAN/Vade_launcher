@@ -355,7 +355,7 @@ function diffPrices(b: SiteContent, a: SiteContent, lang: SiteContentLang, out: 
         out.push({ block: 'prices', tone: 'change', kind: 'ratePrice', side: 'after', el, p: { name, days: text(r1.days, lang), from: rf, to: rt } });
         refs.push({ names: allTexts(za.name), label: name, from: rf, to: rt });
       }
-      if (!same(r0.days, r1.days) || !same(r0.hours, r1.hours)) edited = true;
+      if (!same(r0.days, r1.days) || !same(r0.hours, r1.hours) || !same(r0.blocks, r1.blocks)) edited = true;
     }
     if (!orderKept(matchLists(rb, ra, (r) => idOf(r.days)))) edited = true;
     const restB = zoneRest(zb);

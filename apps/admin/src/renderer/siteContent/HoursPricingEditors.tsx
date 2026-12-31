@@ -1,5 +1,5 @@
-import { CalendarClock, Coins, Plus } from 'lucide-react';
-import { SITE_CONTENT_LIMITS, type SiteContent } from '@vade/protocol';
+import { CalendarClock, Coins, Plus, Trash2 } from 'lucide-react';
+import { SITE_CONTENT_LIMITS, type SiteContent, type SiteContentPriceBlock, type SiteContentZoneRate } from '@vade/protocol';
 import { translate, useI18n } from '../i18n';
 import { Switch } from '../ui';
 import { moveListItem, WEEK_DAYS, type WeekDay } from './helpers';
@@ -180,6 +180,41 @@ export function HoursEditor({ draft, mutate, readOnly }: SectionEditorProps) {
           </div>
         )}
       </section>
+    </div>
+  );
+}
+
+/** Prices of several hours at once (3 h, 5 h): columns of the price table on the TVs. A block without a price is not saved. */
+function RateBlocks({ rate, disabled, t, onChange }: { rate: SiteContentZoneRate; disabled: boolean; t: ReturnType<typeof useI18n>['t']; onChange: (next: SiteContentPriceBlock[]) => void }) {
+  const blocks = rate.blocks ?? [];
+  const used = blocks.map((b) => b.h);
+  const nextHours = [3, 5, 2, 4, 6, 8, 10, 12].find((h) => !used.includes(h)) ?? 24;
+  const patch = (i: number, part: Partial<SiteContentPriceBlock>) => onChange(blocks.map((b, j) => (j === i ? { ...b, ...part } : b)));
+  return (
+    <div className="sc-blocks">
+      <div className="sc-nested-head">
+        <span>{t('siteContent.blocksTitle')}</span>
+        <button type="button" className="btn small" disabled={disabled || blocks.length >= SITE_CONTENT_LIMITS.rateBlocks} onClick={() => onChange([...blocks, { h: nextHours, price: 0 }])}>
+          <Plus size={12} /> {t('siteContent.addBlock')}
+        </button>
+      </div>
+      <span className="hint">{t('siteContent.blocksHint')}</span>
+      {blocks.map((b, i) => (
+        <div key={i} className="sc-block-row">
+          <label>
+            {t('siteContent.blockHours')}
+            <input type="number" step={1} min={2} max={24} className="input mono" value={b.h || ''} disabled={disabled} onChange={(e) => patch(i, { h: Math.trunc(Number(e.target.value)) || 0 })} />
+          </label>
+          <label>
+            {t('siteContent.blockPrice')}
+            <input type="number" step={0.5} min={0} className="input mono" value={b.price || ''} placeholder="—" disabled={disabled} onChange={(e) => patch(i, { price: Number(e.target.value) || 0 })} />
+          </label>
+          <span className="dim">{b.h > 0 && b.price > 0 ? t('siteContent.blockPerHour', { price: Math.round((b.price / b.h) * 100) / 100 }) : ''}</span>
+          <button type="button" className="icon-btn is-danger" disabled={disabled} title={t('siteContent.removeBlock')} onClick={() => onChange(blocks.filter((_, j) => j !== i))}>
+            <Trash2 size={14} />
+          </button>
+        </div>
+      ))}
     </div>
   );
 }
@@ -406,6 +441,19 @@ export function PricingEditor({ draft, mutate, readOnly }: SectionEditorProps) {
                             }
                           />
                         </div>
+                        <RateBlocks
+                          rate={rate}
+                          disabled={readOnly}
+                          t={t}
+                          onChange={(next) =>
+                            mutate((d) => {
+                              const item = d.zones?.[zIdx]?.rates?.[rIdx];
+                              if (!item) return;
+                              if (next.length > 0) item.blocks = next;
+                              else delete item.blocks;
+                            })
+                          }
+                        />
                         <LocalizedInputs
                           label={t('siteContent.rateDays')}
                           value={rate.days}

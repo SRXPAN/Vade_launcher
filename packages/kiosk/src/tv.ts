@@ -33,7 +33,7 @@ import { renderTicker } from './ticker';
 
 /** Brand fonts, loaded after the first picture: a stylesheet in <head> kept a TV without internet blank until it timed out. */
 const FONTS_URL =
-  'https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Unbounded:wght@700;800&display=swap';
+  'https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=JetBrains+Mono:wght@500;700&family=Manrope:wght@500;600;700;800&family=Tektur:wght@700;800&family=Unbounded:wght@700;800&display=swap';
 /** Banners that failed to load are tried again after this time. */
 const BROKEN_MEDIA_RETRY_MS = 5 * 60_000;
 /** The LAN server sends a `ping` event every 25 s: after this long without any event the connection is dead. */

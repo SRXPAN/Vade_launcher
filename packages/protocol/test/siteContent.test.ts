@@ -13,6 +13,7 @@ import {
   deriveSiteDefaultContentUrl,
   MAX_SITE_CONTENT_BYTES,
   MAX_SITE_CONTENT_VERSIONS,
+  keepLocalPriceBlocks,
   mergeSiteContent,
   sanitizeHttpsUrl,
   sanitizeSiteContent,
@@ -356,5 +357,33 @@ describe('siteContent protocol & sanitizer', () => {
       expect(deriveTvConfigUrl(bad), bad).toBeNull();
       expect(deriveMapLayoutUrl(bad), bad).toBeNull();
     }
+  });
+});
+
+describe('price blocks (several hours together)', () => {
+  const content = (blocks?: unknown, days = 'Pn – Czw') =>
+    sanitizeSiteContent({ schemaVersion: 1, zones: [{ name: { pl: 'Standard', uk: 'Стандарт' }, rates: [{ days: { pl: days }, price: 16, blocks }] }] })!;
+  const blocksOf = (c: ReturnType<typeof content>) => c.zones?.[0].rates?.[0].blocks;
+
+  it('keeps whole hours from 2 to 24 with a price, one per length, shortest first', () => {
+    expect(blocksOf(content([{ h: 5, price: 55 }, { h: 3, price: 39.126 }, { h: 3, price: 1 }, { h: 1, price: 9 }, { h: 25, price: 9 }, { h: 4, price: 0 }, { h: '6', price: 9 }, null]))).toEqual([
+      { h: 3, price: 39.13 },
+      { h: 5, price: 55 },
+    ]);
+    expect(blocksOf(content(Array.from({ length: 9 }, (_, i) => ({ h: i + 2, price: 10 }))))).toHaveLength(4);
+    for (const none of [undefined, [], 'x', [{ h: 3 }]]) expect(content(none).zones?.[0].rates?.[0]).not.toHaveProperty('blocks');
+  });
+
+  it('a website that cannot store them does not wipe them; its other prices win', () => {
+    const local = content([{ h: 3, price: 39 }]);
+    const remote = content();
+    remote.zones![0].rates![0].price = 17;
+    const kept = keepLocalPriceBlocks(remote, local);
+    expect(kept.zones?.[0].rates?.[0]).toMatchObject({ price: 17, blocks: [{ h: 3, price: 39 }] });
+    expect(blocksOf(remote)).toBeUndefined();
+    expect(blocksOf(keepLocalPriceBlocks(content(undefined, 'Pt – Nd'), local))).toBeUndefined();
+    const newer = content([{ h: 3, price: 40 }]);
+    expect(keepLocalPriceBlocks(newer, local)).toBe(newer);
+    expect(keepLocalPriceBlocks(remote, null)).toBe(remote);
   });
 });

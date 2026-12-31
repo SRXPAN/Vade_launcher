@@ -6,6 +6,7 @@ import {
   deriveSiteContentVersionsUrl,
   deriveSiteDefaultContentUrl,
   isSecureTokenUrl,
+  keepLocalPriceBlocks,
   MAX_SITE_CONTENT_BYTES,
   mergeSiteContent,
   sanitizeSiteContent,
@@ -177,7 +178,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
     return next;
   }
 
-  private async pullOnce(opts?: { preserveErrorOnFail?: boolean }): Promise<SiteContentPullResult> {
+  private async pullOnce(opts?: { preserveErrorOnFail?: boolean; rollback?: boolean }): Promise<SiteContentPullResult> {
     const started = Date.now();
     const site = this.d.getSiteSettings();
     const defaultUrl = deriveSiteDefaultContentUrl(site.url);
@@ -214,7 +215,9 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
     const apiJson = apiRes.data;
 
     try {
-      const merged = mergeSiteContent(defJson, apiJson);
+      const remote = mergeSiteContent(defJson, apiJson);
+      // A rollback restores the old version as it was; only a plain pull keeps what the website cannot store yet.
+      const merged = opts?.rollback ? remote : keepLocalPriceBlocks(remote, sanitizeSiteContent(this.d.getContent()));
       const saved = this.d.saveContent(merged);
       const rawUpdatedAt =
         typeof apiJson.updatedAt === 'number' && Number.isFinite(apiJson.updatedAt) && apiJson.updatedAt >= 0
@@ -280,8 +283,8 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
     }
 
     try {
-      const merged = sanitizeSiteContent(mergeSiteContent(defRes.data, apiRes.data));
       const localClean = sanitizeSiteContent(this.d.getContent());
+      const merged = sanitizeSiteContent(keepLocalPriceBlocks(mergeSiteContent(defRes.data, apiRes.data), localClean));
       const rawUpdatedAt =
         typeof apiRes.data.updatedAt === 'number' && Number.isFinite(apiRes.data.updatedAt) && apiRes.data.updatedAt >= 0
           ? Math.floor(apiRes.data.updatedAt)
@@ -319,7 +322,8 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
       return { ok: false, code: failed?.code ?? 'bad_response', error: failed?.error, ms: Date.now() - started };
     }
     try {
-      const content = sanitizeSiteContent(mergeSiteContent(defRes.data, apiRes.data));
+      // Blocks an older website cannot store are not a difference the admin could publish away.
+      const content = sanitizeSiteContent(keepLocalPriceBlocks(mergeSiteContent(defRes.data, apiRes.data), sanitizeSiteContent(this.d.getContent())));
       if (!content) return { ok: false, code: 'invalid_content', ms: Date.now() - started };
       const updatedAt =
         typeof apiRes.data.updatedAt === 'number' && Number.isFinite(apiRes.data.updatedAt) && apiRes.data.updatedAt >= 0
@@ -655,7 +659,7 @@ export class SiteContentPublisher extends EventEmitter<{ status: [SiteContentSta
       this.lastError = null;
 
       // Best-effort sync of local store; a transient GET failure must not fail the rollback itself.
-      const pulled = await this.pullOnce({ preserveErrorOnFail: true }).catch(() => ({ ok: false as const }));
+      const pulled = await this.pullOnce({ preserveErrorOnFail: true, rollback: true }).catch(() => ({ ok: false as const }));
       if (!pulled.ok) {
         this.syncState = 'outdated';
         this.checkedAt = nowIso;

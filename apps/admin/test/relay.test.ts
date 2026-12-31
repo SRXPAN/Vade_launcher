@@ -18,6 +18,7 @@ import { AgentUpdater } from '../src/main/agentUpdater';
 import { DeployManager } from '../src/main/deploy';
 import { AgentHub } from '../src/main/hub';
 import { RelayHub, type RelayHubOptions } from '../src/main/relayHub';
+import { RelayStrangers } from '../src/main/relayStrangers';
 import { AdminStore } from '../src/main/store';
 import { wolHelpers } from '../src/main/wol';
 
@@ -336,6 +337,54 @@ describe('hub', () => {
     const h = (id: number, ip: string, display = false) => ({ id, display, ips: [ip] });
     const order = wolHelpers('192.0.2.50', [h(6, '198.51.100.6', true), h(7, '198.51.100.7', true), h(1, '198.51.100.1'), h(2, '192.0.2.2'), h(3, '198.51.100.3', true), h(4, '192.0.2.4', true), h(5, '192.0.2.5')]);
     expect(order.map((x) => x.id)).toEqual([4, 3, 2, 5]);
+  });
+});
+
+describe('agents on the relay that are not in the PC list', () => {
+  const start = async (list: { macs: string[] }, extra: { clubKey?: string } = {}) => {
+    const hub = adminRelay({ macs: () => list.macs, hold: () => true });
+    const s = new RelayStrangers({ relay: hub, macs: () => list.macs, clubKey: () => extra.clubKey ?? key, clientName: 'test' });
+    hub.on('status', () => void s.refresh());
+    await hub.open('02:00:00:00:00:77'); // some listed PC is looked for: that is what connects the admin to the relay
+    return { hub, s };
+  };
+
+  it('introduces itself, and is gone from the notice once its MAC is in the list', async () => {
+    const list = { macs: ['02:00:00:00:00:77'] };
+    const c = agentOnRelay();
+    await until(() => c.connected);
+    const { s } = await start(list);
+    const [found] = await until(() => s.list().length > 0 && s.list());
+    expect(found.hostname).toBe(os.hostname());
+    expect(s.list()).toHaveLength(1);
+    list.macs = [...list.macs, mac];
+    await s.refresh();
+    expect(s.list()).toEqual([]);
+  });
+
+  it('is asked only once and forgotten when it leaves', async () => {
+    const c = agentOnRelay();
+    await until(() => c.connected);
+    const { hub, s } = await start({ macs: ['02:00:00:00:00:77'] });
+    await until(() => s.list().length > 0);
+    let opened = 0;
+    const real = hub.openId.bind(hub);
+    hub.openId = (id) => (opened++, real(id));
+    await s.refresh();
+    expect(opened).toBe(0);
+    c.stop();
+    await until(() => s.list().length === 0);
+  });
+
+  it('a listed PC is not reported, nor an agent that does not prove the club key', async () => {
+    const c = agentOnRelay();
+    await until(() => c.connected);
+    const known = await start({ macs: [mac] });
+    await known.s.refresh();
+    expect(known.s.list()).toEqual([]);
+    const wrong = await start({ macs: ['02:00:00:00:00:77'] }, { clubKey: 'another-key' });
+    await wrong.s.refresh();
+    expect(wrong.s.list()).toEqual([]);
   });
 });
 
