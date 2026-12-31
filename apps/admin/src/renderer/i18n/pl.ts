@@ -1,3 +1,11 @@
+import { shellTexts } from './simple/shell';
+import { pricingTexts } from './simple/pricing';
+import { hoursTexts } from './simple/hours';
+import { promoTexts } from './simple/promo';
+import { streamTexts } from './simple/stream';
+import { bookingGamesTexts } from './simple/bookingGames';
+import { reviewsFaqTexts } from './simple/reviewsFaq';
+import { socialsLinksTexts } from './simple/socialsLinks';
 import type { I18nKey } from './uk';
 
 export const pl: Record<I18nKey, string> = {
@@ -3075,4 +3083,13 @@ export const pl: Record<I18nKey, string> = {
   'trnViz.panelHint': "Mecze na planie sali: kto siedzi przy komputerach i co zmieni start",
 
   'mapui.driftUnits': "s|min|godz.",
+  // Simple website editor
+  ...shellTexts.pl,
+  ...pricingTexts.pl,
+  ...hoursTexts.pl,
+  ...promoTexts.pl,
+  ...streamTexts.pl,
+  ...bookingGamesTexts.pl,
+  ...reviewsFaqTexts.pl,
+  ...socialsLinksTexts.pl,
 };

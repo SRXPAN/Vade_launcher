@@ -1,3 +1,12 @@
+import { shellTexts } from './simple/shell';
+import { pricingTexts } from './simple/pricing';
+import { hoursTexts } from './simple/hours';
+import { promoTexts } from './simple/promo';
+import { streamTexts } from './simple/stream';
+import { bookingGamesTexts } from './simple/bookingGames';
+import { reviewsFaqTexts } from './simple/reviewsFaq';
+import { socialsLinksTexts } from './simple/socialsLinks';
+
 export const uk = {
   // Common & App shell
   'app.name': 'Vade Launcher',
@@ -3072,6 +3081,15 @@ export const uk = {
   'trnViz.panelHint': "Матчі на плані залу: хто зараз за ПК і що зміниться після старту",
 
   'mapui.driftUnits': "с|хв|год",
+  // Simple website editor
+  ...shellTexts.uk,
+  ...pricingTexts.uk,
+  ...hoursTexts.uk,
+  ...promoTexts.uk,
+  ...streamTexts.uk,
+  ...bookingGamesTexts.uk,
+  ...reviewsFaqTexts.uk,
+  ...socialsLinksTexts.uk,
 } as const;
 
 export type I18nKey = keyof typeof uk;

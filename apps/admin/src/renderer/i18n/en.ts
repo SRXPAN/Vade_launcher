@@ -1,3 +1,11 @@
+import { shellTexts } from './simple/shell';
+import { pricingTexts } from './simple/pricing';
+import { hoursTexts } from './simple/hours';
+import { promoTexts } from './simple/promo';
+import { streamTexts } from './simple/stream';
+import { bookingGamesTexts } from './simple/bookingGames';
+import { reviewsFaqTexts } from './simple/reviewsFaq';
+import { socialsLinksTexts } from './simple/socialsLinks';
 import type { I18nKey } from './uk';
 
 export const en: Record<I18nKey, string> = {
@@ -3075,4 +3083,13 @@ export const en: Record<I18nKey, string> = {
   'trnViz.panelHint': "Matches on the hall plan: who is at the PCs and what starting changes",
 
   'mapui.driftUnits': "s|min|h",
+  // Simple website editor
+  ...shellTexts.en,
+  ...pricingTexts.en,
+  ...hoursTexts.en,
+  ...promoTexts.en,
+  ...streamTexts.en,
+  ...bookingGamesTexts.en,
+  ...reviewsFaqTexts.en,
+  ...socialsLinksTexts.en,
 };
