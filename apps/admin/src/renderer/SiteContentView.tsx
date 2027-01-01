@@ -43,8 +43,17 @@ import {
 import { HoursEditor, PricingEditor } from './siteContent/HoursPricingEditors';
 import { BookingGamesEditor, ReviewsFaqEditor, SocialsLinksEditor } from './siteContent/ListsEditors';
 import { PromoEditor, StreamEditor } from './siteContent/PromoStreamEditors';
+import { BookingGamesSimple } from './siteContent/simple/BookingGamesSimple';
+import { HoursSimple } from './siteContent/simple/HoursSimple';
+import { StepsBar } from './siteContent/simple/kit';
+import { PricingSimple } from './siteContent/simple/PricingSimple';
+import { PromoSimple } from './siteContent/simple/PromoSimple';
+import { ReviewsFaqSimple } from './siteContent/simple/ReviewsFaqSimple';
+import { SocialsLinksSimple } from './siteContent/simple/SocialsLinksSimple';
+import { StreamSimple } from './siteContent/simple/StreamSimple';
 import { SiteContentPreview } from './siteContent/SiteContentPreview';
 import { ConfirmDialog, LoadFailed, Modal, PageHead, useToast } from './ui';
+import { useViewMode } from './viewMode';
 import { useEntityDraft } from './useDraft';
 import { SiteViz } from './viz/SiteViz';
 
@@ -102,6 +111,8 @@ export function SiteContentView({ settings, pcs, runtimes, initialSection = 'hou
   const [confirmPull, setConfirmPull] = useState(false);
   const [publishNote, setPublishNote] = useState('');
   const [activeSection, setActiveSection] = useState<ContentSectionId>(initialSection);
+
+  const { simple } = useViewMode();
 
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [versionsLoading, setVersionsLoading] = useState(false);
@@ -324,9 +335,11 @@ export function SiteContentView({ settings, pcs, runtimes, initialSection = 'hou
   return (
     <div className={`page sc-page ${dirty ? 'has-savebar' : ''}`}>
       <PageHead hint={t('siteContent.subtitle')}>
-        <span className={overLimit ? 'badge st-error' : 'pill'} title={t('siteContent.payloadLimitHint')}>
-          {t('siteContent.sizeOfLimitKb', { size: payloadKb, max: maxKb })}
-        </span>
+        {(!simple || overLimit) && (
+          <span className={overLimit ? 'badge st-error' : 'pill'} title={t('siteContent.payloadLimitHint')}>
+            {t('siteContent.sizeOfLimitKb', { size: payloadKb, max: maxKb })}
+          </span>
+        )}
       </PageHead>
 
       {!isOwner && (
@@ -345,8 +358,21 @@ export function SiteContentView({ settings, pcs, runtimes, initialSection = 'hou
 
       {saveError && <div className="errors">{saveError}</div>}
 
+      {simple && (
+        <StepsBar
+          dirty={dirty}
+          saving={saving}
+          published={status?.syncState === 'synced'}
+          publishing={publishing}
+          canSave={isOwner}
+          canPublish={isOwner && !!siteEndpointUrl && !overLimit}
+          onSave={save}
+          onPublish={openPublishPreview}
+        />
+      )}
+
       {/* Top Sync & Actions Bar */}
-      <div className="section sc-status-bar">
+      {!simple && <div className="section sc-status-bar">
         <div className="sc-status-left">
           <span className={`badge ${syncBadge.cls}`}>
             <span className="dot" />
@@ -412,7 +438,7 @@ export function SiteContentView({ settings, pcs, runtimes, initialSection = 'hou
             {t('siteContent.versionsBtn')}
           </button>
         </div>
-      </div>
+      </div>}
 
       {/* Section Subtabs */}
       <div className="sc-subtabs" role="tablist">
@@ -430,7 +456,7 @@ export function SiteContentView({ settings, pcs, runtimes, initialSection = 'hou
             >
               <Icon size={14} />
               <span>{t(sec.labelKey)}</span>
-              {missingCount > 0 && (
+              {!simple && missingCount > 0 && (
                 <span className="sc-subtab-badge" title={t('siteContent.missingTranslationsHint')}>
                   {missingCount}
                 </span>
@@ -443,6 +469,19 @@ export function SiteContentView({ settings, pcs, runtimes, initialSection = 'hou
       {/* 2-Column Workspace: Editor + Live Site Preview */}
       <div className="sc-workspace">
         <div className="sc-editor-col">
+          {simple && (
+            <>
+              {activeSection === 'hours' && <HoursSimple draft={draft} mutate={mutate} readOnly={!isOwner} />}
+              {activeSection === 'pricing' && <PricingSimple draft={draft} mutate={mutate} readOnly={!isOwner} />}
+              {activeSection === 'promo' && <PromoSimple draft={draft} mutate={mutate} readOnly={!isOwner} onOpenTvTab={onOpenTvTab} />}
+              {activeSection === 'stream' && <StreamSimple draft={draft} mutate={mutate} readOnly={!isOwner} onSetLive={handleSetLive} liveBusy={liveBusy || publishing} />}
+              {activeSection === 'bookingGames' && <BookingGamesSimple draft={draft} mutate={mutate} readOnly={!isOwner} settings={settings} pcs={pcs} runtimes={runtimes} />}
+              {activeSection === 'reviewsFaq' && <ReviewsFaqSimple draft={draft} mutate={mutate} readOnly={!isOwner} />}
+              {activeSection === 'socialsLinks' && <SocialsLinksSimple draft={draft} mutate={mutate} readOnly={!isOwner} />}
+            </>
+          )}
+          {!simple && (
+            <>
           {activeSection === 'hours' && <HoursEditor draft={draft} mutate={mutate} readOnly={!isOwner} />}
           {activeSection === 'pricing' && <PricingEditor draft={draft} mutate={mutate} readOnly={!isOwner} />}
           {activeSection === 'promo' && (
@@ -471,9 +510,11 @@ export function SiteContentView({ settings, pcs, runtimes, initialSection = 'hou
           {activeSection === 'socialsLinks' && (
             <SocialsLinksEditor draft={draft} mutate={mutate} readOnly={!isOwner} />
           )}
+            </>
+          )}
 
           {/* Bottom Publish + Version History Footer */}
-          <section className="section sc-publish-footer">
+          {!simple && <section className="section sc-publish-footer">
             <div className="sc-publish-row">
               <div className="field" style={{ flex: 1, minWidth: 200 }}>
                 <label>{t('siteContent.versionNoteLabel')}</label>
@@ -506,7 +547,7 @@ export function SiteContentView({ settings, pcs, runtimes, initialSection = 'hou
                 </button>
               </div>
             </div>
-          </section>
+          </section>}
         </div>
 
         <div className="sc-preview-col">

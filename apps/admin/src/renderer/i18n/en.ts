@@ -1,3 +1,20 @@
+import { shellTexts } from './simple/shell';
+import { pricingTexts } from './simple/pricing';
+import { hoursTexts } from './simple/hours';
+import { promoTexts } from './simple/promo';
+import { streamTexts } from './simple/stream';
+import { bookingGamesTexts } from './simple/bookingGames';
+import { reviewsFaqTexts } from './simple/reviewsFaq';
+import { socialsLinksTexts } from './simple/socialsLinks';
+import { pcsTabTexts } from './simple/tabs/pcs';
+import { gamesTabTexts } from './simple/tabs/games';
+import { scheduleTabTexts } from './simple/tabs/schedule';
+import { historyTabTexts } from './simple/tabs/history';
+import { mediaTabTexts } from './simple/tabs/media';
+import { tvTabTexts } from './simple/tabs/tv';
+import { tournamentsTabTexts } from './simple/tabs/tournaments';
+import { rulesTabTexts } from './simple/tabs/rules';
+import { settingsTabTexts } from './simple/tabs/settings';
 import type { I18nKey } from './uk';
 
 export const en: Record<I18nKey, string> = {
@@ -3034,6 +3051,7 @@ export const en: Record<I18nKey, string> = {
   'tv.prices.layoutTable': "Table",
   'tv.prices.layoutCards': "Cards",
   'tv.prices.noBlocks': "To get columns for 3 and 5 hours, add their prices: Club website → Content → Prices.",
+  'tv.screensCopyUrl': "Copy the screen address",
   'tv.prices.viewAll': "Zones & packages",
   'tv.prices.viewZones': "Zones only",
   'tv.prices.viewPackages': "Packages only",
@@ -3075,4 +3093,22 @@ export const en: Record<I18nKey, string> = {
   'trnViz.panelHint': "Matches on the hall plan: who is at the PCs and what starting changes",
 
   'mapui.driftUnits': "s|min|h",
+  // Simple website editor
+  ...shellTexts.en,
+  ...pricingTexts.en,
+  ...hoursTexts.en,
+  ...promoTexts.en,
+  ...streamTexts.en,
+  ...bookingGamesTexts.en,
+  ...reviewsFaqTexts.en,
+  ...socialsLinksTexts.en,
+  ...pcsTabTexts.en,
+  ...gamesTabTexts.en,
+  ...scheduleTabTexts.en,
+  ...historyTabTexts.en,
+  ...mediaTabTexts.en,
+  ...tvTabTexts.en,
+  ...tournamentsTabTexts.en,
+  ...rulesTabTexts.en,
+  ...settingsTabTexts.en,
 };

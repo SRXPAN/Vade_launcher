@@ -1,0 +1,304 @@
+/* Simple editor of the social icons and link buttons: both look like on the website. */
+.ez-socialsLinks-wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  /* the open panel takes a whole row under its tile, the tiles after it fill the row above */
+  grid-auto-flow: row dense;
+  gap: 10px;
+}
+.ez-socialsLinks-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 16px 10px 12px;
+  border: 2px dashed var(--border-strong);
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.ez-socialsLinks-tile strong {
+  font-size: 15px;
+  color: var(--text-secondary);
+}
+.ez-socialsLinks-tile > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  max-width: 100%;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.ez-socialsLinks-tile > span svg {
+  flex: none;
+}
+.ez-socialsLinks-tile > span span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ez-socialsLinks-tile.is-on {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.ez-socialsLinks-tile.is-on strong {
+  color: var(--text-primary);
+}
+.ez-socialsLinks-tile.is-warn {
+  border-color: var(--warn);
+  background: var(--warn-soft);
+}
+.ez-socialsLinks-tile.is-warn > span svg {
+  color: var(--warn);
+}
+.ez-socialsLinks-tile:hover,
+.ez-socialsLinks-tile.is-open {
+  border-color: var(--accent-2);
+}
+.ez-socialsLinks-tile.is-open {
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.ez-socialsLinks-panel {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px;
+  border: 2px solid var(--accent-2);
+  border-radius: 14px;
+  background: var(--bg-app);
+}
+.ez-socialsLinks-panel > .ez-note {
+  width: 100%;
+}
+.ez-socialsLinks-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+}
+.ez-socialsLinks-entry + .ez-socialsLinks-entry {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.ez-socialsLinks-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.ez-socialsLinks-field > label,
+.ez-socialsLinks-label {
+  font-size: 14px;
+  font-weight: 600;
+}
+.ez-socialsLinks-opens {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 40px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.ez-socialsLinks-opens > span {
+  min-width: 0;
+}
+.ez-socialsLinks-opens > svg {
+  flex: none;
+  color: var(--ok);
+}
+.ez-socialsLinks-opens.is-empty {
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+.btn.ez-socialsLinks-btn {
+  height: auto;
+  min-height: 40px;
+  text-decoration: none;
+  white-space: normal;
+}
+.ez-note .ez-socialsLinks-btn {
+  display: flex;
+  margin-top: 10px;
+}
+.ez-note .ez-socialsLinks-btn svg {
+  margin-top: 0;
+  color: inherit;
+}
+
+.ez-socialsLinks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ez-socialsLinks-list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+}
+.ez-socialsLinks-face {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 70px;
+  padding: 10px 16px 10px 10px;
+  border: 2px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+}
+button.ez-socialsLinks-face {
+  cursor: pointer;
+}
+button.ez-socialsLinks-face:hover {
+  border-color: var(--accent-2);
+}
+.ez-socialsLinks-face.is-warn {
+  border-color: var(--warn);
+}
+.ez-socialsLinks-face.is-open {
+  align-items: flex-start;
+}
+.ez-socialsLinks-face > svg {
+  flex: none;
+  color: var(--text-muted);
+}
+.ez-socialsLinks-ico {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.ez-socialsLinks-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+.ez-socialsLinks-body strong {
+  font-size: 16px;
+  color: var(--text-primary);
+}
+.ez-socialsLinks-to {
+  overflow-wrap: anywhere;
+}
+.ez-socialsLinks-to svg {
+  margin-right: 5px;
+  color: var(--warn);
+  vertical-align: -2px;
+}
+.ez-socialsLinks-title {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-primary);
+}
+.ez-socialsLinks-order {
+  display: flex;
+  gap: 6px;
+  padding-top: 13px;
+}
+.ez-socialsLinks-order .btn {
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+.ez-socialsLinks-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 14px;
+  border: 2px solid var(--accent-2);
+  border-radius: 18px;
+  background: var(--bg-app);
+}
+.ez-socialsLinks-pics {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+  gap: 8px;
+}
+.ez-socialsLinks-pic {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 52px;
+  padding: 0;
+  border: 2px solid var(--border);
+  border-radius: 13px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.ez-socialsLinks-pic.is-on {
+  border-color: var(--accent-2);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.ez-socialsLinks-tick {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+}
+.ez-socialsLinks-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.ez-socialsLinks-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 64px;
+  border: 2px dashed var(--accent-2);
+  border-radius: 16px;
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ez-socialsLinks-add:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+:is(.ez-socialsLinks-pic, .ez-socialsLinks-add):disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+:is(.ez-socialsLinks-tile, .ez-socialsLinks-face, .ez-socialsLinks-pic, .ez-socialsLinks-add):focus-visible {
+  outline: 3px solid var(--accent-2);
+  outline-offset: 2px;
+}
+@media (max-width: 620px) {
+  .ez-socialsLinks-list > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ez-socialsLinks-order {
+    padding-top: 0;
+  }
+}

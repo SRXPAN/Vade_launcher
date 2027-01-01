@@ -1,3 +1,20 @@
+import { shellTexts } from './simple/shell';
+import { pricingTexts } from './simple/pricing';
+import { hoursTexts } from './simple/hours';
+import { promoTexts } from './simple/promo';
+import { streamTexts } from './simple/stream';
+import { bookingGamesTexts } from './simple/bookingGames';
+import { reviewsFaqTexts } from './simple/reviewsFaq';
+import { socialsLinksTexts } from './simple/socialsLinks';
+import { pcsTabTexts } from './simple/tabs/pcs';
+import { gamesTabTexts } from './simple/tabs/games';
+import { scheduleTabTexts } from './simple/tabs/schedule';
+import { historyTabTexts } from './simple/tabs/history';
+import { mediaTabTexts } from './simple/tabs/media';
+import { tvTabTexts } from './simple/tabs/tv';
+import { tournamentsTabTexts } from './simple/tabs/tournaments';
+import { rulesTabTexts } from './simple/tabs/rules';
+import { settingsTabTexts } from './simple/tabs/settings';
 import type { I18nKey } from './uk';
 
 export const pl: Record<I18nKey, string> = {
@@ -3034,6 +3051,7 @@ export const pl: Record<I18nKey, string> = {
   'tv.prices.layoutTable': "Tabela",
   'tv.prices.layoutCards': "Karty",
   'tv.prices.noBlocks': "Aby tabela miała kolumny 3 i 5 godzin, dodaj ich ceny: „Strona klubu” → „Treść” → „Ceny”.",
+  'tv.screensCopyUrl': "Skopiuj adres ekranu",
   'tv.prices.viewAll': "Strefy i pakiety",
   'tv.prices.viewZones': "Tylko strefy",
   'tv.prices.viewPackages': "Tylko pakiety",
@@ -3075,4 +3093,22 @@ export const pl: Record<I18nKey, string> = {
   'trnViz.panelHint': "Mecze na planie sali: kto siedzi przy komputerach i co zmieni start",
 
   'mapui.driftUnits': "s|min|godz.",
+  // Simple website editor
+  ...shellTexts.pl,
+  ...pricingTexts.pl,
+  ...hoursTexts.pl,
+  ...promoTexts.pl,
+  ...streamTexts.pl,
+  ...bookingGamesTexts.pl,
+  ...reviewsFaqTexts.pl,
+  ...socialsLinksTexts.pl,
+  ...pcsTabTexts.pl,
+  ...gamesTabTexts.pl,
+  ...scheduleTabTexts.pl,
+  ...historyTabTexts.pl,
+  ...mediaTabTexts.pl,
+  ...tvTabTexts.pl,
+  ...tournamentsTabTexts.pl,
+  ...rulesTabTexts.pl,
+  ...settingsTabTexts.pl,
 };

@@ -1,3 +1,21 @@
+import { shellTexts } from './simple/shell';
+import { pricingTexts } from './simple/pricing';
+import { hoursTexts } from './simple/hours';
+import { promoTexts } from './simple/promo';
+import { streamTexts } from './simple/stream';
+import { bookingGamesTexts } from './simple/bookingGames';
+import { reviewsFaqTexts } from './simple/reviewsFaq';
+import { socialsLinksTexts } from './simple/socialsLinks';
+import { pcsTabTexts } from './simple/tabs/pcs';
+import { gamesTabTexts } from './simple/tabs/games';
+import { scheduleTabTexts } from './simple/tabs/schedule';
+import { historyTabTexts } from './simple/tabs/history';
+import { mediaTabTexts } from './simple/tabs/media';
+import { tvTabTexts } from './simple/tabs/tv';
+import { tournamentsTabTexts } from './simple/tabs/tournaments';
+import { rulesTabTexts } from './simple/tabs/rules';
+import { settingsTabTexts } from './simple/tabs/settings';
+
 export const uk = {
   // Common & App shell
   'app.name': 'Vade Launcher',
@@ -3031,6 +3049,7 @@ export const uk = {
   'tv.prices.layoutTable': "Таблиця",
   'tv.prices.layoutCards': "Картки",
   'tv.prices.noBlocks': "Щоб у таблиці були колонки 3 і 5 годин, додайте їх ціни: «Сайт клубу» → «Контент» → «Ціни».",
+  'tv.screensCopyUrl': "Скопіювати адресу екрана",
   'tv.prices.viewAll': "Зони та пакети",
   'tv.prices.viewZones': "Лише зони",
   'tv.prices.viewPackages': "Лише пакети",
@@ -3072,6 +3091,24 @@ export const uk = {
   'trnViz.panelHint': "Матчі на плані залу: хто зараз за ПК і що зміниться після старту",
 
   'mapui.driftUnits': "с|хв|год",
+  // Simple website editor
+  ...shellTexts.uk,
+  ...pricingTexts.uk,
+  ...hoursTexts.uk,
+  ...promoTexts.uk,
+  ...streamTexts.uk,
+  ...bookingGamesTexts.uk,
+  ...reviewsFaqTexts.uk,
+  ...socialsLinksTexts.uk,
+  ...pcsTabTexts.uk,
+  ...gamesTabTexts.uk,
+  ...scheduleTabTexts.uk,
+  ...historyTabTexts.uk,
+  ...mediaTabTexts.uk,
+  ...tvTabTexts.uk,
+  ...tournamentsTabTexts.uk,
+  ...rulesTabTexts.uk,
+  ...settingsTabTexts.uk,
 } as const;
 
 export type I18nKey = keyof typeof uk;

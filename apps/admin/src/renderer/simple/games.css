@@ -1,0 +1,316 @@
+/* Simple "games" tab: classes start with .ez-games- */
+:is(.ez-games, .ez-games-win, .ez-games-foot) .btn {
+  height: auto;
+  min-height: 44px;
+  font-size: 15px;
+}
+:is(.ez-games, .ez-games-win) :is(ul, h3, h4) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ez-games-win {
+  font-size: 15px;
+}
+.ez-games-win h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 16px;
+}
+
+/* what was checked, search */
+.ez-games-info,
+.ez-games-info > div,
+.ez-games-info span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.ez-games-info > div {
+  flex: 1;
+  min-width: 220px;
+}
+.ez-games-info .ez-small {
+  font-size: 14px;
+}
+.ez-games-search label {
+  display: block;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+.ez-games-search > div {
+  position: relative;
+  display: flex;
+  gap: 8px;
+}
+.ez-games-search > div > svg {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+.ez-games-search .input {
+  padding-left: 44px;
+}
+
+/* games */
+.ez-games-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 12px;
+}
+.ez-games-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 2px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-elevated);
+}
+.ez-games-tile.is-missing {
+  border-color: var(--warn);
+}
+.ez-games-tile .btn {
+  justify-content: center;
+  margin-top: auto;
+}
+.ez-games-name {
+  font-size: 17px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.ez-games-where {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 15px;
+}
+:is(.ez-games-where, .ez-games-disk, .ez-games-left, .ez-games-run) svg {
+  flex: none;
+}
+:is(.is-all, .is-ok) > svg,
+.ez-games-tile.is-all .ez-games-where > svg {
+  color: var(--ok);
+}
+.ez-games-where.is-bad > svg,
+.ez-games-tile.is-missing .ez-games-where > svg {
+  color: var(--warn);
+}
+.ez-games-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ez-games-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+}
+.ez-games-row > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 200px;
+}
+.ez-games-row .ez-small,
+.ez-games-tile .ez-small {
+  font-size: 14px;
+}
+.ez-games-more.btn {
+  align-self: flex-start;
+}
+
+/* PCs and disks */
+.ez-games-pcs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 12px;
+}
+.ez-games-pc {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 92px;
+  padding: 14px 16px;
+  border: 2px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ez-games-pc > strong {
+  font-size: 20px;
+}
+.ez-games-pc.is-off {
+  border-style: dashed;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: default;
+}
+.ez-games-pc:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.ez-games-disk {
+  --c: var(--ok);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 15px;
+}
+.ez-games-disk.is-warn {
+  --c: var(--warn);
+}
+.ez-games-disk.is-crit {
+  --c: var(--err);
+}
+.ez-games-disk > span:last-child {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.ez-games-disk svg {
+  color: var(--c);
+}
+.ez-games-bar {
+  display: block;
+  height: 14px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg-surface);
+}
+.ez-games-bar i {
+  display: block;
+  height: 100%;
+  background: var(--c);
+}
+.ez-games-kept,
+.ez-games-p,
+.ez-games-big {
+  margin: 0;
+  line-height: 1.5;
+}
+.ez-games-kept {
+  color: var(--text-secondary);
+}
+.ez-games-big {
+  font-size: 18px;
+}
+
+/* before an install or a removal */
+.ez-games-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.ez-games-pick-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--text-secondary);
+}
+.ez-games-pick {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 8px;
+}
+.ez-games-pick button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 62px;
+  padding: 8px;
+  border: 2px dashed var(--border-strong);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.ez-games-pick button.is-on {
+  border: 2px solid var(--accent-2);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+.ez-games-pick button > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ez-games-pick strong {
+  font-size: 20px;
+}
+.ez-games-left {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+}
+.ez-games-left > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* what came of it */
+.ez-games-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  border: 2px solid var(--accent);
+  border-radius: 14px;
+  background: var(--bg-surface);
+}
+.ez-games-run-rows {
+  flex: 1;
+  min-width: 260px;
+}
+.ez-games-run :is(h3, p) {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 16px;
+}
+.ez-games-run h3 {
+  font-size: 18px;
+}
+.ez-games-run p {
+  margin: 6px 0;
+}
+.ez-games-run .is-bad svg {
+  color: var(--err);
+}
+.ez-games-run .is-warn svg {
+  color: var(--warn);
+}
+:is(.ez-games-pc, .ez-games-pick button):focus-visible {
+  outline: 3px solid var(--accent-2);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.ez-games, .ez-games-win) .spin {
+    animation: none;
+  }
+}
