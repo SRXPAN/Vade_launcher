@@ -1,6 +1,6 @@
 {
   "name": "@vade/relay",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "private": true,
   "description": "Cloudflare Worker: backup link between the admin app and the agents (cloud relay)",
   "type": "module",
@@ -9,6 +9,6 @@
     "set-room": "node scripts/setRoom.mjs"
   },
   "devDependencies": {
-    "@vade/protocol": "0.12.0"
+    "@vade/protocol": "0.13.0"
   }
 }
