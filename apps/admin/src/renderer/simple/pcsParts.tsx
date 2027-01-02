@@ -28,6 +28,7 @@ import { fmtTime, occupancyOf } from '../format';
 import { useI18n, type I18nKey } from '../i18n';
 import { Modal, useToast } from '../ui';
 import { isFinishedStep, trackedWave, type TrackedRun } from '../viz/pcsPlan';
+import { HallLegend, HallMini, useHallLayout, type HallPcLook, type HallTone } from '../viz/HallMini';
 import { EasyNote } from './kit';
 import { bulkPlan, failKind, idleMinutes, MESSAGE_MAX, MESSAGE_SEC, reservationOf, type BulkAction, type EasyPc, type EasyState, type FailKind, type HallData, type IssueKind } from './pcsModel';
 
@@ -162,22 +163,30 @@ export function BulkDialog({ action, hall, preselect, onRun, onClose }: { action
 
 /* ---------- one PC ---------- */
 
+/** The question asked before a command that takes the PC away from whoever sits at it. */
+const ASK_TEXT: Record<'shutdown' | 'restart' | 'sleep', { icon: LucideIcon; title: I18nKey; will: I18nKey; yes: I18nKey; force: I18nKey }> = {
+  shutdown: { icon: PowerOff, title: 'ez.pcs.askOff', will: 'ez.pcs.willOff', yes: 'ez.pcs.yesOff', force: 'ez.pcs.forceOff' },
+  restart: { icon: RotateCcw, title: 'ez.pcs.askRestart', will: 'ez.pcs.willRestart', yes: 'ez.pcs.yesRestart', force: 'ez.pcs.forceRestart' },
+  sleep: { icon: Moon, title: 'ez.pcs.askSleep', will: 'ez.pcs.willSleep', yes: 'ez.pcs.yesSleep', force: 'ez.pcs.forceSleep' },
+};
+
 interface PanelProps {
   item: EasyPc;
   rt: PcRuntime | undefined;
   hall: HallData;
   busy: boolean;
-  onRun: (action: 'wake' | 'shutdown' | 'restart' | 'cancel-power', id: number) => void;
+  onRun: (action: 'wake' | 'shutdown' | 'restart' | 'sleep' | 'cancel-power', id: number) => void;
   onMessage: () => void;
   onNote: () => void;
+  onReserve: () => void;
   onFixHz: () => void;
   onClose: () => void;
 }
 
 /** One PC in words, with the few things done to it every day. Turning off and restarting ask once more, in the same window. */
-export function PcPanel({ item: { pc, state, issues }, rt, hall, busy, onRun, onMessage, onNote, onFixHz, onClose }: PanelProps) {
+export function PcPanel({ item: { pc, state, issues }, rt, hall, busy, onRun, onMessage, onNote, onReserve, onFixHz, onClose }: PanelProps) {
   const { t, locale } = useI18n();
-  const [asking, setAsking] = useState<'shutdown' | 'restart' | null>(null);
+  const [asking, setAsking] = useState<'shutdown' | 'restart' | 'sleep' | null>(null);
   const online = rt?.link === 'online';
   const occ = occupancyOf(rt);
   const { icon: Icon, text } = STATE_LOOK[state];
@@ -196,10 +205,11 @@ export function PcPanel({ item: { pc, state, issues }, rt, hall, busy, onRun, on
   );
 
   if (ask) {
-    const AskIcon = ask === 'shutdown' ? PowerOff : RotateCcw;
+    const words = ASK_TEXT[ask];
+    const AskIcon = words.icon;
     return (
       <Modal
-        title={t(ask === 'shutdown' ? 'ez.pcs.askOff' : 'ez.pcs.askRestart', { id: pc.id })}
+        title={t(words.title, { id: pc.id })}
         icon={<AskIcon size={20} color="var(--err)" />}
         onClose={onClose}
         footer={
@@ -216,7 +226,7 @@ export function PcPanel({ item: { pc, state, issues }, rt, hall, busy, onRun, on
                 onRun(ask, pc.id);
               }}
             >
-              <AskIcon size={18} /> {occ === 'occupied' ? t(ask === 'shutdown' ? 'ez.pcs.forceOff' : 'ez.pcs.forceRestart') : t(ask === 'shutdown' ? 'ez.pcs.yesOff' : 'ez.pcs.yesRestart')}
+              <AskIcon size={18} /> {t(occ === 'occupied' ? words.force : words.yes)}
             </button>
           </div>
         }
@@ -226,7 +236,7 @@ export function PcPanel({ item: { pc, state, issues }, rt, hall, busy, onRun, on
           {occ !== 'occupied' && occ !== 'free' && <EasyNote tone="warn">{t('ez.pcs.warnMaybe')}</EasyNote>}
           {booked.active && <EasyNote tone="warn">{t('ez.pcs.warnBooked')}</EasyNote>}
           {working && <EasyNote tone="warn">{t('ez.pcs.warnWork')}</EasyNote>}
-          <p className="ez-pcs-big">{t(ask === 'shutdown' ? 'ez.pcs.willOff' : 'ez.pcs.willRestart')}</p>
+          <p className="ez-pcs-big">{t(words.will)}</p>
         </div>
       </Modal>
     );
@@ -250,7 +260,8 @@ export function PcPanel({ item: { pc, state, issues }, rt, hall, busy, onRun, on
               {t(ISSUE_TEXT[i.kind].what)}
               {i.detail && ` (${i.detail})`}.
             </strong>{' '}
-            {t(ISSUE_TEXT[i.kind].todo)}
+            {/* In the window of the PC itself "open it here" would make no sense. */}
+            {t(i.kind === 'hz' && occ === 'free' ? 'ez.pcs.hzDoHere' : ISSUE_TEXT[i.kind].todo)}
             {/* The picture blinks while the frequency changes: not in the middle of somebody's game. */}
             {i.kind === 'hz' && occ === 'free' && (
               <button type="button" className="btn ez-pcs-fix" disabled={busy} onClick={onFixHz}>
@@ -268,8 +279,10 @@ export function PcPanel({ item: { pc, state, issues }, rt, hall, busy, onRun, on
             <>
               {big(<RotateCcw size={26} />, t('ez.pcs.restart'), () => setAsking('restart'))}
               {big(<PowerOff size={26} />, t('ez.pcs.turnOff'), () => setAsking('shutdown'), 'is-danger')}
+              {big(<Moon size={26} />, t('ez.pcs.sleep'), () => setAsking('sleep'))}
             </>
           ) : null}
+          {big(<CalendarClock size={26} />, t(booked.active ? 'ez.pcs.booking' : 'ez.pcs.book'), onReserve)}
           {big(<Wrench size={26} />, t(pc.serviceNote?.outOfService ? 'ez.pcs.repaired' : 'ez.pcs.broken'), onNote)}
         </div>
       </div>
@@ -405,6 +418,61 @@ export function RunResult({ run, runtimes, nowMs, onRetry, onClose }: { run: Tra
         </button>
       )}
     </section>
+  );
+}
+
+/* ---------- the floor plan ---------- */
+
+const PLAN_TONE: Record<EasyState, HallTone> = {
+  free: 'free',
+  busy: 'busy',
+  reserved: 'violet',
+  asleep: 'violet',
+  maybe: 'warn',
+  work: 'warn',
+  starting: 'warn',
+  leaving: 'warn',
+  repair: 'err',
+  lost: 'err',
+  off: 'off',
+};
+
+/** The club's own floor plan with every PC in its colour. PCs the plan does not have yet stand under it as tiles. */
+export function HallPlan({ list, onOpen }: { list: EasyPc[]; onOpen: (id: number) => void }) {
+  const { t } = useI18n();
+  const layout = useHallLayout();
+  const looks: Record<number, HallPcLook> = {};
+  for (const { pc, state, issues } of list) {
+    looks[pc.id] = {
+      tone: PLAN_TONE[state],
+      dashed: state === 'off' || state === 'asleep',
+      badge: issues.length > 0 ? '!' : undefined,
+      badgeTone: 'err',
+      title: `${t('common.pcNum', { id: pc.id })}: ${t(STATE_LOOK[state].word)}`,
+    };
+  }
+  const placed = new Set((layout?.pcs ?? []).map((p) => p.id));
+  const missing = layout ? list.filter((x) => !placed.has(x.pc.id)) : [];
+  const legend = [...new Map(list.map((x) => [PLAN_TONE[x.state], { tone: PLAN_TONE[x.state], label: t(STATE_LOOK[x.state].word), dashed: x.state === 'off' || x.state === 'asleep' }])).values()];
+  return (
+    <div className="ez-pcs-plan">
+      <HallMini
+        looks={looks}
+        layout={layout}
+        maxHeight="62vh"
+        onPick={(id) => {
+          if (list.some((x) => x.pc.id === id)) onOpen(id);
+        }}
+      />
+      <HallLegend items={legend} />
+      {missing.length > 0 && (
+        <div className="ez-pcs-grid">
+          {missing.map((item) => (
+            <PcTile key={item.pc.id} item={item} onOpen={() => onOpen(item.pc.id)} />
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

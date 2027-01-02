@@ -71,10 +71,78 @@
   background: var(--warn-soft);
 }
 
+/* How full the hall is, at a glance: one stripe, a part per state */
+.ez-pcs-bar {
+  display: flex;
+  gap: 3px;
+  height: 10px;
+  margin-top: -6px;
+}
+.ez-pcs-bar i {
+  flex-basis: 0;
+  min-width: 6px;
+  border-radius: 999px;
+  background: var(--tone-offline);
+}
+.ez-pcs-bar .is-free {
+  background: var(--tone-free);
+}
+.ez-pcs-bar .is-busy {
+  background: var(--tone-busy);
+}
+.ez-pcs-bar :is(.is-reserved, .is-asleep) {
+  background: var(--tone-sleep);
+}
+.ez-pcs-bar :is(.is-maybe, .is-work, .is-starting, .is-leaving) {
+  background: var(--tone-work);
+}
+.ez-pcs-bar :is(.is-lost, .is-repair) {
+  background: var(--tone-error);
+}
+.ez-pcs-bar .is-off {
+  background: var(--border-strong);
+}
+
+/* four big buttons: one row, or two by two; never three and a lonely one */
 .ez-pcs-quicks {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+@media (min-width: 1280px) {
+  .ez-pcs-quicks {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.ez-pcs-views {
+  display: flex;
+  gap: 6px;
+}
+.ez-pcs-views button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 2px solid var(--border);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.ez-pcs-views button.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+.ez-pcs-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ez-pcs-plan .viz-hall {
+  width: 100%;
 }
 .ez-pcs-quick {
   display: flex;
@@ -360,7 +428,7 @@
   text-align: left;
   white-space: normal;
 }
-:is(.ez-pcs-quick, .ez-pcs-tile, .ez-pcs-act, .ez-pcs-pick button):focus-visible {
+:is(.ez-pcs-quick, .ez-pcs-tile, .ez-pcs-act, .ez-pcs-pick button, .ez-pcs-views button):focus-visible {
   outline: 3px solid var(--accent-2);
   outline-offset: 2px;
 }

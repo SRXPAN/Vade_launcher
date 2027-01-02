@@ -2,7 +2,8 @@
    The frames draw the club website, which is dark whatever the admin theme is, so they use the site's own
    colours; markers: cyan = new / changed (after frame), pink = disappears (now frame). */
 
-.sv-modal {
+/* Two classes: styles.css loads after this file, so a lone .sv-modal would lose to .modal width. */
+.modal.sv-modal {
   width: min(1440px, calc(100vw - 24px));
   max-height: calc(100vh - 24px);
 }

@@ -520,6 +520,28 @@ textarea {
     font-size: 10.5px;
   }
 }
+/* The view switch never breaks in two; on a narrow window the clock and then the counters give way. */
+.workspace-header > .segmented {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+.workspace-header > .btn {
+  flex-shrink: 0;
+}
+/* A counter that does not fit drops out whole instead of being cut in half */
+.workspace-header > .summary {
+  min-width: 0;
+  flex-shrink: 1;
+  flex-wrap: wrap;
+  row-gap: 24px;
+  max-height: 22px;
+  overflow: hidden;
+}
+@media (max-width: 1180px) {
+  .workspace-header > .clock {
+    display: none;
+  }
+}
 .content {
   flex: 1 1 0;
   overflow: auto;
@@ -4051,6 +4073,55 @@ button.pc-chip {
 .sc-pv-promo-arrow {
   color: var(--sv-accent);
   flex-shrink: 0;
+}
+.sc-pv-day {
+  text-transform: capitalize;
+}
+.sc-pv-table {
+  display: grid;
+  gap: 4px;
+  align-items: center;
+}
+.sc-pv-col {
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--sv-muted);
+}
+.sc-pv-days {
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.sc-pv-cell {
+  padding: 5px 2px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--sv-surface-2);
+  text-align: center;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.sc-pv-cell.is-best {
+  border-color: var(--sv-accent);
+  color: var(--sv-accent);
+}
+.sc-pv-pack {
+  overflow: hidden;
+  border: 1px solid rgba(46, 242, 196, 0.45);
+  border-radius: 10px;
+  background: linear-gradient(120deg, #06231f, var(--sv-surface) 75%);
+}
+.sc-pv-pack > .sc-pv-row {
+  padding: 8px 10px;
+}
+.sc-pv-bonus {
+  padding: 5px 10px;
+  background: var(--sv-accent);
+  color: #03140f;
+  font-size: 10.5px;
+  font-weight: 800;
+  text-align: center;
+  text-transform: uppercase;
 }
 .sc-pv-meta {
   font-size: 11px;

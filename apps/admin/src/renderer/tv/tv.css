@@ -876,6 +876,10 @@
   grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
   gap: 6px;
 }
+/* The counters and the clock sit in the corner: the cards start below them. */
+.tv-draw:has(.tv-draw-hud) > .tv-draw-prices {
+  padding-top: 20px;
+}
 .tv-draw-price {
   display: flex;
   flex-direction: column;

@@ -43,7 +43,7 @@ const realName = (name: string | undefined) => (name && !/^App \d+$/.test(name) 
 /** Club games first, those missing somewhere on top; then the rest, the biggest first. */
 export function listGames({ pcs, runtimes, byPc, clubAppIds }: Pick<GamesHall, 'pcs' | 'runtimes' | 'byPc' | 'clubAppIds'>): EasyGame[] {
   const known = pcs.filter((p) => hasGamesData(p.id, runtimes, byPc)).sort((a, b) => a.id - b.id);
-  const map = new Map<number, VizGameRow>(clubAppIds.map((appId) => [appId, { appId, name: '', isClub: true, installedOn: new Map() }]));
+  const map = new Map<number, VizGameRow>(clubAppIds.filter((id) => !STEAM_PARTS.includes(id)).map((appId) => [appId, { appId, name: '', isClub: true, installedOn: new Map() }]));
   for (const p of known) {
     for (const g of byPc[p.id].games) {
       if (STEAM_PARTS.includes(g.appId)) continue;

@@ -157,7 +157,7 @@ const noop = () => undefined;
 const screen = (hall: HallData) =>
   createElement(PcsSimple, { pcs: hall.pcs, setPcs: noop, runtimes: hall.runtimes, settings: defaultSettings('0123456789abcdef'), onSettingsSaved: noop, hasActiveAnnouncement: false, onOpenAnnounce: noop });
 const panel = (hall: HallData, id: number) =>
-  textOf(createElement(PcPanel, { item: summarizeHall(hall, DEFAULT_ALERTS).list.find((x) => x.pc.id === id)!, rt: hall.runtimes[id], hall, busy: false, onRun: noop, onMessage: noop, onNote: noop, onFixHz: noop, onClose: noop }));
+  textOf(createElement(PcPanel, { item: summarizeHall(hall, DEFAULT_ALERTS).list.find((x) => x.pc.id === id)!, rt: hall.runtimes[id], hall, busy: false, onRun: noop, onMessage: noop, onNote: noop, onReserve: noop, onFixHz: noop, onClose: noop }));
 
 describe('screen', () => {
   it('says how the hall is doing, and does nothing by itself', () => {
@@ -177,6 +177,10 @@ describe('screen', () => {
     expect(panel(mixed, 9)).not.toMatch(/Restart|Turn off|Write/);
     expect(panel(mixed, 14)).not.toMatch(/Restart|Turn off|Turn on|Write/);
     expect(panel(mixed, 6)).toContain('Do not turn off');
+    // sleep only for a PC that answers; a booking may be made for any PC
+    expect(panel(mixed, 1)).toContain('Sleep');
+    expect(panel(mixed, 9)).not.toContain('Sleep');
+    expect(panel(mixed, 9)).toContain('Book');
   });
 
   it('lists the PCs before a command for several', () => {

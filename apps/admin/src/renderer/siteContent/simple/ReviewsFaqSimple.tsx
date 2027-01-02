@@ -222,15 +222,17 @@ function ReviewCard({ quote, index, total, open, disabled, onOpen, onEdit, onMov
         )}
         {original.known && original.lang && !open && <span className="ez-small">{t('ez.reviewsFaq.langsIs', { lang: t(LANG_NAMES[original.lang]), n: translations })}</span>}
         <span className="ez-reviewsFaq-gap" />
-        <button type="button" className="btn ez-reviewsFaq-btn" data-dir="-1" disabled={disabled || index === 0} onClick={() => onMove(-1)}>
-          <ArrowUp size={18} /> {t('ez.reviewsFaq.up')}
-        </button>
-        <button type="button" className="btn ez-reviewsFaq-btn" data-dir="1" disabled={disabled || index === total - 1} onClick={() => onMove(1)}>
-          <ArrowDown size={18} /> {t('ez.reviewsFaq.down')}
-        </button>
-        <button type="button" className="btn danger ez-reviewsFaq-btn" disabled={disabled} onClick={onRemove}>
-          <Trash2 size={18} /> {t('ez.reviewsFaq.remove')}
-        </button>
+        <div className="ez-reviewsFaq-moves">
+          <button type="button" className="btn ez-reviewsFaq-btn" data-dir="-1" disabled={disabled || index === 0} onClick={() => onMove(-1)}>
+            <ArrowUp size={18} /> {t('ez.reviewsFaq.up')}
+          </button>
+          <button type="button" className="btn ez-reviewsFaq-btn" data-dir="1" disabled={disabled || index === total - 1} onClick={() => onMove(1)}>
+            <ArrowDown size={18} /> {t('ez.reviewsFaq.down')}
+          </button>
+          <button type="button" className="btn danger ez-reviewsFaq-btn" disabled={disabled} onClick={onRemove}>
+            <Trash2 size={18} /> {t('ez.reviewsFaq.remove')}
+          </button>
+        </div>
       </div>
     </article>
   );
