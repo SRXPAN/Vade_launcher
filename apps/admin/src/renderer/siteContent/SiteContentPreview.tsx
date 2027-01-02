@@ -1,6 +1,6 @@
 import { ArrowUpRight, CalendarCheck, Eye, Radio, Star, Tag } from 'lucide-react';
-import { useState } from 'react';
-import { sanitizeTimestampIso, type SiteContent, type SiteContentLang } from '@vade/protocol';
+import { Fragment, useState } from 'react';
+import { sanitizeTimestampIso, type SiteContent, type SiteContentLang, type SiteContentZone } from '@vade/protocol';
 import { translate, useI18n } from '../i18n';
 import {
   formatPromoDateWindow,
@@ -36,6 +36,89 @@ function lowestHourlyPrice(content: SiteContent): number | null {
     }
   }
   return prices.length > 0 ? Math.min(...prices) : null;
+}
+
+const HOUR_UNIT: Record<SiteContentLang, string> = { pl: 'h', en: 'h', uk: '\u0433\u043e\u0434', ru: '\u0447\u0430\u0441' };
+
+/** What the website itself fills in; the launcher does not know the club's phone number. */
+const fillVars = (text: string) => text.replace(/\{phone\}/g, '+48 \u00b7\u00b7\u00b7 \u00b7\u00b7\u00b7 \u00b7\u00b7\u00b7').replace(/\{name\}/g, 'VADE');
+
+const weekdayName = (index: number, lang: SiteContentLang) => new Intl.DateTimeFormat(lang, { weekday: 'short', timeZone: 'UTC' }).format(Date.UTC(2024, 0, 1 + index));
+
+const filled = (v: unknown) => v !== '' && v !== undefined && v !== null;
+
+/** One zone as the website shows it: a row per days, a column for one hour and for every bundle of hours. */
+function PreviewZone({ zone, lang }: { zone: SiteContentZone; lang: SiteContentLang }) {
+  const rows = (zone.rates?.length ? zone.rates : [{ days: '', price: zone.price ?? '' }]) as NonNullable<SiteContentZone['rates']>;
+  const hours = [...new Set(rows.flatMap((r) => (r.blocks ?? []).map((b) => b.h)))].sort((a, b) => a - b).slice(0, 3);
+  const badge = resolveLocalized(zone.badge, lang);
+  return (
+    <div className={`sc-pv-zone ${zone.featured ? 'is-featured' : ''}`}>
+      <div className="sc-pv-zone-top">
+        <strong>{resolveLocalized(zone.name, lang) || '—'}</strong>
+        {badge && <span className="sc-pv-zone-badge">{badge}</span>}
+      </div>
+      <div className="sc-pv-table" style={{ gridTemplateColumns: `minmax(0, 1.3fr) repeat(${hours.length + 1}, minmax(0, 1fr))` }}>
+        <span />
+        {[1, ...hours].map((h) => (
+          <span key={h} className="sc-pv-col">
+            {h} {HOUR_UNIT[lang]}
+          </span>
+        ))}
+        {rows.map((rate, i) => {
+          const each = hours.map((h) => {
+            const block = rate.blocks?.find((b) => b.h === h);
+            return block ? block.price / h : Infinity;
+          });
+          const cheapest = Math.min(...each);
+          return (
+            <Fragment key={i}>
+              <span className="sc-pv-days">{resolveLocalized(rate.days, lang)}</span>
+              <b className="sc-pv-cell">{filled(rate.price) ? rate.price : '—'}</b>
+              {hours.map((h, c) => {
+                const block = rate.blocks?.find((b) => b.h === h);
+                const best = each[c] === cheapest && each[c] < Number(rate.price);
+                return (
+                  <b key={h} className={`sc-pv-cell ${best ? 'is-best' : ''}`}>
+                    {block ? block.price : '—'}
+                  </b>
+                );
+              })}
+            </Fragment>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function PreviewPrices({ content, lang }: { content: SiteContent; lang: SiteContentLang }) {
+  const { t } = useI18n();
+  // The website hides a zone until it has a price.
+  const zones = (content.zones ?? []).filter((z) => filled(z.price) || (z.rates?.length ?? 0) > 0);
+  const packages = (content.packages ?? []).filter((p) => filled(p.price));
+  return (
+    <div className="sc-pv-card">
+      <div className="sc-pv-card-title">{t('siteContent.previewZones')}</div>
+      {zones.map((z, i) => (
+        <PreviewZone key={i} zone={z} lang={lang} />
+      ))}
+      {packages.map((p, i) => {
+        const bonus = resolveLocalized(p.bonus, lang);
+        return (
+          <div key={i} className="sc-pv-pack">
+            <div className="sc-pv-row">
+              <span>
+                <strong>{resolveLocalized(p.name, lang)}</strong> {resolveLocalized(p.details, lang)}
+              </span>
+              <b>{p.price} zł</b>
+            </div>
+            {bonus && <div className="sc-pv-bonus">{bonus}</div>}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 /** Website-styled dark VADE Cyber Club live preview of edited content blocks. */
@@ -154,8 +237,8 @@ export function SiteContentPreview({ content, activeSection }: PreviewProps) {
               <CalendarCheck size={16} />
             </span>
             <div className="sc-pv-cta-text">
-              <strong>{resolveLocalized(content.booking.title, previewLang) || 'Zarezerwuj PC'}</strong>
-              <span>{resolveLocalized(content.booking.subtitle, previewLang) || content.booking.url}</span>
+              <strong>{fillVars(resolveLocalized(content.booking.title, previewLang) || 'Zarezerwuj PC')}</strong>
+              <span>{fillVars(resolveLocalized(content.booking.subtitle, previewLang) || content.booking.url)}</span>
             </div>
             <ArrowUpRight size={16} />
           </div>
@@ -183,9 +266,9 @@ export function SiteContentPreview({ content, activeSection }: PreviewProps) {
           <div className="sc-pv-card">
             <div className="sc-pv-card-title">{t('siteContent.previewHours')}</div>
             <div className="sc-pv-rows">
-              {WEEK_DAYS.map((day) => (
+              {WEEK_DAYS.map((day, index) => (
                 <div key={day} className="sc-pv-row">
-                  <span>{day.toUpperCase()}</span>
+                  <span className="sc-pv-day">{weekdayName(index, previewLang)}</span>
                   <span className="mono">{content.hours?.[day] || '—'}</span>
                 </div>
               ))}
@@ -205,49 +288,7 @@ export function SiteContentPreview({ content, activeSection }: PreviewProps) {
           </div>
         )}
 
-        {activeSection === 'pricing' && (
-          <div className="sc-pv-card">
-            <div className="sc-pv-card-title">{t('siteContent.previewZones')}</div>
-            <div className="sc-pv-zones">
-              {(content.zones ?? []).map((z, i) => {
-                const badge = resolveLocalized(z.badge, previewLang);
-                return (
-                  <div key={i} className={`sc-pv-zone ${z.featured ? 'is-featured' : ''}`}>
-                    <div className="sc-pv-zone-top">
-                      <strong>{resolveLocalized(z.name, previewLang) || '—'}</strong>
-                      {badge && <span className="sc-pv-zone-badge">{badge}</span>}
-                    </div>
-                    {(z.rates?.length ?? 0) > 0 ? (
-                      z.rates!.map((r, ri) => (
-                        <div key={ri} className="sc-pv-row">
-                          <span>{resolveLocalized(r.days, previewLang)}</span>
-                          <strong>
-                            {r.price} {currency}
-                          </strong>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="sc-pv-row">
-                        <span>{t('siteContent.singlePrice')}</span>
-                        <strong>{z.price !== '' && z.price !== undefined ? `${z.price} ${currency}` : '—'}</strong>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-            {(content.packages?.length ?? 0) > 0 && (
-              <div className="sc-pv-sub">
-                {content.packages!.map((p, i) => (
-                  <div key={i} className="sc-pv-row">
-                    <span>{resolveLocalized(p.name, previewLang)}</span>
-                    <strong>{p.price !== '' ? `${p.price} zł` : '—'}</strong>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+        {activeSection === 'pricing' && <PreviewPrices content={content} lang={previewLang} />}
 
         {activeSection === 'reviewsFaq' && (
           <div className="sc-pv-card">

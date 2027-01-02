@@ -240,7 +240,8 @@
 }
 
 /* A: install preview */
-.gviz-pv-modal {
+/* Two classes: styles.css loads after this file and .modal has its own width. */
+.modal.gviz-pv-modal {
   width: min(1120px, calc(100vw - 32px));
 }
 .gviz-pv {

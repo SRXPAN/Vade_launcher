@@ -327,3 +327,10 @@
   field-sizing: content;
   min-height: 90px;
 }
+
+/* Up, down and remove wrap as one group */
+.ez-reviewsFaq-moves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
