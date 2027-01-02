@@ -3,6 +3,7 @@ import { Fragment, useState } from 'react';
 import { sanitizeTimestampIso, type SiteContent, type SiteContentLang, type SiteContentZone } from '@vade/protocol';
 import { translate, useI18n } from '../i18n';
 import {
+  fillVars,
   formatPromoDateWindow,
   resolveLocalized,
   SITE_CONTENT_LANG_LABELS,
@@ -39,9 +40,6 @@ function lowestHourlyPrice(content: SiteContent): number | null {
 }
 
 const HOUR_UNIT: Record<SiteContentLang, string> = { pl: 'h', en: 'h', uk: '\u0433\u043e\u0434', ru: '\u0447\u0430\u0441' };
-
-/** What the website itself fills in; the launcher does not know the club's phone number. */
-const fillVars = (text: string) => text.replace(/\{phone\}/g, '+48 \u00b7\u00b7\u00b7 \u00b7\u00b7\u00b7 \u00b7\u00b7\u00b7').replace(/\{name\}/g, 'VADE');
 
 const weekdayName = (index: number, lang: SiteContentLang) => new Intl.DateTimeFormat(lang, { weekday: 'short', timeZone: 'UTC' }).format(Date.UTC(2024, 0, 1 + index));
 

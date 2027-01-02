@@ -437,3 +437,6 @@ export function countSectionMissingTranslations(content: SiteContent): Record<Co
 
   return { hours, pricing, promo, stream, bookingGames, reviewsFaq, socialsLinks };
 }
+
+/** What the website itself fills in; the launcher does not know the club's phone number. */
+export const fillVars = (text: string) => text.replace(/\{phone\}/g, '+48 \u00b7\u00b7\u00b7 \u00b7\u00b7\u00b7 \u00b7\u00b7\u00b7').replace(/\{name\}/g, 'VADE');

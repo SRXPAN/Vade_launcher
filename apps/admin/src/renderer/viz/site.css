@@ -567,3 +567,13 @@
     width: auto;
   }
 }
+
+/* 3 h, 5 h … under the price of one hour */
+.sv-rate {
+  flex-wrap: wrap;
+}
+.sv-blocks {
+  flex-basis: 100%;
+  font-size: 10.5px;
+  color: var(--sv-dim);
+}
