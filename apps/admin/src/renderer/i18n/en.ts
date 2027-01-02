@@ -1400,6 +1400,7 @@ export const en: Record<I18nKey, string> = {
   'siteViz.dSat': 'Sat',
   'siteViz.dSun': 'Sun',
   'siteViz.price': '{price} zł',
+  'siteViz.hourShort': 'h',
   'siteViz.fToday': 'Today: {hours}',
   'siteViz.fClosed': 'closed',
   'siteViz.f24h': 'open 24h',

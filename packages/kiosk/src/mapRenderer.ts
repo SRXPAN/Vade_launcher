@@ -366,7 +366,6 @@ function renderDynamicSvg(layout: MapLayoutV1, byNum: Map<number, IndexedPc>, op
 
   return `
       <svg class="${esc(svgClass)}" viewBox="${viewBox}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(mapAria)}">
-        <rect class="map-floor" x="0" y="0" width="${W}" height="${H}" rx="10"/>
         <!-- no grid: the cells are an editing aid in the launcher, not something guests need on the TV -->
         <g class="map-zones">${zonesHtml}</g>
         <g class="map-walls">${wallsHtml}</g>

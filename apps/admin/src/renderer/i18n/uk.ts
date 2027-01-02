@@ -1398,6 +1398,7 @@ export const uk = {
   'siteViz.dSat': 'Сб',
   'siteViz.dSun': 'Нд',
   'siteViz.price': '{price} zł',
+  'siteViz.hourShort': 'год',
   'siteViz.fToday': 'Сьогодні: {hours}',
   'siteViz.fClosed': 'зачинено',
   'siteViz.f24h': 'цілодобово',

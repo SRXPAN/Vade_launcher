@@ -30,7 +30,7 @@ import type { SiteContentStatus } from '../../shared/api';
 import { api, errorText } from '../api';
 import { fmtDateTime } from '../format';
 import { useI18n, type I18nKey } from '../i18n';
-import { resolveLocalized, SITE_CONTENT_LANG_LABELS, SITE_CONTENT_LANGS, upcomingExceptions, WEEK_DAYS, type WeekDay } from '../siteContent/helpers';
+import { fillVars, resolveLocalized, SITE_CONTENT_LANG_LABELS, SITE_CONTENT_LANGS, upcomingExceptions, WEEK_DAYS, type WeekDay } from '../siteContent/helpers';
 import {
   diffSiteContent,
   findTvPriceMentions,
@@ -317,8 +317,8 @@ function SiteFrame(f: FrameProps) {
             <>
               <CalendarCheck size={15} />
               <span className="sv-stack">
-                <b>{L(c.booking.title) || t('siteViz.fBook')}</b>
-                {L(c.booking.subtitle) && <span>{L(c.booking.subtitle)}</span>}
+                <b>{fillVars(L(c.booking.title) || t('siteViz.fBook'))}</b>
+                {L(c.booking.subtitle) && <span>{fillVars(L(c.booking.subtitle))}</span>}
               </span>
             </>,
           )}
@@ -410,6 +410,8 @@ function SiteFrame(f: FrameProps) {
                           <span key={ri} className="sv-rate">
                             <span>{L(r.days)}</span>
                             <b>{t('siteViz.price', { price: r.price })}</b>
+                            {/* bundles of hours, as the price table of the site shows them */}
+                            {r.blocks?.length ? <small className="sv-blocks">{r.blocks.map((b) => `${b.h} ${t('siteViz.hourShort')} — ${t('siteViz.price', { price: b.price })}`).join(' · ')}</small> : null}
                           </span>
                         ))
                       ) : (
